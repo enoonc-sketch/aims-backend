@@ -28,6 +28,11 @@ class DiagnosisResult(BaseModel):
     confidence: float
     recommendation: str
     created_at: Optional[datetime] = None
+    # 1.0.13 P3：诊断可追溯——本次诊断所用的模型版本与规则包版本快照
+    # （取不到时为 "unknown"）；evidence 是诊断依据快照（规则/窗口/点数/知识库/SOP）。
+    model_version: Optional[str] = None
+    rule_pack_version: Optional[str] = None
+    evidence: Optional[dict] = None
     # Knowledge-base excerpts relevant to this fault (empty when the KB has nothing on it)
     references: list[KnowledgeRef] = []
 
@@ -230,6 +235,9 @@ class DiagnosisOut(BaseModel):
     recommendation: Optional[str] = None
     source: Optional[str] = None
     evidence: Optional[dict] = None
+    # 1.0.13 P3：版本快照列（字符串，无外键）；1.0.13 之前的旧行为空。
+    model_version: Optional[str] = None
+    rule_pack_version: Optional[str] = None
     created_at: Optional[datetime] = None
 
 

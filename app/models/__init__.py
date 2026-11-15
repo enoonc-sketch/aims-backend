@@ -4,7 +4,7 @@ from app.models.device import (  # noqa
     DeviceModel, Device, DeviceComponent, Gateway, GatewayDevice, DeviceCalibrationRecord
 )
 from app.models.measurement import MeasurementImport, Measurement  # noqa
-from app.models.alarm import AlarmRule, Alarm  # noqa
+from app.models.alarm import AlarmRule, Alarm, AlarmShelf, MaintenanceWindow  # noqa
 from app.models.maintenance import (  # noqa
     WorkOrder, MaintenanceRecord, MaintenanceSOP, SparePart,
     Asset, AssetDocument, LabSample, LabCorrelationResult, LabAICertification

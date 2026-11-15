@@ -176,3 +176,138 @@ def test_ui_state_alarm_summary_needs_the_launcher_token(anon_client, seeded, mo
     monkeypatch.setenv("AIMS_LAUNCHER_TOKEN", "tok-123")
     assert anon_client.get("/api/v1/auth/ui-state?alarms=1").status_code == 404
     assert anon_client.get("/api/v1/auth/ui-state?alarms=1", headers={"X-AIMS-Launcher": "bad"}).status_code == 404
+
+
+# ------------------------------------------------------------- P0（1.0.13）：操作级权限接线
+# 复现先行：这些测试在接线前应失败（写端点只要求登录，operator 也能调通；
+# operator/maintainer/auditor 角色与新权限码在种子里还不存在；删数据端点还没有）。
+def _mk_role_user(db, name, roles):
+    from app.models.system import UserRole
+    u = _mk(db, name)
+    for code in roles:
+        role = db.query(Role).filter(Role.code == code).one()
+        db.add(UserRole(user_id=u.id, role_id=role.id))
+    db.commit()
+    return u
+
+
+def _mk_device_p0(db):
+    from app.models.device import Device
+    dev = db.query(Device).first()
+    if dev is None:
+        dev = Device(device_code="P0-DEV-1", name="p0 dev"); db.add(dev); db.commit(); db.refresh(dev)
+    return dev
+
+
+def _mk_import_batch_p0(db, device_id):
+    from datetime import datetime, timezone
+    from app.models.measurement import Measurement, MeasurementImport
+    imp = MeasurementImport(file_name="p0.csv", device_id=device_id, row_count=1,
+                            column_count=2, status="done", source="local")
+    db.add(imp); db.flush()
+    db.add(Measurement(time=datetime.now(timezone.utc), device_id=device_id,
+                       component_name="CH4", value=1.0, import_id=imp.id))
+    db.commit(); db.refresh(imp)
+    return imp
+
+
+def _rule_payload(device_id):
+    return {"device_id": device_id, "component_name": "CH4", "rule_type": "threshold",
+            "low_limit": 0.0, "high_limit": 10.0, "severity": "warning"}
+
+
+def test_p0_seed_has_roles_and_permission_codes(anon_client, seeded):
+    from app.models.system import Permission, RolePermission
+    for code in ("operator", "maintainer"):
+        assert seeded.query(Role).filter(Role.code == code).one_or_none() is not None, f"missing role {code}"
+    for code in ("alarm.rule.write", "calibration.write", "data.delete", "audit.export"):
+        assert seeded.query(Permission).filter(Permission.code == code).one_or_none() is not None, f"missing permission {code}"
+    # operator 仅 ack（+只读），没有改限值/删数据；maintainer 可写标定；
+    # audit.export 默认只在 admin 角色上（审计角色由管理员自建后授权限）。
+    def perms_of(role_code):
+        role = seeded.query(Role).filter(Role.code == role_code).one()
+        return {p.code for p in seeded.query(Permission).join(
+            RolePermission, RolePermission.permission_id == Permission.id).filter(
+            RolePermission.role_id == role.id).all()}
+    op = perms_of("operator")
+    assert "alarm.ack" in op and "alarm.rule.write" not in op and "data.delete" not in op
+    assert "calibration.write" in perms_of("maintainer")
+    assert "audit.export" in perms_of("admin") and "audit.export" not in op
+    assert "alarm.rule.write" in perms_of("admin") and "data.delete" in perms_of("admin")
+
+
+def test_p0_operator_cannot_change_rule_limits_or_delete_data(anon_client, seeded):
+    dev = _mk_device_p0(seeded)
+    _mk_role_user(seeded, "op1", ["operator"])
+    h = _hdr(anon_client, "op1")
+    assert anon_client.post("/api/v1/alarms/rules", headers=h, json=_rule_payload(dev.id)).status_code == 403
+    imp = _mk_import_batch_p0(seeded, dev.id)
+    assert anon_client.delete(f"/api/v1/measurements/imports/{imp.id}", headers=h).status_code == 403
+    # 但确认报警可以（operator 仅 ack）
+    alarm = _mk_alarm(seeded, "warning")
+    assert anon_client.post(f"/api/v1/alarms/{alarm.id}/acknowledge", headers=h).status_code == 200
+    # 解决报警不行（alarm.close 不在 operator 权限里）
+    assert anon_client.post(f"/api/v1/alarms/{alarm.id}/resolve", headers=h).status_code == 403
+
+
+def test_p0_maintainer_can_write_calibration(anon_client, seeded):
+    dev = _mk_device_p0(seeded)
+    _mk_role_user(seeded, "mt1", ["maintainer"])
+    h = _hdr(anon_client, "mt1")
+    r = anon_client.post("/api/v1/maintenance/work-orders", headers=h,
+                         json={"title": "Calibrate CH4", "order_type": "calibration",
+                               "priority": "medium", "status": "open"})
+    assert r.status_code == 201, r.text
+    wo_id = r.json()["id"]
+    # 标定工单的完成（写标定结果）同样放行
+    r = anon_client.post(f"/api/v1/maintenance/work-orders/{wo_id}/complete", headers=h,
+                         json={"action_taken": "zero/span calibration", "outcome": "fixed"})
+    assert r.status_code == 200, r.text
+    # 维修类工单本来就只要求登录，仍能建
+    assert anon_client.post("/api/v1/maintenance/work-orders", headers=h,
+                            json={"title": "Fix leak", "order_type": "repair",
+                                  "priority": "medium", "status": "open"}).status_code == 201
+    # 确认/解决报警可以；改报警限值不行
+    alarm = _mk_alarm(seeded, "warning")
+    assert anon_client.post(f"/api/v1/alarms/{alarm.id}/acknowledge", headers=h).status_code == 200
+    assert anon_client.post(f"/api/v1/alarms/{alarm.id}/resolve", headers=h).status_code == 200
+    assert anon_client.post("/api/v1/alarms/rules", headers=h, json=_rule_payload(dev.id)).status_code == 403
+
+
+def test_p0_admin_role_and_superuser_have_full_access(anon_client, seeded):
+    dev = _mk_device_p0(seeded)
+    _mk_role_user(seeded, "adm1", ["admin"])
+    h = _hdr(anon_client, "adm1")
+    assert anon_client.post("/api/v1/alarms/rules", headers=h, json=_rule_payload(dev.id)).status_code == 201
+    imp = _mk_import_batch_p0(seeded, dev.id)
+    assert anon_client.delete(f"/api/v1/measurements/imports/{imp.id}", headers=h).status_code == 204
+    assert anon_client.get("/api/v1/system/audit/export", headers=h).status_code == 200
+    _mk(seeded, "boss", True)
+    hb = _hdr(anon_client, "boss")
+    assert anon_client.post("/api/v1/alarms/rules", headers=hb, json=_rule_payload(dev.id)).status_code == 201
+    imp2 = _mk_import_batch_p0(seeded, dev.id)
+    assert anon_client.delete(f"/api/v1/measurements/imports/{imp2.id}", headers=hb).status_code == 204
+
+
+def test_p0_unauthenticated_write_endpoints_return_401(anon_client, seeded):
+    dev = _mk_device_p0(seeded)
+    imp = _mk_import_batch_p0(seeded, dev.id)
+    alarm = _mk_alarm(seeded, "warning")
+    assert anon_client.post("/api/v1/alarms/rules", json=_rule_payload(dev.id)).status_code == 401
+    assert anon_client.post(f"/api/v1/alarms/{alarm.id}/acknowledge").status_code == 401
+    assert anon_client.post(f"/api/v1/alarms/{alarm.id}/resolve").status_code == 401
+    assert anon_client.post("/api/v1/maintenance/work-orders",
+                            json={"title": "Cal", "order_type": "calibration"}).status_code == 401
+    assert anon_client.delete(f"/api/v1/measurements/imports/{imp.id}").status_code == 401
+    assert anon_client.get("/api/v1/system/audit/export").status_code == 401
+
+
+def test_p0_viewer_cannot_write_calibration_or_delete(anon_client, seeded):
+    dev = _mk_device_p0(seeded)
+    _mk_role_user(seeded, "vw1", ["viewer"])
+    h = _hdr(anon_client, "vw1")
+    assert anon_client.post("/api/v1/maintenance/work-orders", headers=h,
+                            json={"title": "Cal", "order_type": "calibration"}).status_code == 403
+    imp = _mk_import_batch_p0(seeded, dev.id)
+    assert anon_client.delete(f"/api/v1/measurements/imports/{imp.id}", headers=h).status_code == 403
+    assert anon_client.post("/api/v1/alarms/rules", headers=h, json=_rule_payload(dev.id)).status_code == 403

@@ -42,7 +42,7 @@ def test_migrations_form_one_linear_chain():
         cur = children[cur][0]
         order.append(cur)
     assert len(order) == len(edges), "unreachable revision"
-    assert order[-3:] == ["008_chain_feedback_loop", "009_security_hardening", "010_must_change_password"]
+    assert order[-4:] == ["010_must_change_password", "011_quality_alarm_suppression", "012_calibration_flow", "013_ai_traceability"]
 
 
 def test_acquisition_event_feeds_the_alarm_diagnosis_workorder_chain(client, db_session):

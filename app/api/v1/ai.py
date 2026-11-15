@@ -54,8 +54,9 @@ def _recent_values(db: Session, device_id: int, component_name: str, hours: int 
             Measurement.device_id == device_id,
             Measurement.component_name == component_name,
             Measurement.time >= since,
-            # bad 质量的读数不是证据: 不参与诊断 / 预测 / 健康评分 / 异常模型训练
-            Measurement.quality != "bad",
+            # bad / 标定中 / 维护中 / 通讯中断质量的读数不是证据: 不参与诊断 / 预测 /
+            # 健康评分 / 异常模型训练（uncertain 仍是证据，见 diagnosis_flow.gather_evidence）
+            Measurement.quality.not_in(("bad", "calibrating", "maintenance", "comm_lost")),
         )
         .order_by(Measurement.time.asc())
     ).all()
@@ -147,6 +148,9 @@ async def diagnose(payload: DiagnosisRequest, db: Session = Depends(get_db), use
         confidence=float(row.confidence or draft["confidence"]),
         recommendation=row.recommendation or draft["recommendation"],
         created_at=row.created_at,
+        model_version=row.model_version,
+        rule_pack_version=row.rule_pack_version,
+        evidence=draft["evidence"],
         references=[
             {"document_id": h["document_id"], "document_title": h["document_title"], "chunk_id": h["chunk_id"],
              "score": h["score"], "excerpt": h["excerpt"]}

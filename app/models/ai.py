@@ -24,6 +24,13 @@ class AIDiagnosis(Base):
     # 诊断依据快照: {"knowledge": [KB 摘录], "sop": {...}, "evidence": {...}, "feedback_note": ...}
     evidence = Column(JSON)
 
+    # --- 1.0.13 P3：诊断可追溯（字符串快照，不加外键，避免 PG/SQLite 迁移差异）---
+    # 模型版本：写诊断时取 ai_model_versions 最新行的 version；无行时为 "unknown"。
+    # 规则包版本：写诊断时取 cores/ai/diagnosis_rules.json 的 version；读不到时为 "unknown"。
+    # 允许空：兼容 1.0.13 之前已落库的旧诊断行（旧行无版本信息）。
+    model_version = Column(String(50))
+    rule_pack_version = Column(String(50))
+
 
 class AIDiagnosisFeedback(Base):
     """维修结果 -> AI反馈: 一次诊断 + 一张工单的复盘。verdict 由工程师给出(不由系统猜);

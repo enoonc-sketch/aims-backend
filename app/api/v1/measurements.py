@@ -4,12 +4,12 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_permission
 from app.models.device import Device
 from app.models.external_source import ExternalDatabase
 from app.models.measurement import Measurement, MeasurementImport
@@ -50,6 +50,7 @@ def _chain_summary(out: data_chain.ChainOutcome) -> dict:
         "quality": out.quality,
         "alarms_created": len(out.alarms),
         "data_quality_alarms_created": len(out.dq_alarms),
+        "alarms_suppressed": len(out.suppressed),
         "work_orders_created": len(out.work_orders),
     }
 
@@ -334,6 +335,29 @@ async def import_measurements_file(
         status="done",
         warnings=warnings,
     )
+
+
+@router.delete("/imports/{import_id}", status_code=204)
+def delete_import_batch(
+    import_id: int,
+    db: Session = Depends(get_db),
+    # P0（1.0.13）：删数据须有 data.delete（仅 admin 角色与超管）。
+    # 1.0.12 里 measurements.py 没有任何删除端点，这是补上的唯一删数据入口。
+    user: User = Depends(require_permission("data.delete")),
+):
+    """删除一个导入批次及其全部测量行（只删这批数据，不动其它批次与设备）。
+
+    云同步来的批次也能删：删的是本地已入库的行，下次同步可能把同一批
+    数据重新导进来。删除操作本身由审计中间件记录（写操作全量审计）。
+    """
+    imp = db.get(MeasurementImport, import_id)
+    if not imp:
+        raise HTTPException(status_code=404, detail="Import batch not found")
+    db.execute(delete(Measurement).where(Measurement.import_id == import_id))
+    db.delete(imp)
+    db.commit()
+    logger.info("Deleted import batch %s (%s) and its measurement rows", import_id, imp.file_name)
+    return Response(status_code=204)
 
 
 @router.get("", response_model=list[MeasurementOut])

@@ -188,6 +188,7 @@ tr:hover{background:#f5f5f5}
 <button class="nav-btn" onclick="showPage('maint',this)" data-i18n="pageTitle_maint">Maintenance</button>
 <button class="nav-btn" onclick="showPage('asset',this)" data-i18n="pageTitle_asset">Assets</button>
 <button class="nav-btn" onclick="showPage('lab',this)" data-i18n="pageTitle_lab">Lab</button>
+<button class="nav-btn" onclick="showPage('calib',this)" data-i18n="pageTitle_calib">Calibration</button>
 <button class="nav-btn" onclick="showPage('ext',this)" data-i18n="pageTitle_ext">Cloud Data</button>
 <button class="nav-btn" onclick="showPage('sys',this)" data-i18n="pageTitle_sys">System</button>
 </div>
@@ -282,10 +283,21 @@ tr:hover{background:#f5f5f5}
 </div>
 <div class="tc" id="alarm-rules">
 <div class="toolbar"><button class="btn btn-success" onclick="loadAlarmRules()">刷新规则</button>
-<span style="font-size:12px;color:#999;margin-left:8px">阈值报警规则；超过 high_limit_delta 时由数据链自动开报警</span></div>
+<button class="btn btn-primary" id="ruleCreateBtn" onclick="ruleShowForm()">新建规则</button>
+<span style="margin-left:8px;color:#666">阈值报警规则；超过 high_limit_delta 时由数据链自动开报警</span></div>
+<div id="ruleForm" style="display:none;max-width:560px;margin:0 0 12px 0;padding:12px;border:1px solid #e8e8e8;border-radius:12px;background:#fff">
+<div class="form-group"><label>设备 ID</label><input type="number" id="ruleDeviceId" autocomplete="off"></div>
+<div class="form-group"><label>组分</label><input type="text" id="ruleComponent" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+<div class="form-group"><label>下限（可空）</label><input type="number" step="any" id="ruleLow" autocomplete="off"></div>
+<div class="form-group"><label>上限（可空）</label><input type="number" step="any" id="ruleHigh" autocomplete="off"></div>
+<div class="form-group"><label>等级</label><select id="ruleSeverity" class="da-select"><option value="warning">警告</option><option value="critical">严重</option><option value="normal">提示</option></select></div>
+<button class="btn btn-primary" onclick="ruleCreate()">保存规则</button>
+<button class="btn btn-gray" onclick="ruleHideForm()">取消</button>
+<div id="ruleFormMsg" style="margin-top:8px"></div>
+</div>
 <div class="table-wrap"><table>
-<thead><tr><th>ID</th><th>规则/组分</th><th>类型</th><th>上下限</th><th>等级</th><th>启用</th></tr></thead>
-<tbody id="alarmRuleBody"><tr><td colspan="6" style="text-align:center;color:#999">Loading...</td></tr></tbody>
+<thead><tr><th>ID</th><th>规则/组分</th><th>类型</th><th>上下限</th><th>等级</th><th>启用</th><th>死区/延时/抖动</th></tr></thead>
+<tbody id="alarmRuleBody"><tr><td colspan="7" style="text-align:center;color:#999">Loading...</td></tr></tbody>
 </table></div>
 </div>
 </div>
@@ -718,6 +730,46 @@ tr:hover{background:#f5f5f5}
 </div>
 </div>
 
+<div class="page" id="page-calib">
+<div class="toolbar">
+<select id="calibDev" class="da-select" style="flex:1" onchange="calibDevChanged()"><option value="">Select device</option></select>
+<input id="calibCompFilter" class="da-input" style="width:130px" placeholder="Component">
+<button class="btn btn-primary" onclick="loadCalibrationList()">Refresh</button>
+<button class="btn btn-gray" onclick="loadCalibrationDue()">Due soon</button>
+</div>
+<div id="calibDue" style="margin-bottom:16px"></div>
+<div class="table-wrap" style="margin-bottom:16px">
+<h4 style="margin:0 0 12px">New calibration record</h4>
+<div class="ai-row">
+<label>Calibrated at <input id="calibAt" type="datetime-local" class="da-input" style="width:200px"></label>
+<label>Component <input id="calibComp" class="da-input" style="width:110px" placeholder="CH4"></label>
+<label>Result <select id="calibResult" class="da-select" style="width:110px"><option value="pass">pass</option><option value="fail">fail</option></select></label>
+<label>Operator <input id="calibOperator" class="da-input" style="width:120px"></label>
+</div>
+<div class="ai-row">
+<label>Standard gas <input id="calibGas" class="da-input" style="width:170px" placeholder="CH4 1000ppm"></label>
+<label>Gas batch <input id="calibGasBatch" class="da-input" style="width:130px" placeholder="B-2026-001"></label>
+<label>Concentration <input id="calibGasConc" type="number" step="any" class="da-input" style="width:110px" placeholder="1000"></label>
+<label>Gas expires <input id="calibGasExp" type="date" class="da-input" style="width:160px"></label>
+</div>
+<div class="ai-row">
+<label>Deviation before <input id="calibDevBefore" type="number" step="any" class="da-input" style="width:120px"></label>
+<label>Deviation after <input id="calibDevAfter" type="number" step="any" class="da-input" style="width:120px"></label>
+<label>Next due <input id="calibNextDue" type="date" class="da-input" style="width:160px"></label>
+<label style="flex:1">Notes <input id="calibNotes" class="da-input" style="width:100%"></label>
+<button class="btn btn-primary" onclick="submitCalibration()">Save record</button>
+</div>
+<div id="calibFormMsg" style="margin-top:8px"></div>
+</div>
+<div class="table-wrap" style="margin-bottom:16px">
+<h4 style="margin:0 0 12px">Drift trend</h4>
+<div id="calibTrend"></div>
+</div>
+<div class="table-wrap">
+<table><thead><tr><th>Calibrated at</th><th>Component</th><th>Gas batch</th><th>Concentration</th><th>Gas expires</th><th>Deviation before</th><th>Deviation after</th><th>Result</th><th>Operator</th><th></th></tr></thead><tbody id="calibBody"></tbody></table>
+</div>
+</div>
+
 <div class="page" id="page-tpl">
 <div class="tabs">
 <button class="tab-btn active" onclick="tplSwitchTab('list',this)">模板列表</button>
@@ -935,6 +987,8 @@ tr:hover{background:#f5f5f5}
 </div>
 <div class="tc" id="sys-audit">
 <h3 style="margin-bottom:12px">审计日志（最近 100 条）</h3>
+<div id="sysAuditNote" style="margin-bottom:12px;color:#666">审计日志保留期加载中…</div>
+<div style="margin-bottom:12px"><button class="btn btn-gray" onclick="sysExportAudit('json')">导出 JSON</button> <button class="btn btn-gray" onclick="sysExportAudit('csv')">导出 CSV</button></div>
 <div class="table-wrap"><table>
 <thead><tr><th>时间</th><th>用户</th><th>动作</th><th>对象</th><th>详情</th></tr></thead>
 <tbody id="sysAuditBody"><tr><td colspan="5" style="text-align:center;color:#999">Loading...</td></tr></tbody>
@@ -1094,6 +1148,22 @@ function aimsDetailText(body, status) {
 // ---- Session lifecycle: proactive refresh, cross-tab sync, expiry handling ----
 var _aimsRefreshTimer = null;
 var _aimsUser = null;          // last /auth/me result (display only; the server decides permissions)
+// ---- 操作按钮的显示层收敛（P0，1.0.13）：只决定按钮显不显示，不决定放不放行。
+// 依据是 /auth/me 返回的已有角色列表（roles）与超管标志，与页面权限同一套
+// 逻辑；真正的放行由服务端 require_permission 决定。管理员在“权限设置”里
+// 改过角色权限后，以服务端为准：按钮可见也可能调接口时 403，按钮隐藏也不
+// 代表接口一定拒绝（无角色的老账号仍以服务端判定为准）。
+function aimsHasRole(code) {
+  if (!_aimsUser) return false;
+  if (_aimsUser.is_superuser) return true;
+  var roles = _aimsUser.roles || [];
+  return roles.indexOf(code) >= 0;
+}
+function aimsCanAck() { return aimsHasRole('operator') || aimsHasRole('maintainer') || aimsHasRole('admin'); }
+function aimsCanResolve() { return aimsHasRole('maintainer') || aimsHasRole('admin'); }
+function aimsCanCalibrate() { return aimsHasRole('maintainer') || aimsHasRole('admin'); }
+function aimsCanRuleWrite() { return aimsHasRole('admin'); }
+function aimsCanDeleteData() { return aimsHasRole('admin'); }
 function aimsJwtExp(token) {   // client-side read of `exp` for scheduling ONLY, never for trust
   try {
     var part = String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
@@ -1215,7 +1285,7 @@ function aimsRenderAdminOnly() {
 // 数据分析（danal）也是高级功能（AI 解读、导入、图表），未登录同样锁定；
 // 仪表盘 / 设备 / 通讯 / 告警 / 数据是基础浏览页，未登录时只显示演示数据，仍可看。
 // 要增减受保护的页面只改这一个数组。
-var AIMS_LOCKED_PAGES = ['ai', 'know', 'tpl', 'maint', 'asset', 'lab', 'ext', 'sys', 'danal'];
+var AIMS_LOCKED_PAGES = ['ai', 'know', 'tpl', 'maint', 'asset', 'lab', 'calib', 'ext', 'sys', 'danal'];
 var AIMS_SYS_OPEN_TABS = ['login'];
 var _aimsPendingPage = null;
 var _aimsPendingTab = null;
@@ -1292,7 +1362,7 @@ function aimsApplyDeepLink() {
   if (!h) return;
   var parts = h.split('/');
   var page = parts[0], tab = parts[1] || null;
-  var pages = ['dash', 'dev', 'comm', 'alarm', 'data', 'danal', 'ai', 'know', 'tpl', 'maint', 'asset', 'lab', 'ext', 'sys'];
+  var pages = ['dash', 'dev', 'comm', 'alarm', 'data', 'danal', 'ai', 'know', 'tpl', 'maint', 'asset', 'lab', 'calib', 'ext', 'sys'];
   if (pages.indexOf(page) < 0) return;
   if (!aimsLoggedIn()) {
     _aimsPendingPage = page;
@@ -1541,7 +1611,7 @@ const translations = {
     pageTitle_dash: 'Dashboard', pageTitle_dev: 'Devices', pageTitle_comm: 'Communication',
     pageTitle_data: 'Data', pageTitle_danal: 'Data Analysis', pageTitle_ai: 'AI Center',
     pageTitle_know: 'Knowledge', pageTitle_maint: 'Maintenance', pageTitle_asset: 'Assets',
-    pageTitle_lab: 'Lab', pageTitle_ext: 'Cloud Data', pageTitle_sys: 'System',
+    pageTitle_lab: 'Lab', pageTitle_calib: 'Calibration', pageTitle_ext: 'Cloud Data', pageTitle_sys: 'System',
     loadDemo: 'Load Demo Data', refresh: 'Refresh', exportCSV: 'Export CSV',
     searchDevices: 'Search devices...', allStatus: 'All Status', online: 'Online', offline: 'Offline',
     warning: 'Warning', fault: 'Fault', addDevice: 'Add Device',
@@ -1665,7 +1735,7 @@ const translations = {
     pageTitle_dash: '仪表盘', pageTitle_dev: '设备管理', pageTitle_comm: '通讯管理',
     pageTitle_data: '数据管理', pageTitle_danal: '数据分析', pageTitle_ai: 'AI中心',
     pageTitle_know: '知识库', pageTitle_maint: '维护管理', pageTitle_asset: '资产管理',
-    pageTitle_lab: '实验室', pageTitle_ext: '云数据', pageTitle_sys: '系统设置',
+    pageTitle_lab: '实验室', pageTitle_calib: '标定管理', pageTitle_ext: '云数据', pageTitle_sys: '系统设置',
     loadDemo: '加载演示数据', refresh: '刷新', exportCSV: '导出CSV',
     searchDevices: '搜索设备...', allStatus: '全部状态', online: '在线', offline: '离线',
     warning: '告警', fault: '故障', addDevice: '添加设备',
@@ -2367,7 +2437,7 @@ function showPage(id, btn) {
   var page = document.getElementById('page-' + id);
   if (page) page.classList.add('active');
   if (btn) btn.classList.add('active');
-  var titles = {dash:'Dashboard',dev:'Devices',comm:'Comm',alarm:'Alarms',data:'Data',danal:'Data Analysis',ai:'AI Center',know:'Knowledge',tpl:'Templates',maint:'Maintenance',asset:'Assets',lab:'Lab',ext:'Cloud Data',sys:'System'};
+  var titles = {dash:'Dashboard',dev:'Devices',comm:'Comm',alarm:'Alarms',data:'Data',danal:'Data Analysis',ai:'AI Center',know:'Knowledge',tpl:'Templates',maint:'Maintenance',asset:'Assets',lab:'Lab',calib:'Calibration',ext:'Cloud Data',sys:'System'};
   var _zh = (typeof translations !== 'undefined' && translations[currentLang]) ? translations[currentLang]['pageTitle_' + id] : null;
   document.getElementById('pageTitle').textContent = _zh || titles[id] || id.toUpperCase();
   if (id === 'dash') initHealthChart();
@@ -2378,6 +2448,7 @@ function showPage(id, btn) {
   if (id === 'maint') loadWorkOrdersFromDatabase();
   if (id === 'asset') loadAssetsFromDatabase();
   if (id === 'lab') loadLabSamplesFromDatabase();
+  if (id === 'calib') loadCalibrationPage();
   if (id === 'data') { if (dmNav) dmNav = false; else dmOnEnter(); }
   if (id === 'ext') extOnEnter();
   if (id === 'ai') aiOnEnter();
@@ -2697,10 +2768,24 @@ function dmLoadImports() {
       var arg = "{import_id:" + r.id + (r.device_id ? ',device_id:' + r.device_id : '') + "}";
       return '<tr><td>' + r.id + '</td><td>' + dmSrcTag(r.source) + '</td><td>' + name + '</td><td>' + escHtml(r.device_code || '-')
         + '</td><td>' + r.row_count + '</td><td>' + r.rows_stored + '</td><td>' + st + '</td><td>' + dmFmt(r.created_at)
-        + '</td><td><button class="btn btn-gray" onclick="dmOpenHistory(' + arg + ')">' + L('View Data', '查看数据') + '</button></td></tr>';
+        + '</td><td><button class="btn btn-gray" onclick="dmOpenHistory(' + arg + ')">' + L('View Data', '查看数据') + '</button>'
+        // P0（1.0.13）：删数据须 data.delete（仅管理员/超管），无权限时不显示删除按钮。
+        + (aimsCanDeleteData() ? ' <button class="btn btn-gray" onclick="dmDeleteImport(' + r.id + ')">' + L('Delete', '删除') + '</button>' : '')
+        + '</td></tr>';
     }).join('') || '<tr><td colspan="9" style="text-align:center;color:#999">' + L('No import records yet', '暂无导入记录') + '</td></tr>';
   }).catch(function(e) {
     tbody.innerHTML = '<tr><td colspan="9" style="color:#f5222d">' + t('backendUnreachable') + escHtml(e.message) + '</td></tr>';
+  });
+}
+function dmDeleteImport(id) {
+  // P0（1.0.13）：删一个导入批次及其全部测量行；只删这批，不动其它批次与设备。
+  if (!confirm(L('Delete this import batch and all its measurement rows? This cannot be undone.', '删除这个导入批次及其全部测量行？删除后无法恢复。'))) return;
+  aimsFetch('/measurements/imports/' + id, {method: 'DELETE'}).then(function() {
+    dmLoadImports();
+  }).catch(function(e) {
+    alert((e && e.httpStatus === 403)
+      ? L('No permission to delete data.', '没有删除数据的权限。')
+      : L('Delete failed: ', '删除失败：') + (e.message || e));
   });
 }
 
@@ -3318,6 +3403,8 @@ function runDiagnosis() {
     out.innerHTML = '<div class="alert-item alert-' + sev + '"><strong>' + escHtml(d.device_code) + '</strong> · ' + escHtml(comp)
       + '<br>' + escHtml(tt('symptom')) + ': <b>' + escHtml(r.symptom) + '</b>' + (r.symptom_auto_detected ? ' <span class="ai-pill q">' + escHtml(tt('autoDet')) + '</span>' : '')
       + '<br>' + escHtml(r.diagnosis) + '<br>' + escHtml(tt('confidence')) + ': ' + conf + '%'
+      + '<br>' + escHtml(L('Model version', '模型版本')) + ': ' + escHtml(r.model_version || 'unknown') + ' · ' + escHtml(L('Rule pack version', '规则包版本')) + ': ' + escHtml(r.rule_pack_version || 'unknown')
+      + (r.evidence ? '<br>' + escHtml(L('Evidence', '诊断依据')) + ': ' + escHtml(L('rule', '规则')) + ' ' + escHtml(r.evidence.rule_id || '-') + ' · ' + escHtml(L('valid readings', '有效读数')) + ' ' + escHtml(String(r.evidence.points == null ? '-' : r.evidence.points)) + ' · ' + escHtml(L('bad readings excluded', '已剔除 bad 读数')) + ' ' + escHtml(String(r.evidence.bad_excluded == null ? '-' : r.evidence.bad_excluded)) : '')
       + '<br>' + escHtml(tt('recommendation')) + ': ' + escHtml(r.recommendation) + '</div>'
       + '<div class="ai-actions"><button class="btn btn-primary" id="aiWoBtn" onclick="aiCreateWorkOrder()">' + escHtml(tt('mkWo')) + '</button>'
       + '<button class="btn btn-gray" onclick="aiJump(\'maint\')">' + escHtml(tt('toSop')) + ' ↗</button>'
@@ -3829,7 +3916,9 @@ function studioCertHtml(c) {
     return '<div class="ai-r ' + (x.ok ? 'ok' : 'no') + '" style="display:block">' + (x.ok ? '✓ ' : '✗ ') + escHtml(x[k]) + (x.hard ? ' <span class="ai-muted">[' + escHtml(tt('required')) + ']</span>' : '') + '</div>';
   }).join('');
   var vu = c.valid_until ? '<span class="ai-muted"> · ' + escHtml(tt('validUntil')) + ' ' + escHtml(String(c.valid_until).slice(0, 10)) + (c.expired ? ' (' + escHtml(tt('expired')) + ')' : '') + '</span>' : '';
-  var wo = (c.status === 'failed' || c.status === 'conditional')
+  // P0（1.0.13）：创建标定工单是标定参数的写入口，须 calibration.write
+  // （维护员/管理员/超管）；无权限时不显示按钮，服务端仍会再拦一次。
+  var wo = (c.status === 'failed' || c.status === 'conditional') && aimsCanCalibrate()
     ? '<div class="ai-actions"><button class="btn btn-primary" id="labWoBtn" onclick="labCreateWorkOrder()">' + escHtml(tt('certWo')) + '</button></div><div id="labWoMsg"></div>'
     : '';
   return '<div class="st-cert st-' + escHtml(c.status) + '"><span class="st-status">' + escHtml(tt(c.status)) + '</span> <span>' + Math.round(c.score || 0) + '% ' + escHtml(tt('criteriaPassed')) + '</span>' + vu + '</div>'
@@ -4683,6 +4772,117 @@ function loadLabSamplesFromDatabase() {
         + '</td><td>' + (s.lab_value != null ? s.lab_value : '-') + '</td><td>' + (s.online_value != null ? s.online_value : '-')
         + '</td><td>' + (s.sampled_at || '-') + '</td></tr>';
     }).join('') || '<tr><td colspan="5" style="text-align:center;color:#999">No samples yet</td></tr>';
+  }).catch(function() { /* backend unreachable */ });
+}
+
+
+// ===== Calibration 标定管理 (1.0.13 P2) =====
+function calibSelectedDeviceId() {
+  var sel = document.getElementById('calibDev');
+  return sel && sel.value ? parseInt(sel.value, 10) : null;
+}
+function calibFmt(t) { return t ? escHtml(String(t).replace('T', ' ').slice(0, 19)) : '-'; }
+function calibNum(v) { return (v == null || v === '') ? null : Number(v); }
+
+function loadCalibrationPage() {
+  var sel = document.getElementById('calibDev');
+  if (sel && devices && devices.length) {
+    var cur = sel.value;
+    sel.innerHTML = devices.map(function(d) {
+      return '<option value="' + escHtml(d.dbId) + '">' + escHtml(d.id) + ' · ' + escHtml(d.name) + '</option>';
+    }).join('');
+    if (cur) sel.value = cur;
+    if (!sel.value && sel.options.length) sel.selectedIndex = 0;
+  }
+  loadCalibrationList();
+  loadCalibrationTrend();
+  loadCalibrationDue();
+}
+
+function calibDevChanged() { loadCalibrationList(); loadCalibrationTrend(); }
+
+function loadCalibrationDue() {
+  var box = document.getElementById('calibDue');
+  if (!box) return;
+  aimsFetch('/calibration/due').then(function(rows) {
+    if (!Array.isArray(rows) || !rows.length) {
+      box.innerHTML = '<div class="alert-item alert-normal">No device is due for calibration within 7 days</div>';
+      return;
+    }
+    box.innerHTML = '<div class="alert-item alert-warning">Calibration due within 7 days: ' + rows.map(function(r) {
+      return escHtml(r.device_code) + ' (' + escHtml(r.next_due) + ', ' +
+        (r.overdue ? 'overdue ' + Math.abs(r.days_left) + ' day(s)' : r.days_left + ' day(s) left') + ')';
+    }).join('; ') + '</div>';
+  }).catch(function() { /* backend unreachable */ });
+}
+
+function loadCalibrationList() {
+  var tbody = document.getElementById('calibBody');
+  if (!tbody) return;
+  var devId = calibSelectedDeviceId();
+  var comp = (document.getElementById('calibCompFilter') || {}).value || '';
+  var q = '/calibration/?limit=100' + (devId ? '&device_id=' + devId : '') + (comp ? '&component_name=' + encodeURIComponent(comp) : '');
+  aimsFetch(q).then(function(rows) {
+    if (!Array.isArray(rows)) return;
+    tbody.innerHTML = rows.map(function(r) {
+      return '<tr><td>' + calibFmt(r.calibrated_at) + '</td><td>' + escHtml(r.component_name || '-') + '</td><td>' + escHtml(r.gas_batch || '-') +
+        '</td><td>' + (r.gas_concentration != null ? r.gas_concentration : '-') + '</td><td>' + escHtml(r.gas_expires_at || '-') +
+        '</td><td>' + (r.deviation_before != null ? r.deviation_before : '-') + '</td><td>' + (r.deviation_after != null ? r.deviation_after : (r.deviation != null ? r.deviation : '-')) +
+        '</td><td>' + escHtml(r.result || '-') + '</td><td>' + escHtml(r.operator || '-') +
+        '</td><td><button class="btn btn-gray" onclick="deleteCalibration(' + r.id + ')">Delete</button></td></tr>';
+    }).join('') || '<tr><td colspan="10" style="text-align:center;color:#999">No calibration records yet</td></tr>';
+  }).catch(function() { /* backend unreachable */ });
+}
+
+function loadCalibrationTrend() {
+  var box = document.getElementById('calibTrend');
+  if (!box) return;
+  var devId = calibSelectedDeviceId();
+  if (!devId) { box.innerHTML = 'Select a device to see its drift trend'; return; }
+  aimsFetch('/calibration/' + devId + '/trend').then(function(t) {
+    if (!t || !t.points) return;
+    var slope = (t.slope_per_day == null) ? 'not enough records for a slope' : ('slope ' + Number(t.slope_per_day).toFixed(4) + ' / day, ' + t.direction);
+    box.innerHTML = '<div style="margin-bottom:8px">' + t.n + ' record(s); ' + escHtml(slope) +
+      '; first-to-last change ' + (t.first_last_diff != null ? t.first_last_diff : '-') + '</div>' +
+      '<div class="table-wrap" style="box-shadow:none;padding:0"><table><thead><tr><th>Calibrated at</th><th>Deviation</th><th>Result</th></tr></thead><tbody>' +
+      t.points.map(function(p) {
+        return '<tr><td>' + calibFmt(p.calibrated_at) + '</td><td>' + (p.deviation != null ? p.deviation : '-') + '</td><td>' + escHtml(p.result || '-') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }).catch(function() { /* backend unreachable */ });
+}
+
+function submitCalibration() {
+  var msg = document.getElementById('calibFormMsg');
+  var devId = calibSelectedDeviceId();
+  if (!devId) { if (msg) msg.innerHTML = '<div class="alert-item alert-warning">Select a device first</div>'; return; }
+  var at = (document.getElementById('calibAt') || {}).value || null;
+  var body = {
+    device_id: devId,
+    component_name: (document.getElementById('calibComp') || {}).value || null,
+    calibrated_at: at ? new Date(at).toISOString() : null,
+    calibration_gas: (document.getElementById('calibGas') || {}).value || null,
+    gas_batch: (document.getElementById('calibGasBatch') || {}).value || null,
+    gas_concentration: calibNum((document.getElementById('calibGasConc') || {}).value),
+    gas_expires_at: (document.getElementById('calibGasExp') || {}).value || null,
+    deviation_before: calibNum((document.getElementById('calibDevBefore') || {}).value),
+    deviation_after: calibNum((document.getElementById('calibDevAfter') || {}).value),
+    result: (document.getElementById('calibResult') || {}).value || null,
+    operator: (document.getElementById('calibOperator') || {}).value || null,
+    notes: (document.getElementById('calibNotes') || {}).value || null,
+    next_due: (document.getElementById('calibNextDue') || {}).value || null
+  };
+  aimsFetch('/calibration/', {method: 'POST', body: JSON.stringify(body)}).then(function(r) {
+    if (msg) msg.innerHTML = '<div class="alert-item alert-normal">Calibration record saved</div>';
+    loadCalibrationList(); loadCalibrationTrend(); loadCalibrationDue();
+  }).catch(function(e) {
+    if (msg) msg.innerHTML = '<div class="alert-item alert-critical">Save failed: ' + escHtml((e && e.message) || e) + '</div>';
+  });
+}
+
+function deleteCalibration(id) {
+  if (!confirm('Delete this calibration record?')) return;
+  aimsFetch('/calibration/' + id, {method: 'DELETE'}).then(function() {
+    loadCalibrationList(); loadCalibrationTrend(); loadCalibrationDue();
   }).catch(function() { /* backend unreachable */ });
 }
 
@@ -6360,8 +6560,10 @@ function loadAlarms() {
       tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#999">' + L('No alarms (running within thresholds)', '暂无报警（阈值内运行正常）') + '</td></tr>';
     } else {
       tbody.innerHTML = ALARM_CACHE.map(function(a) {
-        var canAck = a.status === 'active';
-        var canResolve = a.status !== 'resolved';
+        // P0（1.0.13）：无权限时不显示对应按钮（确认须 alarm.ack，解决须 alarm.close）；
+        // 服务端仍会再拦一次，这里只是不让用户点到注定 403 的按钮。
+        var canAck = a.status === 'active' && aimsCanAck();
+        var canResolve = a.status !== 'resolved' && aimsCanResolve();
         return '<tr>'
           + '<td>#' + a.id + '</td>'
           + '<td>' + escHtml((a.triggered_at || '').replace('T', ' ').slice(0, 19)) + '</td>'
@@ -6396,22 +6598,62 @@ function alarmResolve(id) {
 function loadAlarmRules() {
   var tbody = document.getElementById('alarmRuleBody');
   if (!tbody) return;
+  // P0（1.0.13）：新建规则须 alarm.rule.write（仅管理员/超管），无权限时不显示按钮。
+  var cb = document.getElementById('ruleCreateBtn');
+  if (cb) cb.style.display = aimsCanRuleWrite() ? '' : 'none';
   aimsFetch('/alarms/rules').then(function(rows) {
     if (!Array.isArray(rows) || !rows.length) {
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#999">' + L('No rules', '暂无规则') + '</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#999">' + L('No rules', '暂无规则') + '</td></tr>';
       return;
     }
     tbody.innerHTML = rows.map(function(r) {
       var lowHigh = (r.low_limit != null ? L('Low ', '低 ') + r.low_limit : '') + (r.high_limit != null ? L(' High ', ' 高 ') + r.high_limit : '');
+      var isa = L('Deadband ', '死区 ') + (r.deadband != null ? r.deadband : 0)
+        + ' · ' + L('Delay ', '延时 ') + (r.delay_seconds != null ? r.delay_seconds : 0) + 's'
+        + ' · ' + ((r.chatter_limit ? L('Chatter ', '抖动 ') + r.chatter_limit + '/' + (r.chatter_window_seconds || 60) + 's' : L('Chatter off', '抖动关')));
       return '<tr><td>' + r.id + '</td><td>' + escHtml(r.rule_type || '-')
         + (r.component_name ? ' · ' + escHtml(r.component_name) : '') + '</td>'
         + '<td>' + escHtml(r.rule_type || '-') + '</td>'
         + '<td>' + escHtml(lowHigh.trim() || '-') + '</td>'
         + '<td><span class="tag ' + alarmSevClass(r.severity) + '">' + escHtml(r.severity || '-') + '</span></td>'
-        + '<td>' + (r.is_enabled === false ? L('No', '否') : L('Yes', '是')) + '</td></tr>';
+        + '<td>' + (r.is_enabled === false ? L('No', '否') : L('Yes', '是')) + '</td>'
+        + '<td>' + escHtml(isa) + '</td></tr>';
     }).join('');
   }).catch(function(e) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#f5222d">' + L('Load failed: ', '加载失败：') + escHtml(e.message || e) + '</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#f5222d">' + L('Load failed: ', '加载失败：') + escHtml(e.message || e) + '</td></tr>';
+  });
+}
+function ruleShowForm() {
+  var f = document.getElementById('ruleForm');
+  if (f) f.style.display = '';
+}
+function ruleHideForm() {
+  var f = document.getElementById('ruleForm');
+  if (f) f.style.display = 'none';
+  var m = document.getElementById('ruleFormMsg');
+  if (m) m.textContent = '';
+}
+function ruleCreate() {
+  var msg = document.getElementById('ruleFormMsg');
+  var dev = document.getElementById('ruleDeviceId').value;
+  var comp = document.getElementById('ruleComponent').value.trim();
+  var low = document.getElementById('ruleLow').value;
+  var high = document.getElementById('ruleHigh').value;
+  if (!dev || !comp) {
+    if (msg) msg.textContent = L('Device ID and component are required.', '设备 ID 与组分必填。');
+    return;
+  }
+  var body = {device_id: parseInt(dev, 10), component_name: comp, rule_type: 'threshold',
+    severity: document.getElementById('ruleSeverity').value};
+  if (low !== '') body.low_limit = parseFloat(low);
+  if (high !== '') body.high_limit = parseFloat(high);
+  aimsFetch('/alarms/rules', {method: 'POST', body: JSON.stringify(body)}).then(function() {
+    ruleHideForm();
+    loadAlarmRules();
+  }).catch(function(e) {
+    if (msg) msg.textContent = (e && e.httpStatus === 403)
+      ? L('No permission to manage alarm rules.', '没有管理报警规则的权限。')
+      : L('Create failed: ', '新建失败：') + (e.message || e);
   });
 }
 
@@ -6439,6 +6681,19 @@ function sysToggleUser(id, active) {
 function loadSysAudit() {
   var tbody = document.getElementById('sysAuditBody');
   if (!tbody) return;
+  // P0（1.0.13）：在管理界面说明审计保留期（system_settings 的
+  // audit_log_retention_days，默认 730 天；未配或读不到时按 730 天显示）。
+  var note = document.getElementById('sysAuditNote');
+  if (note) {
+    aimsFetch('/system/settings/audit_log_retention_days').then(function(s) {
+      var days = (s && s.value) || '730';
+      note.textContent = L('Audit logs are kept for ' + days + ' days (system setting audit_log_retention_days); expired rows are purged by the daily retention job. Audit records cannot be edited or deleted — export only.',
+        '审计日志保留 ' + days + ' 天（系统设置 audit_log_retention_days），到期由每日保留任务自动清理；审计记录不可修改、不可删除，只能导出。');
+    }).catch(function() {
+      note.textContent = L('Audit logs are kept for 730 days by default (system setting audit_log_retention_days). Audit records cannot be edited or deleted — export only.',
+        '审计日志默认保留 730 天（系统设置 audit_log_retention_days）；审计记录不可修改、不可删除，只能导出。');
+    });
+  }
   aimsFetch('/system/audit-logs?limit=100').then(function(r) {
     var rows = Array.isArray(r) ? r : (r.items || []);
     if (!rows.length) { tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#999">' + L('No audit records', '暂无审计记录') + '</td></tr>'; return; }
@@ -6448,6 +6703,26 @@ function loadSysAudit() {
         + '<td style="max-width:360px;word-break:break-all">' + escHtml(a.detail ? JSON.stringify(a.detail) : '-') + '</td></tr>';
     }).join('');
   }).catch(function(e) { tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#f5222d">' + L('Load failed: ', '加载失败：') + escHtml(e.message || e) + '</td></tr>'; });
+}
+function sysExportAudit(fmt) {
+  // P0（1.0.13）：审计导出（JSON/CSV）。aimsFetch 只处理 JSON，这里用原生
+  // fetch + blob 下载；服务端按 audit.export 权限放行（管理员/审计角色）。
+  var token = aimsTokens().access;
+  fetch(apiBase() + '/system/audit/export?format=' + fmt, {
+    headers: token ? {'Authorization': 'Bearer ' + token} : {}
+  }).then(function(resp) {
+    if (!resp.ok) throw new Error(resp.status === 403
+      ? L('No permission to export audit logs.', '没有导出审计日志的权限。')
+      : ('HTTP ' + resp.status));
+    return resp.blob();
+  }).then(function(blob) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'aims-audit-export-' + new Date().toISOString().slice(0, 10) + '.' + fmt;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function() { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }).catch(function(e) { alert(L('Export failed: ', '导出失败：') + (e.message || e)); });
 }
 function loadSysComponents() {
   var box = document.getElementById('sysCompBox');

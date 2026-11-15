@@ -146,7 +146,7 @@ def test_menu_items_have_settings_shortcuts_quit_and_keep_existing(tmp_path):
     texts = [t(None) if callable(t) else t for t in texts]
     assert texts == ["当前报警：未获取", "SEPARATOR", "打开 AIMS 主界面", "设置", "用户快捷键",
                      "立即备份数据库", "打开数据目录", "打开日志目录", "生成诊断报告", "重启服务",
-                     "开机自动启动", "新报警弹出气泡通知", "SEPARATOR", "版本 1.0.12", "退出程序"]
+                     "开机自动启动", "新报警弹出气泡通知", "SEPARATOR", "版本 1.0.13", "退出程序"]
     assert "退出" not in texts  # 老的“退出”已改名“退出程序”，不要两个退出入口
 
 

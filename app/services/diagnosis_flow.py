@@ -22,10 +22,10 @@ from sqlalchemy.orm import Session
 from app.models.ai import AIDiagnosis
 from app.models.alarm import Alarm, AlarmRule
 from app.models.device import Device
+from app.models.industrial import AIModelVersion
 from app.models.maintenance import MaintenanceSOP
 from app.models.measurement import Measurement
-from app.services import repair_feedback
-from app.services.ai_cores import match_diagnosis
+from app.services import ai_cores, repair_feedback
 from app.services.symptom_detect import detect_symptom
 
 logger = logging.getLogger(__name__)
@@ -33,6 +33,37 @@ logger = logging.getLogger(__name__)
 AI_DRAFT_VERSION = "AI-draft"  # 与 studio_data.AI_DRAFT_VERSION 一致: 不把 AI 草稿当作已审核 SOP 推荐
 EVIDENCE_HOURS = 24
 KB_LIMIT = 3
+# 诊断写不进版本时用的占位值（不是缺省推断，是明确标出“当时没有可用的版本信息”）
+UNKNOWN_VERSION = "unknown"
+
+
+def get_current_model_version(db: Session) -> str:
+    """当前模型版本：ai_model_versions 最新一行（id 最大）的 version。
+
+    来源：POST /industrial/models 登记的模型版本（见 app/api/v1/industrial.py）。
+    本批只做字符串快照，不加外键（避免 PG/SQLite 迁移差异）；表里没有
+    “诊断专用 model_key”的约定，取最新行——若之后多种模型共用此表，
+    应按 task/model_key 过滤后再取最新。
+    """
+    row = db.scalar(select(AIModelVersion).order_by(AIModelVersion.id.desc()).limit(1))
+    if row is None or not (row.version or "").strip():
+        return UNKNOWN_VERSION
+    return row.version
+
+
+def get_rule_pack_version() -> str:
+    """当前规则包版本：cores/ai/diagnosis_rules.json 顶层的 "version" 字段。
+
+    来源：app/services/ai_cores.load_json_core（同 match_diagnosis 读的同一份包）。
+    文件缺失/损坏/无 version 字段时返回 "unknown"，绝不让版本读取拖垮诊断。
+    """
+    try:
+        pack = ai_cores.load_json_core("diagnosis_rules.json") or {}
+        version = (pack.get("version") or "").strip() if isinstance(pack, dict) else ""
+        return version or UNKNOWN_VERSION
+    except Exception:  # noqa: BLE001
+        logger.exception("rule pack version lookup failed")
+        return UNKNOWN_VERSION
 
 # 规则包(diagnosis_rules.json)是分析仪读数类的, 没有通讯/数据质量类故障, 这两类用内置模板。
 _BUILTIN = {
@@ -68,8 +99,13 @@ def _aware(dt: Optional[datetime]) -> Optional[datetime]:
 # --------------------------------------------------------------- evidence ----
 def gather_evidence(
     db: Session, device_id: int, component_name: str, *, as_of: Optional[datetime] = None, hours: int = EVIDENCE_HOURS
-) -> tuple[list[float], int]:
-    """(有效读数, 被剔除的 bad 读数条数)。bad 质量的读数不是证据。"""
+) -> tuple[list[float], int, int]:
+    """(有效读数, 被剔除的 bad 读数条数, 被剔除的标定中/维护中/通讯中断读数条数)。
+
+    bad / calibrating / maintenance / comm_lost 质量的读数都不是证据。
+    uncertain 保持 1.0.12 语义：仍是证据（只在报警信息里注明存疑）。"""
+    from app.services import data_quality
+
     end = _aware(as_of) or datetime.now(timezone.utc)
     start = end - timedelta(hours=hours)
     base = (
@@ -79,10 +115,23 @@ def gather_evidence(
         Measurement.time <= end,
     )
     values = db.scalars(
-        select(Measurement.value).where(*base, Measurement.quality != "bad").order_by(Measurement.time.asc())
+        select(Measurement.value).where(
+            *base,
+            Measurement.quality.not_in(
+                ("bad", data_quality.CALIBRATING, data_quality.MAINTENANCE, data_quality.COMM_LOST)
+            ),
+        ).order_by(Measurement.time.asc())
     ).all()
     bad = db.scalar(select(func.count()).select_from(Measurement).where(*base, Measurement.quality == "bad")) or 0
-    return list(values), int(bad)
+    quality_excluded = db.scalar(
+        select(func.count()).select_from(Measurement).where(
+            *base,
+            Measurement.quality.in_(
+                (data_quality.CALIBRATING, data_quality.MAINTENANCE, data_quality.COMM_LOST)
+            ),
+        )
+    ) or 0
+    return list(values), int(bad), int(quality_excluded)
 
 
 def _direction_symptom(db: Session, alarm: Alarm) -> str:
@@ -153,7 +202,7 @@ def build_draft(
     """确定性地生成一份诊断草稿(尚未落库)。kb_hits 传入则不再检索(异步路径可预先用向量检索)。"""
     alarm_type = (alarm.alarm_type if alarm is not None else None) or "process"
     as_of = _aware(alarm.triggered_at) if alarm is not None else None
-    recent, bad_excluded = gather_evidence(db, device.id, component_name, as_of=as_of)
+    recent, bad_excluded, quality_excluded = gather_evidence(db, device.id, component_name, as_of=as_of)
 
     symptom_text = (symptom or "").strip()
     auto_detected = False
@@ -169,7 +218,7 @@ def build_draft(
             merged = " ".join(dict.fromkeys(f"{detected or ''} {direction}".split()))
             symptom_text = merged or "unknown"
             auto_detected = bool(merged)
-        matched = match_diagnosis(symptom_text, component_name)
+        matched = ai_cores.match_diagnosis(symptom_text, component_name)
 
     family = repair_feedback.symptom_family(symptom_text)
     confidence = float(matched["confidence"])
@@ -207,6 +256,12 @@ def build_draft(
         )
         kb_hits = kb_lookup(db, q)
 
+    # 1.0.13 P3：诊断可追溯——写诊断时把当时的模型版本与规则包版本快照下来，
+    # 之后模型/规则包再升级，旧诊断仍能说清自己是哪个版本产出的。只查一次，
+    # 草稿顶层与 evidence 快照用同一份值。
+    model_version = get_current_model_version(db)
+    rule_pack_version = get_rule_pack_version()
+
     return {
         "device_id": device.id,
         "component_name": component_name,
@@ -215,12 +270,17 @@ def build_draft(
         "diagnosis": diagnosis,
         "confidence": confidence,
         "recommendation": recommendation,
+        "model_version": model_version,
+        "rule_pack_version": rule_pack_version,
         "evidence": {
             "alarm_type": alarm_type,
             "rule_id": matched.get("rule_id"),
+            "model_version": model_version,
+            "rule_pack_version": rule_pack_version,
             "window_hours": EVIDENCE_HOURS,
             "points": len(recent),
             "bad_excluded": bad_excluded,
+            "quality_excluded": quality_excluded,
             "as_of": as_of.isoformat() if as_of else None,
             "anomaly": anomaly_info,
             "feedback_note": feedback_note,
@@ -244,6 +304,10 @@ def persist(
         alarm_id=alarm.id if alarm is not None else None,
         source=source,
         evidence=draft["evidence"],
+        # 1.0.13 P3：版本快照列。旧草稿（无此键，如其他调用方直接拼的 draft）
+        # 用 .get 回退到 "unknown"，不让缺键把落库拖垮。
+        model_version=draft.get("model_version") or UNKNOWN_VERSION,
+        rule_pack_version=draft.get("rule_pack_version") or UNKNOWN_VERSION,
     )
     db.add(row)
     db.flush()
@@ -271,11 +335,18 @@ def work_order_brief(alarm: Optional[Alarm], diagnosis: AIDiagnosis) -> str:
         f"【AI诊断 #{diagnosis.id}｜{_SOURCE_CN.get(diagnosis.source or 'manual', diagnosis.source)}】"
         f"症状: {diagnosis.symptom}；置信度 {float(diagnosis.confidence or 0):.0%}"
     )
+    # 1.0.13 P3：工单摘要也带版本快照，事后复盘不用再反查诊断行。
+    lines.append(
+        f"模型版本: {diagnosis.model_version or UNKNOWN_VERSION}；"
+        f"规则包版本: {diagnosis.rule_pack_version or UNKNOWN_VERSION}"
+    )
     lines.append(f"诊断: {diagnosis.diagnosis}")
     lines.append(f"建议: {diagnosis.recommendation}")
     basis = f"近 {ev.get('window_hours', EVIDENCE_HOURS)}h 有效读数 {ev.get('points', 0)} 条"
     if ev.get("bad_excluded"):
         basis += f"（已剔除 bad 质量 {ev['bad_excluded']} 条）"
+    if ev.get("quality_excluded"):
+        basis += f"（已剔除标定中/维护中/通讯中断 {ev['quality_excluded']} 条）"
     if ev.get("feedback_note"):
         basis += f"；{ev['feedback_note']}"
     lines.append(f"【诊断依据】{basis}")

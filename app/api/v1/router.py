@@ -13,6 +13,7 @@ from app.api.v1 import (
     analysis,
     assets,
     auth,
+    calibration,
     communication,
     dashboard,
     devices,
@@ -54,6 +55,7 @@ api_router.include_router(ai_feedback.router, dependencies=_auth)
 api_router.include_router(ai_studio.router, dependencies=_auth)
 api_router.include_router(ai_studio.lab_router, dependencies=_auth)
 api_router.include_router(maintenance.router, dependencies=_auth)
+api_router.include_router(calibration.router, dependencies=_auth)
 api_router.include_router(assets.router, dependencies=_auth)
 api_router.include_router(analysis.router, dependencies=_auth)
 api_router.include_router(lab.router, dependencies=_auth)

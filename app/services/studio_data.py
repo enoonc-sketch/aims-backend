@@ -176,7 +176,35 @@ def lab_compare(db: Session, device_id: int, component: str, window_minutes: flo
         values = [float(v) for _, v in m]
     pairs, unmatched = la.pair_with_measurements(samples, times, values, window_minutes=window_minutes, aggregate=aggregate)
     with_lab = sum(1 for s in samples if s["lab_value"] is not None)
-    return {"sample_count": with_lab, "pairs": pairs, "unmatched": unmatched, "stats": la.compare_stats(pairs)}
+    # P2 联动：取最近一次标定记录（优先同组分，无则取该设备最近一次），判断
+    # 这次化验-在线偏差是仪表漂移还是工况变化。无记录 / 无标定后样本时结论为
+    # unknown，不猜。
+    last_cal = _latest_calibration(db, device_id, component)
+    calibration_link = la.link_calibration(
+        pairs,
+        {"calibrated_at": last_cal.calibrated_at,
+         "deviation": float(last_cal.deviation_after)
+         if last_cal.deviation_after is not None else
+         (float(last_cal.deviation) if last_cal.deviation is not None else None)}
+        if last_cal is not None else None,
+    )
+    return {"sample_count": with_lab, "pairs": pairs, "unmatched": unmatched,
+            "stats": la.compare_stats(pairs), "calibration_link": calibration_link}
+
+
+def _latest_calibration(db: Session, device_id: int, component: str):
+    """Newest calibration record for the device, preferring the same
+    component; falls back to the device's newest record of any component."""
+    from app.models.device import DeviceCalibrationRecord
+
+    stmt = (select(DeviceCalibrationRecord)
+            .where(DeviceCalibrationRecord.device_id == device_id)
+            .order_by(DeviceCalibrationRecord.calibrated_at.desc(),
+                      DeviceCalibrationRecord.id.desc()))
+    row = db.scalar(stmt.where(DeviceCalibrationRecord.component_name == component))
+    if row is None:
+        row = db.scalar(stmt)
+    return row
 
 
 def latest_certification_ids(db: Session, device_id: Optional[int] = None, component_name: Optional[str] = None) -> list[int]:
