@@ -35,6 +35,27 @@
 > 安装布局：程序在 `C:\Program Files\AIMS`，数据在 `C:\ProgramData\AIMS`
 > （Config / Database / Models / Logs / Uploads / Backup），升级与卸载默认都不动数据。
 
+## 界面截图（1.0.13，中文界面）
+
+**仪表盘** — 设备总数、在线、告警、故障、工单与状态分布。
+
+![仪表盘](docs/screenshots/01-dashboard.png)
+
+**报警** — 报警列表，确认/解决按权限显示（1.0.13）。
+
+![报警](docs/screenshots/02-alarms.png)
+
+**标定管理** — 新建标定记录、漂移趋势与标定记录表（1.0.13）。
+
+![标定管理](docs/screenshots/03-calibration.png)
+
+**修改密码** — 首次用默认账号登录时强制先改密码，才能用其他功能（1.0.13）。
+
+![修改密码](docs/screenshots/04-change-password.png)
+
+**用户管理** — 账号列表、启用/停用与超级管理员（1.0.13）。
+
+![用户管理](docs/screenshots/05-users.png)
 
 后端基础框架，对应前端原型 `AIMS_完整版.html`（Dashboard / Devices / Comm / Data /
 Data Analysis / AI Center / Knowledge / Maintenance / Assets / Lab / System 等模块）。
