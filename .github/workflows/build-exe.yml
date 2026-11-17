@@ -1,8 +1,8 @@
 name: build-exe
 # 在 GitHub 云端的 Windows 机器上打包 AIMS 后端：不需要自己电脑装 Python。
-# 用法：把这个文件放到仓库 .github/workflows/build-exe.yml → Actions → build-exe → Run workflow，
-# 跑完在页面底部 Artifacts 里下载两个产物：AIMS-Backend-Lite（文件夹，里面就是 AIMS-Backend.exe，双击运行）
-# 和 AIMS-Backend-Setup-Lite（安装包，AIMS-Backend-Setup.exe，双击安装）。
+# 用法：Actions → build-exe → Run workflow，
+# 跑完在页面底部 Artifacts 里下载一个产物：AIMS-Backend-Setup-Lite（安装包，AIMS-Backend-Setup.exe，双击安装）。
+# 只上传安装包（便携版文件夹不再上传），产物保留 3 天，防止 Actions 存储配额满。
 # 也可以推一个 v* 标签（如 v0.5.5）自动触发。
 on:
   workflow_dispatch:
@@ -78,9 +78,6 @@ jobs:
           Get-Item installer_output\AIMS-Backend-Setup.exe | Select-Object FullName, Length | Format-Table -AutoSize
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ inputs.ai_stack == 'lite' && 'AIMS-Backend-Lite' || 'AIMS-Backend' }}
-          path: dist/AIMS-Backend/
-      - uses: actions/upload-artifact@v7
-        with:
           name: ${{ inputs.ai_stack == 'lite' && 'AIMS-Backend-Setup-Lite' || 'AIMS-Backend-Setup' }}
           path: installer_output/AIMS-Backend-Setup.exe
+          retention-days: 3
