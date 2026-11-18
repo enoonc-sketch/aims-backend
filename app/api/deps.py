@@ -13,10 +13,13 @@ from app.models.system import User, UserRole, Role, RolePermission, Permission
 
 security_scheme = HTTPBearer(auto_error=False)
 
-def get_current_user_optional(db: Session = Depends(get_db), creds: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme)) -> Optional[User]:
+def get_current_user_optional(request: Request, db: Session = Depends(get_db), creds: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme)) -> Optional[User]:
     if creds is None or not creds.credentials: return None
     payload = decode_access_token(creds.credentials)
     if not payload or "sub" not in payload: return None
+    # fix-3 的令牌标记：仍在用默认口令时签发方打上 pwd_default（见 auth._issue_tokens）。
+    # 无标记的旧令牌 / 1.0.13 签发的令牌默认为 False，列检查仍会拦住默认口令账号。
+    request.state.pwd_default = bool(payload.get("pwd_default"))
     try: uid=int(payload["sub"])
     except (TypeError, ValueError): return None
     user=db.get(User, uid)
@@ -25,9 +28,19 @@ def get_current_user_optional(db: Session = Depends(get_db), creds: Optional[HTT
         return user
     return None
 
-def get_current_user(user: Optional[User] = Depends(get_current_user_optional)) -> User:
+def get_current_user(request: Request, user: Optional[User] = Depends(get_current_user_optional)) -> User:
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated", headers={"WWW-Authenticate":"Bearer"})
+    # fix-3 的令牌检查（与全局 enforce_password_change 并存）。
+    # 1.0.14 修复：不再按令牌里的 pwd_default 快照拦人——令牌是签发时的快照，
+    # 改密后旧令牌（15~60 分钟有效期内）还带着它，会把已改过密码的账号继续拦
+    # 在业务接口外。只按新鲜判定 user_must_change_password（数据库列 + 当前口令
+    # 哈希现算）拦：默认口令账号的新鲜判定恒为真，照样拦得住；令牌标记只留在
+    # 登录/刷新响应里给前端弹改密窗用。
+    if (settings.DEV_ADMIN_FORCE_PASSWORD_CHANGE
+            and user_must_change_password(user)
+            and not _is_pwchange_allowed(request.url.path, request.method)):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PASSWORD_CHANGE_REQUIRED)
     return user
 
 def user_must_change_password(user: User) -> bool:
@@ -54,20 +67,49 @@ def user_must_change_password(user: User) -> bool:
     )
 
 PASSWORD_CHANGE_REQUIRED = "password_change_required"
-# 账号被要求先改密码时，仍然放行的接口（前缀 /api/v1 之后的路径）
-_PWCHANGE_ALLOWED = ("/auth/me", "/auth/change-password", "/auth/logout", "/auth/refresh", "/auth/login", "/auth/ui-state")
+# 账号被要求先改密码时，仍然放行的接口（前缀 /api/v1 之后的路径 -> 允许的方法）。
+# 1.0.13 的清单是 fix-3 清单（/auth/me、/auth/change-password、/auth/logout、/auth/refresh）
+# 的超集，另加 /auth/login 与 /auth/ui-state；两套机制共用同一份清单。
+# 1.0.14 修复：按方法区分——旧代码只看路径，PATCH /auth/me（改姓名/邮箱）
+# 也被放行，等于被强制改密的账号还能改资料。/auth/me 只放行 GET。
+_PWCHANGE_ALLOWED = {
+    "/auth/me": {"GET"},
+    "/auth/change-password": {"POST"},
+    "/auth/logout": {"POST"},
+    "/auth/refresh": {"POST"},
+    "/auth/login": {"POST"},
+    "/auth/ui-state": {"POST"},
+}
+# fix-3 的同名常量别名（原值为大写长句；1.0.14 统一用小写 password_change_required 作唯一 API 契约）
+PASSWORD_CHANGE_ALLOWED_PATHS = tuple(_PWCHANGE_ALLOWED)
+
+
+def _is_pwchange_allowed(path: str, method: str = "GET") -> bool:
+    """改密码相关接口是否放行：去掉 /api/v1 前缀后与 _PWCHANGE_ALLOWED 比对（含方法）。"""
+    if not path.startswith("/api/"):
+        return True
+    tail = path.split("/api/", 1)[1]
+    tail = "/" + tail.split("/", 1)[1] if "/" in tail else "/"      # 去掉版本段 v1
+    allowed = _PWCHANGE_ALLOWED.get(tail.rstrip("/"))
+    return allowed is not None and method.upper() in allowed
+
 
 def enforce_password_change(request: Request, user: Optional[User] = Depends(get_current_user_optional)) -> None:
     """全局依赖：默认口令账号必须先改密码，否则除 _PWCHANGE_ALLOWED 外的 /api 接口一律 403。
-    服务端强制，不只靠前端界面拦。get_current_user_optional 在一次请求里有缓存，不会多查一次库。"""
-    if user is None or not user_must_change_password(user):
+    服务端强制，不只靠前端界面拦。get_current_user_optional 在一次请求里有缓存，不会多查一次库。
+
+    判定只用新鲜的 user_must_change_password（数据库列，或现算的默认口令哈希）：
+    1.0.14 修复——旧代码还 OR 了令牌里的 pwd_default 快照，改密后旧令牌在有效期内
+    会继续拦人（见 get_current_user）。令牌标记不再参与拦截，只留在登录/刷新
+    响应里给前端弹改密窗。重置密码等只置列的场景下，列检查单独拦住。
+    """
+    if user is None:
         return
-    path = request.url.path
-    if not path.startswith("/api/"):
+    if not settings.DEV_ADMIN_FORCE_PASSWORD_CHANGE:
+        return  # 开关关掉时不拦（与 user_must_change_password 同口径）
+    if not user_must_change_password(user):
         return
-    tail = path.split("/api/", 1)[1]
-    tail = "/" + tail.split("/", 1)[1] if "/" in tail else "/"      # 去掉版本段 v1
-    if tail.rstrip("/") in _PWCHANGE_ALLOWED:
+    if _is_pwchange_allowed(request.url.path, request.method):
         return
     raise HTTPException(status_code=403, detail=PASSWORD_CHANGE_REQUIRED)
 

@@ -203,6 +203,10 @@ def schedule_retention(hour: int = 3) -> None:
         coalesce=True,
     )
     logger.info("Scheduled daily retention job at %02d:30 UTC", hour)
+    # 1.0.14 修复：docstring 承诺"启动时也跑一次，让久未开机的机器追上来"，
+    # 旧代码只注册了定时任务、从没兑现——停机几天的机器要等到次日 03:30 才清理。
+    # _run_retention 内部已捕获异常，启动失败不影响主流程。
+    _run_retention()
 
 
 def _run_retention() -> None:

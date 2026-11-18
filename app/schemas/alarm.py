@@ -107,6 +107,11 @@ class MaintenanceWindowOut(BaseModel):
     starts_at: datetime
     ends_at: datetime
     reason: Optional[str] = None
+    # 1.0.14：fix-3 并进同一张表的列（只读展示；写入口仍走 /maintenance/windows）
+    kind: str = "maintenance"
+    ended_at: Optional[datetime] = None
+    suppressed_breaches: int = 0
+    work_order_id: Optional[int] = None
     created_by: Optional[int] = None
     created_at: Optional[datetime] = None
 

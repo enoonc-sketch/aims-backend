@@ -85,10 +85,19 @@ class MaintenanceWindow(Base):
     id = Column(Integer, primary_key=True)
     device_id = Column(Integer, ForeignKey("devices.id", ondelete="CASCADE"))
     component_name = Column(String(100))
+    # 1.0.13 的列名（starts_at / ends_at）为准；fix-3 的 start_time / end_time 在
+    # API 层与服务层做映射，不另建一套列。fix-3 独有的列见下（迁移 014 补齐）。
     starts_at = Column(DateTime(timezone=True), nullable=False)
     ends_at = Column(DateTime(timezone=True), nullable=False)
     reason = Column(Text)
+    kind = Column(String(20), nullable=False, default="maintenance")  # fix-3：maintenance / calibration / other
+    ended_at = Column(DateTime(timezone=True))  # fix-3：提前结束的时刻；NULL = 按 ends_at 到期
+    suppressed_breaches = Column(Integer, nullable=False, default=0)  # fix-3：窗口内被压制的越限读数次数
+    work_order_id = Column(Integer, ForeignKey("work_orders.id", ondelete="SET NULL"))  # fix-3：关联工单
     created_by = Column(Integer, ForeignKey("users.id"))
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    __table_args__ = (Index("idx_maintenance_windows_device", "device_id"),)
+    __table_args__ = (
+        Index("idx_maintenance_windows_device", "device_id"),
+        Index("idx_mwin_device_time", "device_id", "starts_at", "ends_at"),
+    )

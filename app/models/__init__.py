@@ -5,6 +5,7 @@ from app.models.device import (  # noqa
 )
 from app.models.measurement import MeasurementImport, Measurement  # noqa
 from app.models.alarm import AlarmRule, Alarm, AlarmShelf, MaintenanceWindow  # noqa
+from app.models.maintenance_window import GatewayIngestLog  # noqa  (fix-3：网关入库记录)
 from app.models.maintenance import (  # noqa
     WorkOrder, MaintenanceRecord, MaintenanceSOP, SparePart,
     Asset, AssetDocument, LabSample, LabCorrelationResult, LabAICertification

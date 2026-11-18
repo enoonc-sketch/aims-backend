@@ -105,7 +105,8 @@ $launcherExe = Join-Path $script:DistDir 'launcher\AIMS.exe'
 if (-not (Test-Path -LiteralPath $launcherExe)) { throw "启动器产物缺失：$launcherExe" }
 Invoke-Checked -Exe $launcherExe -Arguments @('--version') -What '启动器 EXE 自检'
 & $Python -m pytest -q (Join-Path $script:RepoRoot 'tests') --maxfail=1
-if ($LASTEXITCODE -ne 0) { Write-Host "  ! 单元测试未全部通过，请先修好再发版" -ForegroundColor Yellow }
+# 1.0.14 修复：测试失败只打印警告、脚本继续往下打安装包——带红的套件也能发版。
+if ($LASTEXITCODE -ne 0) { throw "单元测试未全部通过，请先修好再发版（见上方 pytest 输出）" }
 
 # --------------------------------------------------------------------------- #
 Write-Step "7/8 编译安装程序（Inno Setup）"

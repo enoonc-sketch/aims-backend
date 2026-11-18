@@ -1,6 +1,6 @@
 # AIMS Backend — Industrial Analyzer Smart O&M Platform
 
-> **Windows 离线安装版（1.0.11，基准 0.5.9）**
+> **Windows 离线安装版（1.0.14，基准 1.0.13 + fix-3 移植）**
 >
 > 本仓库现在同时是「Windows 桌面独立软件」的源码：单文件安装包、零外部依赖、
 > 内置 PostgreSQL 16 + pgvector + 本地 AI 引擎、桌面托盘启动器、一键备份/恢复、
@@ -35,7 +35,7 @@
 > 安装布局：程序在 `C:\Program Files\AIMS`，数据在 `C:\ProgramData\AIMS`
 > （Config / Database / Models / Logs / Uploads / Backup），升级与卸载默认都不动数据。
 
-## 界面截图（1.0.13，中文界面）
+## 界面截图（1.0.14，中文界面）
 
 **仪表盘** — 设备总数、在线、告警、故障、工单与状态分布。
 
@@ -281,6 +281,45 @@ AIMS-Backend.exe reset-password admin --password-env AIMS_ADMIN_PW
 - 空库首次启动注入管理员：环境变量 `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_PASSWORD`（须满足密码策略），优先于开发管理员。
 - 开发环境空库自动创建的开发管理员：`ALLOW_DEV_ADMIN` / `DEV_ADMIN_USERNAME` / `DEV_ADMIN_PASSWORD`（默认 `admin` / `admin123`），生产环境禁止，强制开启会拒绝启动。
 - 登录状态下改密码：`POST /api/v1/auth/change-password`。
+
+
+## 采集可靠性：断线补传、维护窗口、首次改密（1.0.14 新增，fix-3 §9 移植）
+
+### 断线补传（存储-转发）
+工业现场网络会断。**采集端**用 `tools/edge_forwarder.py`（纯标准库，可直接放到网关电脑上）：读数先落盘到本地
+SQLite 队列，再按时间顺序分批推给 `POST /api/v1/communication/ingest`；断网、服务重启、5xx 都不丢，
+恢复后自动补传；限流（429）遵守 `Retry-After`；令牌过期自动重登；403/404（账号被要求改密码、`gateway_code`
+填错）这类配置问题只报错、不丢数据；真正被服务端 4xx 拒收的"毒数据"会被二分隔离进死信表，不堵住后面的队列。
+
+**服务端**：按 (点位, 时间) 去重，所以重发是幂等的。一批读数里最新一条也早于 `INGEST_LIVE_WINDOW_MINUTES`
+（默认 15 分钟，或请求里 `backfill=true`）就按补传处理：不做"时间戳过旧"判断（断网超过 24 小时的数据照样可信）、
+**不会因为收到旧数据就关闭通讯中断报警、也不会把离线设备置为在线**；补传期间的越限读数照常报警，报警时间取
+读数自己的时间，信息里注明"补传/历史数据"。每次推送在 `gateway_ingest_log` 留一行（保留 30 天），
+`GET /api/v1/communication/sync-status` 与界面「通讯管理 → 补传 / 同步状态」显示每个网关补传了多少、数据滞后多久——
+滞后持续增大说明采集端还有数据没补上来。行为变化：自动识别为补传的批次不再把设备置为在线（旧数据不能证明设备
+"现在"在线）；`tests/test_chain_e2e.py` 里模拟"设备曾在线、之后沉默"的用例已改为显式声明 `backfill=false`。
+
+### 维护窗口（报警屏蔽）
+分析仪标定 / 维护期间读数本来就不准。`POST /api/v1/maintenance/windows`（界面：维护管理 → 维护窗口）登记一个窗口：
+**必须写原因、必须有到期时间（最长 7 天）**，可限定到某个组分，可预约，可提前结束，创建/结束都写审计。窗口内之后入库的读数
+质量记为 `maintenance`：不触发工艺报警、不触发数据质量报警、不进入诊断/预测/健康评分/异常模型/LLM 上下文，
+也不污染尖峰/冻结判断的基线；窗口内通讯中断扫描也不开报警。被压制的越限次数记在窗口上（屏蔽了什么可追溯）。
+设备自己上报 `quality=calibration|maintenance` 也按维护处理（服务端记为 `calibrating` / `maintenance` 两个细标签，
+处理相同：不报警、不进 AI 证据）。窗口不回溯已入库的数据。
+
+1.0.14 的 `maintenance_windows` 表是 1.0.13 与 fix-3 的并集：1.0.13 已有该表（011 迁移，`starts_at` / `ends_at`），
+1.0.14 用 014 迁移补上 fix-3 才有的 `kind` / `ended_at` / `suppressed_breaches` / `work_order_id` 四列，
+并新建 `gateway_ingest_log` 表；两边接口共用同一张表，不会重复建表。
+
+### 首次登录必须改密码（两套机制并存）
+开发/桌面环境空库自动创建的默认账号是 `admin / admin123`（1.0.13 的默认值，fix-3 的 `admin / admin` 未采用；
+但老库里遗留的 `admin/admin` 账号同样会被强制改密）。用默认口令登录时**两处标记同时打上**：令牌带 `pwd_default`
+标记（fix-3 方案），数据库 `users.must_change_password` 列也为真（1.0.13 方案）；两者都表示"在用默认口令"。
+除改密码相关接口（`/auth/me`、`/auth/change-password`、`/auth/logout`、`/auth/refresh`、`/auth/login`、
+`/auth/ui-state`）外所有接口返回 403 `password_change_required`（统一用 1.0.13 的小写错误码）；
+前端弹出不可关闭的改密码窗口，改完才进入系统。改完密码后两处标记同时清掉（新口令的哈希不再是默认口令，
+新令牌不再带 `pwd_default`），其他接口恢复正常。`DEV_ADMIN_FORCE_PASSWORD_CHANGE=false` 时两套机制同时关闭。
+所有人也可在「系统设置 → 登录」页的"修改密码"里自助修改。生产环境不创建默认账号。
 
 ## 后续可扩展方向
 

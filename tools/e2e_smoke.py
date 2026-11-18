@@ -34,8 +34,17 @@ def J(r):
 # ---------------- AUTH
 r=c.post(B+'/auth/login',json={'username':ADM_U,'password':ADM_P}); tok=r.json(); H={'Authorization':'Bearer '+tok['access_token']}
 rec('auth','login',r.status_code==200)
+# 1.0.14 修复：下面整个强制改密块以 must_change_password 为条件——旧代码里标志
+# 一旦没出现（实例不是全新、或标志回归），整块检查静默跳过、脚本仍能 exit 0。
+# 先把"全新实例首登必须报 must_change_password"本身记为一条检查。
+rec('auth','fresh instance reports must_change_password on first login',bool(tok.get('must_change_password')))
 if tok.get('must_change_password'):
-    # 默认账号(admin/admin123)首次登录必须先改密码：测试实例是一次性的，直接改成临时强口令继续
+    # 默认账号(admin/admin123)首次登录必须先改密码：先验证带默认口令标记的令牌除改密码外一律 403（fix-3 §9，
+    # detail 统一小写 password_change_required，大小写不敏感查），弱口令被拒，再改成临时强口令继续
+    blocked=c.get(B+'/devices',headers=H)
+    rec('auth','default-password login is blocked until the password is changed',blocked.status_code==403 and 'password_change_required' in blocked.text.lower(),f'{blocked.status_code} {blocked.text[:100]}')
+    weak=c.post(B+'/auth/change-password',headers=H,json={'current_password':ADM_P,'new_password':'admin888'})
+    rec('auth','forced change rejects a weak password',weak.status_code==422,str(weak.status_code))
     r2=c.post(B+'/auth/change-password',headers=H,json={'current_password':ADM_P,'new_password':TMP_P})
     rec('auth','forced first-login password change',r2.status_code==200,r2.text[:120])
     tok=r2.json(); ADM_P=TMP_P; H={'Authorization':'Bearer '+tok['access_token']}
@@ -151,6 +160,26 @@ try:
     call('maintenance','fault PDF analyze','POST','/maintenance/fault-pdf/analyze',(200,201),files={'file':('f.pdf',buf.getvalue(),'application/pdf')})
     call('maintenance','fault PDF rejects non-pdf','POST','/maintenance/fault-pdf/analyze',(400,415,422),files={'file':('f.pdf',b'not a pdf','application/pdf')})
 except ImportError: pass
+# ---------------- MAINTENANCE WINDOWS (alarm suppression)
+mdid=J(c.post(B+'/devices',headers=H,json={'device_code':'E2E-MW','name':'mw'})).get('id')
+call('maintenance','mw: add component','POST',f'/devices/{mdid}/components',(200,201),json={'component_name':'O2'})
+call('maintenance','mw: add threshold rule','POST','/alarms/rules',(200,201),json={'device_id':mdid,'component_name':'O2','rule_type':'threshold','low_limit':0,'high_limit':5,'severity':'critical'})
+call('maintenance','mw: reason is mandatory','POST','/maintenance/windows',422,json={'device_id':mdid,'duration_minutes':30})
+call('maintenance','mw: expiry is mandatory','POST','/maintenance/windows',422,json={'device_id':mdid,'reason':'no expiry'})
+call('maintenance','mw: max 7 days','POST','/maintenance/windows',422,json={'device_id':mdid,'reason':'too long','duration_minutes':7*24*60+1})
+wr=call('maintenance','mw: create window','POST','/maintenance/windows',(200,201),json={'device_id':mdid,'component_name':'O2','reason':'e2e calibration','duration_minutes':30,'kind':'calibration'})
+wid=J(wr).get('id'); rec('maintenance','mw: window is active',J(wr).get('status')=='active',str(J(wr))[:100])
+call('measurements','mw: breaching reading inside window','POST','/measurements',(200,201),json={'device_id':mdid,'component_name':'O2','value':99.0})
+al=J(c.get(B+'/alarms',headers=H,params={'device_id':mdid})); al=al if isinstance(al,list) else al.get('items',[])
+rec('alarms','mw: no process alarm during the window',len(al)==0,str(len(al)))
+wl=[x for x in J(c.get(B+'/maintenance/windows',headers=H,params={'device_id':mdid})) if x['id']==wid]
+rec('maintenance','mw: suppressed breach is recorded on the window',bool(wl) and wl[0]['suppressed_breaches']>=1 and wl[0]['readings_flagged']>=1,str(wl)[:140])
+call('maintenance','mw: end window early','POST',f'/maintenance/windows/{wid}/end',200)
+call('maintenance','mw: ending twice is refused','POST',f'/maintenance/windows/{wid}/end',409)
+import datetime as _dt
+call('measurements','mw: breach after the window alarms again','POST','/measurements',(200,201),json={'device_id':mdid,'component_name':'O2','value':98.0,'time':(_dt.datetime.now(_dt.timezone.utc)+_dt.timedelta(seconds=3)).isoformat()})
+al=J(c.get(B+'/alarms',headers=H,params={'device_id':mdid})); al=al if isinstance(al,list) else al.get('items',[])
+rec('alarms','mw: alarms work again after the window',len(al)==1,str(len(al)))
 # ---------------- ASSETS
 r=call('assets','create asset','POST','/assets',(200,201),json={'asset_code':'AST-E2E','name':'E2E asset','device_id':did,'category':'analyzer','purchase_value':50000,'depreciation_years':10,'purchase_date':'2024-01-01'}); asid=J(r).get('id')
 call('assets','patch asset','PATCH',f'/assets/{asid}',200,json={'status':'active'})
@@ -226,6 +255,22 @@ for n,pth in [('connections','/industrial/connections'),('tags','/industrial/tag
     call('industrial',f'GET {n}','GET',pth if n!='tags' else pth+f'/{did}',200)
 # ---------------- IMPORT VALIDATION
 call('import-validation','preview CSV','POST','/import-validation/preview',(200,201,422),files={'file':('a.csv',csvb,'text/csv')})
+# ---------------- STORE-AND-FORWARD / BACKFILL
+bdid=J(c.post(B+'/devices',headers=H,json={'device_code':'E2E-BF','name':'bf'})).get('id')
+call('communication','bf: create gateway','POST','/gateways',(200,201),json={'gateway_code':'GW-E2E-BF','name':'bf gw'})
+call('communication','bf: bind TAG to gateway address','POST',f'/devices/{bdid}/components',(200,201),json={'component_name':'CO2','gateway_code':'GW-E2E-BF','tag_address':'10','high_limit':5})
+old=_dt.datetime.now(_dt.timezone.utc)-_dt.timedelta(hours=6)
+pts=[{'tag_address':'10','value':1.0+i*0.01,'time':(old+_dt.timedelta(minutes=i)).isoformat()} for i in range(120)]
+r1=c.post(B+'/communication/ingest',headers=H,json={'gateway_code':'GW-E2E-BF','points':pts}); j1=J(r1)
+rec('communication','bf: old batch is treated as backfill',r1.status_code==200 and j1.get('backfill') is True and j1.get('accepted')==120,str(j1)[:160])
+j2=J(c.post(B+'/communication/ingest',headers=H,json={'gateway_code':'GW-E2E-BF','points':pts}))
+rec('communication','bf: replaying the same batch is idempotent',j2.get('accepted')==0 and j2.get('duplicates_skipped')==120,str(j2)[:160])
+st=[g for g in J(c.get(B+'/communication/sync-status',headers=H)) if g['gateway_code']=='GW-E2E-BF']
+rec('communication','bf: sync-status shows the backfill and the lag',bool(st) and st[0]['points_backfilled']==120 and st[0]['lag_seconds']>3600,str(st)[:200])
+live=J(c.post(B+'/communication/ingest',headers=H,json={'gateway_code':'GW-E2E-BF','points':[{'tag_address':'10','value':1.5,'time':(_dt.datetime.now(_dt.timezone.utc)-_dt.timedelta(seconds=5)).isoformat()}]}))
+rec('communication','bf: a live point is not backfill',live.get('backfill') is False,str(live)[:120])
+st=[g for g in J(c.get(B+'/communication/sync-status',headers=H)) if g['gateway_code']=='GW-E2E-BF']
+rec('communication','bf: lag drops once live data arrives',bool(st) and st[0]['lag_seconds']<120,str(st)[:200])
 # ---------------- DASHBOARD
 r=call('dashboard','stats','GET','/dashboard/stats',200); st=J(r); rec('dashboard','stats reflect new device',(st.get('total_devices') or st.get('devices_total') or 0)>=1,str(st)[:140])
 call('dashboard','health overview','GET','/dashboard/health-overview',200)

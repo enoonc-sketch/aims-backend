@@ -47,6 +47,7 @@ from app.core.security import (
     generate_refresh_token,
     hash_password,
     hash_refresh_token,
+    uses_default_password,  # fix-3：签发令牌时打 pwd_default 标记，与 must_change_password 列并存
     validate_password_strength,
     verify_password,
 )
@@ -177,13 +178,20 @@ def _issue_tokens(db: Session, user: User, family_id: str, request: Request, now
             user_agent=_user_agent(request),
         )
     )
+    # fix-3 的令牌标记：仍在用默认口令时打上 pwd_default（改密后哈希已换新，
+    # 下次签发自然不再带标记；刷新走同一函数，标记会重新算一遍）。
+    # must_change_password 取两套标记的"或"，与 /auth/me 的返回值口径一致。
+    pwd_default = uses_default_password(user.username, user.hashed_password)
+    extra = {"username": user.username}
+    if pwd_default:
+        extra["pwd_default"] = True
     return TokenResponse(
-        access_token=create_access_token(user.id, extra={"username": user.username}),
+        access_token=create_access_token(user.id, extra=extra),
         token_type="bearer",
         expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         refresh_token=refresh_plain,
         refresh_expires_in=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
-        must_change_password=must_change_password,
+        must_change_password=bool(must_change_password or pwd_default),
     )
 
 
@@ -381,8 +389,12 @@ def change_password(
 
 
 @router.get("/me", response_model=UserOut)
-def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def me(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     out = UserOut.model_validate(user)
+    # 1.0.14 修复：这里只报新鲜判定（数据库列 + 当前口令哈希现算），不 OR 令牌里的
+    # pwd_default——令牌是签发时的快照：改密后旧令牌（15~60 分钟有效期内）还带着
+    # pwd_default，旧代码会让 /auth/me 对已改过密码的账号继续谎报"必须改密"。
+    # 两套拦截机制（deps 里的令牌检查与列检查）不受影响，仍并存。
     out.must_change_password = user_must_change_password(user)
     out.roles = access.role_codes_for(db, [user.id]).get(user.id, [])
     out.pages = access.allowed_pages(db, user)
@@ -408,6 +420,7 @@ def update_me(
     db.commit()
     db.refresh(user)
     out = UserOut.model_validate(user)
+    # 同 GET /auth/me：只报新鲜判定，不 OR 令牌里的 pwd_default 快照（见上）。
     out.must_change_password = user_must_change_password(user)
     out.roles = access.role_codes_for(db, [user.id]).get(user.id, [])
     out.pages = access.allowed_pages(db, user)

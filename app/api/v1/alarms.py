@@ -212,6 +212,15 @@ def create_maintenance_window(
         raise HTTPException(status_code=404, detail="Device not found")
     if payload.ends_at <= payload.starts_at:
         raise HTTPException(status_code=422, detail="ends_at must be after starts_at")
+    # 1.0.14 修复：旧接口与新接口 /maintenance/windows 同一套约束，否则同一张表
+    # 能从旧接口建出"无理由、长达一年"的窗口（新接口要求 reason 必填、最长 7 天）。
+    # 不加回溯校验：旧测试用 starts_at 早于现在 10 分钟的窗口，老行为保留。
+    if not (payload.reason or "").strip() or len((payload.reason or "").strip()) < 2:
+        raise HTTPException(status_code=422, detail="reason 必填：为什么要屏蔽（审计要用）")
+    from app.models.maintenance_window import MAX_WINDOW_MINUTES
+
+    if (payload.ends_at - payload.starts_at) > timedelta(minutes=MAX_WINDOW_MINUTES):
+        raise HTTPException(status_code=422, detail="维护窗口最长 7 天；更长的检修请分段登记")
     window = MaintenanceWindow(**payload.model_dump(), created_by=user.id)
     db.add(window)
     db.commit()

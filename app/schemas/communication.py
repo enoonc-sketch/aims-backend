@@ -28,6 +28,12 @@ class IngestPoint(BaseModel):
 class GatewayIngestIn(BaseModel):
     gateway_code: str
     points: list[IngestPoint] = Field(..., min_length=1, max_length=5000)
+    backfill: Optional[bool] = Field(
+        None,
+        description="断线补传 / 历史回放。true=是；false=强制按实时处理；缺省=自动判断"
+                    "（这批读数里最新的一条也早于 INGEST_LIVE_WINDOW_MINUTES 就算补传）。"
+                    "补传不做\"时间戳过旧\"判断、不会因为收到旧数据就关闭通讯中断报警、也不会把离线设备置为在线。",
+    )
 
 
 class GatewayIngestOut(BaseModel):
@@ -40,6 +46,26 @@ class GatewayIngestOut(BaseModel):
     data_quality_alarms_created: int = 0
     comm_alarms_resolved: int = 0
     work_orders_created: int = 0
+    backfill: bool = False
+    oldest_point_time: Optional[datetime] = None
+    newest_point_time: Optional[datetime] = None
+    lag_seconds: Optional[int] = Field(None, description="服务端收到时刻 - 这批读数里最新一条的时间")
+
+
+class GatewaySyncStatus(BaseModel):
+    gateway_code: str
+    gateway_status: Optional[str] = None
+    last_heartbeat: Optional[datetime] = None
+    hours: int
+    batches: int = 0
+    backfill_batches: int = 0
+    points_accepted: int = 0
+    points_backfilled: int = 0
+    duplicates_skipped: int = 0
+    last_ingest_at: Optional[datetime] = None
+    newest_point_time: Optional[datetime] = None
+    lag_seconds: Optional[int] = Field(None, description="现在 - 最新一条读数的时间；持续偏大说明采集端还有数据没补上来")
+    oldest_backfilled_point: Optional[datetime] = None
 
 
 class StaleScanOut(BaseModel):
@@ -48,5 +74,6 @@ class StaleScanOut(BaseModel):
     stale_tags: list[dict] = Field(default_factory=list)
     never_reported_tags: int = 0
     comm_alarms_created: int = 0
+    comm_alarms_suppressed: int = 0       # 因处于维护/标定窗口而没有开的通讯中断报警
     gateways_marked_offline: list[str] = Field(default_factory=list)
     devices_marked_offline: list[str] = Field(default_factory=list)

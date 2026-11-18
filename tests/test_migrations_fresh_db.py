@@ -46,3 +46,14 @@ def test_upgrade_when_app_already_created_tables(tmp_path):
     assert pre.returncode == 0, pre.stderr[-800:]
     r = _alembic(db, "upgrade", "head")
     assert r.returncode == 0, r.stderr[-1500:]
+
+
+def test_revision_ids_fit_alembic_version_column():
+    """alembic_version.version_num 是 VARCHAR(32)：PostgreSQL 会拒绝更长的 revision id，SQLite 不检查，
+    所以这类错误只在生产库上才暴露——这里静态把关。"""
+    import re
+
+    for f in sorted((ROOT / "migrations" / "versions").glob("*.py")):
+        m = re.search(r'^revision\s*(?::[^=\n]+)?=\s*["\']([^"\']+)["\']', f.read_text(encoding="utf-8"), re.M)
+        assert m, f"{f.name} 没有 revision"
+        assert len(m.group(1)) <= 32, f"{f.name}: revision id {m.group(1)!r} 有 {len(m.group(1))} 个字符，超过 32"

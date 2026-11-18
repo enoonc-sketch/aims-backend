@@ -70,7 +70,11 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
     if sa.inspect(bind).has_table("ai_diagnosis_feedback"):
-        op.drop_index("ix_ai_diagnosis_feedback_diagnosis", table_name="ai_diagnosis_feedback")
+        # 1.0.14 修复：upgrade 只在建表分支里建这个索引，降级时它可能根本不存在
+        # （旧库 / 手动建表），无保护 drop_index 会直接失败。
+        if any(i["name"] == "ix_ai_diagnosis_feedback_diagnosis"
+               for i in sa.inspect(bind).get_indexes("ai_diagnosis_feedback")):
+            op.drop_index("ix_ai_diagnosis_feedback_diagnosis", table_name="ai_diagnosis_feedback")
         op.drop_table("ai_diagnosis_feedback")
     for table, cols in (
         ("maintenance_records", ("root_cause", "outcome")),

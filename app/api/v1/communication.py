@@ -12,7 +12,9 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_current_user, get_db
+from app.core.config import settings
 from app.models.device import Device, DeviceComponent, Gateway
+from app.models.maintenance_window import GatewayIngestLog
 from app.models.measurement import Measurement
 from app.models.system import User
 from app.schemas.communication import (
@@ -20,6 +22,7 @@ from app.schemas.communication import (
     CommTestResult,
     GatewayIngestIn,
     GatewayIngestOut,
+    GatewaySyncStatus,
     StaleScanOut,
 )
 from app.services import comm_test, data_chain, data_health, ssrf_guard
@@ -75,6 +78,12 @@ def gateway_ingest(
     - 重复的 (点位, 时间) 跳过(采集端重传是常态), 数量在 duplicates_skipped;
     - 收到数据即证明链路通: 网关置 online 并刷新心跳, 离线的设备置 online,
       该点位上的「通讯中断」报警自动关闭。
+    - **断线补传**: 采集端断网期间应在本地缓存读数、恢复后按时间顺序分批重发（见 tools/edge_forwarder.py）。
+      服务端按 (点位, 时间) 去重, 所以重发是幂等的。一批读数里最新一条也早于 INGEST_LIVE_WINDOW_MINUTES
+      (或请求里 backfill=true) 就按补传处理: 不做"时间戳过旧"判断(断网超过 24 小时的数据照样可信)、
+      不会因为收到旧数据就关闭通讯中断报警、也不会把离线设备置为在线(它现在可能还是断的)。
+      补传期间的越限读数照常报警, 报警时间取读数自己的时间, 信息里注明"补传"。
+      每次推送在 gateway_ingest_log 留一行, 见 GET /communication/sync-status。
     """
     from app.models.measurement import Measurement as M
 
@@ -99,6 +108,12 @@ def gateway_ingest(
             time=ts, device_id=tag.device_id, component_name=tag.component_name, value=pt.value, quality=pt.quality,
         )
     accepted_total = len(keyed)
+    all_ts = [k[2] for k in keyed]                      # 去重前所有映射成功的读数时间（记录/判断补传用）
+    newest_ts, oldest_ts = (max(all_ts), min(all_ts)) if all_ts else (None, None)
+    if payload.backfill is None:
+        is_backfill = newest_ts is not None and newest_ts < now - timedelta(minutes=settings.INGEST_LIVE_WINDOW_MINUTES)
+    else:
+        is_backfill = bool(payload.backfill)
 
     # 跳过库里已有的 (点位, 时间)
     dup = 0
@@ -122,24 +137,68 @@ def gateway_ingest(
     result = GatewayIngestOut(
         gateway_code=gw.gateway_code, accepted=accepted_total - dup, duplicates_skipped=dup,
         unmapped_addresses=unmapped, quality={"good": 0, "uncertain": 0, "bad": 0},
+        backfill=is_backfill, oldest_point_time=oldest_ts, newest_point_time=newest_ts,
+        lag_seconds=max(0, int((now - newest_ts).total_seconds())) if newest_ts else None,
     )
     for dev_id, rows in rows_by_device.items():
         device = db.get(Device, dev_id)
-        out = data_chain.process_readings(db, device, rows, realtime=True)
+        out = data_chain.process_readings(db, device, rows, realtime=not is_backfill)
         for k, v in out.quality.items():
             result.quality[k] = result.quality.get(k, 0) + v
         result.alarms_created += len(out.alarms)
         result.data_quality_alarms_created += len(out.dq_alarms)
         result.comm_alarms_resolved += out.comm_alarms_resolved
         result.work_orders_created += len(out.work_orders)
-        if device.status == "offline":
-            device.status = "online"
+        if device.status == "offline" and not is_backfill:
+            device.status = "online"      # 补传的是旧数据，不能证明设备"现在"在线
 
-    if rows_by_device:  # 真的收到了有效数据才算链路通
+    if rows_by_device:  # 真的收到了有效数据才算链路通（网关此刻在向我们推数据，所以补传时网关本身也算在线）
         gw.status = "online"
         gw.last_heartbeat = now
+    db.add(GatewayIngestLog(
+        gateway_id=gw.id, received_at=now, points_received=len(payload.points), accepted=result.accepted,
+        duplicates_skipped=dup, unmapped=len(unmapped), oldest_point_time=oldest_ts, newest_point_time=newest_ts,
+        is_backfill=is_backfill,
+    ))
     db.commit()
     return result
+
+
+@router.get("/sync-status", response_model=list[GatewaySyncStatus])
+def gateway_sync_status(
+    hours: int = Query(24, ge=1, le=720),
+    gateway_code: str | None = None,
+    db: Session = Depends(get_db),
+) -> list[GatewaySyncStatus]:
+    """每个网关最近 N 小时的推送/补传情况：推了几批、补传了多少点、最老的补传点位是什么时候、
+    以及"数据滞后" lag_seconds（现在 - 最新一条读数的时间）——它持续偏大就说明采集端还有数据没补上来。"""
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(hours=hours)
+    stmt = select(Gateway).order_by(Gateway.gateway_code)
+    if gateway_code:
+        stmt = stmt.where(Gateway.gateway_code == gateway_code)
+    out: list[GatewaySyncStatus] = []
+    for gw in db.scalars(stmt).all():
+        logs = db.scalars(
+            select(GatewayIngestLog).where(GatewayIngestLog.gateway_id == gw.id, GatewayIngestLog.received_at >= since)
+            .order_by(GatewayIngestLog.received_at.desc())
+        ).all()
+        last_any = logs[0] if logs else db.scalar(
+            select(GatewayIngestLog).where(GatewayIngestLog.gateway_id == gw.id).order_by(GatewayIngestLog.received_at.desc()).limit(1)
+        )
+        newest = max((_aware(l.newest_point_time) for l in logs if l.newest_point_time), default=None) \
+            or (_aware(last_any.newest_point_time) if last_any is not None else None)
+        bf = [l for l in logs if l.is_backfill]
+        out.append(GatewaySyncStatus(
+            gateway_code=gw.gateway_code, gateway_status=gw.status, last_heartbeat=_aware(gw.last_heartbeat), hours=hours,
+            batches=len(logs), backfill_batches=len(bf),
+            points_accepted=sum(l.accepted for l in logs), points_backfilled=sum(l.accepted for l in bf),
+            duplicates_skipped=sum(l.duplicates_skipped for l in logs),
+            last_ingest_at=_aware(last_any.received_at) if last_any is not None else None,
+            newest_point_time=newest, lag_seconds=max(0, int((now - newest).total_seconds())) if newest else None,
+            oldest_backfilled_point=min((_aware(l.oldest_point_time) for l in bf if l.oldest_point_time), default=None),
+        ))
+    return out
 
 
 @router.post("/scan-stale", response_model=StaleScanOut)

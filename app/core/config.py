@@ -111,6 +111,9 @@ class Settings(BaseSettings):
     # 默认账号（admin/admin123）首次登录必须先改密码。只影响“用默认口令新建”的开发管理员；
     # 自定义口令（BOOTSTRAP_ADMIN_*）建的账号、已有账号都不受影响。
     DEV_ADMIN_FORCE_PASSWORD_CHANGE: bool = True
+    # fix-3 断线补传判定：一批读数里最新一条也早于这么多分钟，就按补传处理
+    #（不做时间戳过旧判断、不因收到旧数据关闭通讯中断报警、不把离线设备置为在线）。
+    INGEST_LIVE_WINDOW_MINUTES: int = 15
     DEV_ADMIN_USERNAME: str = "admin"
     DEV_ADMIN_PASSWORD: str = "admin123"
     # Demo devices/alarms are never seeded in production; opt-in elsewhere.

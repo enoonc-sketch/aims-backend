@@ -257,6 +257,13 @@ tr:hover{background:#f5f5f5}
 <table><thead><tr><th>Gateway</th><th>Protocol</th><th>Host</th><th>Port</th><th>Status</th><th>Last Test</th><th>Actions</th></tr></thead>
 <tbody id="gwBody"></tbody></table>
 </div>
+<h3 style="margin:28px 0 4px;font-size:16px;color:#333">Backfill / Sync Status</h3>
+<p class="ai-muted" style="margin:0 0 10px">How far behind each gateway is. A lag that keeps growing means the collector still has data it could not deliver.</p>
+<div class="toolbar"><button class="btn btn-gray" onclick="syncLoad()">Refresh</button><span class="ai-muted">Last 24 hours</span></div>
+<div class="table-wrap">
+<table><thead><tr><th>Gateway</th><th>Batches</th><th>Backfill batches</th><th>Points backfilled</th><th>Last push</th><th>Data lag</th><th>Oldest backfilled point</th></tr></thead>
+<tbody id="syncBody"></tbody></table>
+</div>
 </div>
 <div class="page" id="page-alarm">
 <div class="tabs">
@@ -621,6 +628,7 @@ tr:hover{background:#f5f5f5}
 <button class="tab-btn" onclick="switchMaintTab('pdf',this)">PDF Import</button>
 <button class="tab-btn" onclick="switchMaintTab('roi',this)">ROI Calculator</button>
 <button class="tab-btn" onclick="switchMaintTab('import',this)">批量导入</button>
+<button class="tab-btn" onclick="switchMaintTab('mwin',this)">Maintenance Windows</button>
 </div>
 <div class="tc active" id="maint-sop">
 <div class="ai-row">
@@ -663,6 +671,25 @@ tr:hover{background:#f5f5f5}
 <div id="woImportStatus" style="margin-bottom:16px"></div>
 <div class="table-wrap">
 <table><thead><tr><th>ID</th><th>Title</th><th>Type</th><th>Priority</th><th>Status</th><th>Due Date</th><th>Device</th></tr></thead><tbody id="woBody"></tbody></table>
+</div>
+<div class="tc" id="maint-mwin">
+<p class="ai-muted" style="margin:0 0 12px">While a window is active, readings for the device (or component) are marked “maintenance”: they raise no process alarms and are excluded from AI analysis. Every window needs a reason and an expiry (max 7 days).</p>
+<div class="ai-row">
+<select id="mwDev" class="da-select" style="flex:1" onchange="studioFillComps('mwDev','mwComp',true)"></select>
+<select id="mwComp" class="da-select" style="flex:1"><option value="">(whole device)</option></select>
+<select id="mwKind" class="da-select" style="flex:1"><option value="maintenance">Maintenance</option><option value="calibration">Calibration</option><option value="other">Other</option></select>
+<input id="mwMinutes" type="number" min="1" max="10080" value="60" class="da-select" style="width:110px">
+<span class="ai-muted">minutes</span>
+</div>
+<div class="ai-row" style="margin-top:8px">
+<input id="mwReason" type="text" maxlength="500" placeholder="Reason (required)" class="da-select" style="flex:1" onkeydown="if(event.key==='Enter')mwCreate()">
+<button class="btn btn-primary" onclick="mwCreate()">Start window</button>
+</div>
+<div id="mwMsg" style="margin:8px 0;font-size:13px"></div>
+<label style="font-size:13px;color:#666"><input type="checkbox" id="mwShowEnded" onchange="mwLoad()"> Show ended windows</label>
+<div class="table-wrap" style="margin-top:8px">
+<table><thead><tr><th>Device</th><th>Component</th><th>Type</th><th>Reason</th><th>Start</th><th>Until</th><th>Status</th><th>Suppressed breaches</th><th>Readings flagged</th><th>Actions</th></tr></thead>
+<tbody id="mwBody"></tbody></table>
 </div>
 </div>
 </div>
@@ -921,6 +948,17 @@ tr:hover{background:#f5f5f5}
 <div id="sessionInfo" style="display:none;text-align:center">
 <p style="margin:0 0 12px"><span data-i18n="signedInAs">Signed in as </span><strong id="sessionUser"></strong></p>
 <button class="btn btn-gray" style="width:100%;margin-bottom:8px" onclick="aimsOpenChangePassword()" data-i18n="pwOpen">Change password</button>
+<details id="changePwdBox" style="margin-top:6px;margin-bottom:8px;text-align:left">
+<summary style="cursor:pointer;font-size:13px;color:#1890ff" data-i18n="changePwdTitle">Change password</summary>
+<div style="margin-top:10px">
+<div class="form-group"><label data-i18n="curPwd">Current password</label><input type="password" id="cpCur" autocomplete="current-password"></div>
+<div class="form-group"><label data-i18n="newPwd">New password</label><input type="password" id="cpNew" autocomplete="new-password"></div>
+<div class="form-group"><label data-i18n="newPwd2">Confirm new password</label><input type="password" id="cpNew2" autocomplete="new-password" onkeydown="if(event.key==='Enter')aimsSubmitChangePassword('cp')"></div>
+<div style="font-size:12px;color:#999;margin-bottom:10px" data-i18n="pwdPolicy">At least 12 characters, with at least 3 of: lowercase, uppercase, digits, symbols. It must not contain your username or be a common password.</div>
+<div id="cpResult" class="login-result" style="display:none"></div>
+<button class="btn btn-primary" style="width:100%" id="cpBtn" onclick="aimsSubmitChangePassword('cp')" data-i18n="changePwdBtn">Change password</button>
+</div>
+</details>
 <button class="btn btn-gray" style="width:100%" onclick="doLogout()" data-i18n="signOut">Sign out</button>
 </div>
 <div id="loginFields">
@@ -1047,6 +1085,18 @@ tr:hover{background:#f5f5f5}
 </div>
 </div>
 </body>
+<div id="forcePwdOverlay" style="display:none;position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.6);align-items:center;justify-content:center">
+<div style="background:#fff;border-radius:10px;padding:24px 26px;width:min(440px,92vw);box-shadow:0 10px 40px rgba(0,0,0,.35)">
+<h3 style="margin:0 0 8px;font-size:18px" data-i18n="forcePwdTitle">Set a new password to continue</h3>
+<p style="margin:0 0 14px;font-size:13px;color:#666" data-i18n="forcePwdDesc">You signed in with the default password. For safety you must choose a new password before using AIMS.</p>
+<div class="form-group"><label data-i18n="curPwd">Current password</label><input type="password" id="fpCur" autocomplete="current-password"></div>
+<div class="form-group"><label data-i18n="newPwd">New password</label><input type="password" id="fpNew" autocomplete="new-password"></div>
+<div class="form-group"><label data-i18n="newPwd2">Confirm new password</label><input type="password" id="fpNew2" autocomplete="new-password" onkeydown="if(event.key==='Enter')aimsSubmitChangePassword('fp')"></div>
+<div style="font-size:12px;color:#999;margin-bottom:12px" data-i18n="pwdPolicy">At least 12 characters, with at least 3 of: lowercase, uppercase, digits, symbols. It must not contain your username or be a common password.</div>
+<div id="fpResult" class="login-result" style="display:none"></div>
+<div style="display:flex;gap:10px;margin-top:6px"><button class="btn btn-primary" style="flex:1" id="fpBtn" onclick="aimsSubmitChangePassword('fp')" data-i18n="changePwdBtn">Change password</button><button class="btn btn-gray" onclick="doLogout()" data-i18n="signOut">Sign out</button></div>
+</div>
+</div>
 <script>
 // ===== API Bridge: connect this HTML straight to the FastAPI + DB backend =====
 // Falls back to local demo data whenever the backend is unreachable, so the page
@@ -1092,6 +1142,9 @@ function aimsStoreTokens(data) {
 }
 function aimsClearTokens() {
   try { localStorage.removeItem('aims_token'); localStorage.removeItem('aims_refresh'); aimsSetMustChangePassword(false); } catch (e) {}
+  // 1.0.14 修复：登出/会话过期也要藏起改密弹窗——旧代码只清令牌，z-index 10000
+  // 全屏覆盖的 #forcePwdOverlay（没有关闭按钮）会一直盖住登录表单，只能手动刷新页面。
+  aimsHideForcePwd();
   aimsReportUiState();
 }
 // ---- 强制改密码：账号仍用默认管理员口令时，改掉之前只能用“修改密码”这一个功能。
@@ -1285,7 +1338,7 @@ function aimsRenderAdminOnly() {
 // 数据分析（danal）也是高级功能（AI 解读、导入、图表），未登录同样锁定；
 // 仪表盘 / 设备 / 通讯 / 告警 / 数据是基础浏览页，未登录时只显示演示数据，仍可看。
 // 要增减受保护的页面只改这一个数组。
-var AIMS_LOCKED_PAGES = ['ai', 'know', 'tpl', 'maint', 'asset', 'lab', 'calib', 'ext', 'sys', 'danal'];
+var AIMS_LOCKED_PAGES = ['dev', 'comm', 'alarm', 'data', 'danal', 'ai', 'know', 'tpl', 'maint', 'asset', 'lab', 'calib', 'ext', 'sys'];  // 1.0.14：fix-3 的门禁扩大（除仪表盘外全部页面）+ 1.0.13 的 calib
 var AIMS_SYS_OPEN_TABS = ['login'];
 var _aimsPendingPage = null;
 var _aimsPendingTab = null;
@@ -1394,15 +1447,27 @@ window.addEventListener('storage', function(e) {
 });
 document.addEventListener('DOMContentLoaded', function() {
   if (aimsTokens().access) {
-    aimsScheduleRefresh();
-    if (aimsMustChangePassword()) aimsGoToChangePassword();
-    aimsFetch('/auth/me').then(function(me) {
-      _aimsUser = me;
-      if (me.must_change_password !== undefined) aimsSetMustChangePassword(!!me.must_change_password);
-      aimsRenderSession();
+    // 1.0.14 修复：access token 已过期时先刷新再取 /auth/me。旧代码直接取
+    // /auth/me，401 就 aimsSessionExpired() 清掉令牌——refresh token 明明还有
+    // 7 天有效期，用户却被登出、还得用默认口令重新走一遍强制改密。
+    var _boot = Promise.resolve();
+    try {
+      var _exp = aimsJwtExp(aimsTokens().access);
+      if (_exp && _exp <= Date.now()) _boot = aimsRefresh().catch(function() {});
+    } catch (e) {}
+    _boot.then(function() {
+      if (!aimsTokens().access) return;
+      aimsScheduleRefresh();
       if (aimsMustChangePassword()) aimsGoToChangePassword();
-    })
-      .catch(function(e) { if (e && e.httpStatus === 401) aimsSessionExpired(); });
+      aimsFetch('/auth/me').then(function(me) {
+        _aimsUser = me;
+        if (me.must_change_password !== undefined) aimsSetMustChangePassword(!!me.must_change_password);
+        if (me && me.must_change_password) aimsShowForcePwd();
+        aimsRenderSession();
+        if (aimsMustChangePassword()) aimsGoToChangePassword();
+      })
+        .catch(function(e) { if (e && e.httpStatus === 401) aimsSessionExpired(); });
+    });
   }
   aimsRenderSession();
   aimsApplyDeepLink();
@@ -1439,10 +1504,13 @@ function aimsFetch(path, options) {
       err.httpStatus = resp.status;
       var ra = parseInt(resp.headers.get('Retry-After'), 10);
       if (!isNaN(ra)) err.retryAfter = ra;
-      if (resp.status === 403 && body && body.detail === 'password_change_required') {
+      if (resp.status === 403 && body && /PASSWORD_CHANGE_REQUIRED/i.test(String(body.detail || ''))) {
         // 服务端要求先改密码（比如页面启动时的自动取数先于 /auth/me）：补上标志并跳过去。
-        err.message = t('pwForcedShort');
+        // 1.0.14：detail 统一为小写 password_change_required（1.0.13 契约），这里大小写不敏感，
+        // 以兼容 fix-3 的大写 PASSWORD_CHANGE_REQUIRED；同时弹出 fix-3 的改密码窗口。
+        err.message = t('forcePwdRequired');
         aimsSetMustChangePassword(true);
+        aimsShowForcePwd();
         aimsRenderSession();
         aimsGoToChangePassword();
       }
@@ -1510,6 +1578,16 @@ function aimsUpload(path, file, extraFields, _retried) {
           if (hadToken || _retried) aimsSessionExpired(aimsExpiredMsg());
         }
         else if (resp.status === 429) msg = t('tooManyRequests');
+        // 1.0.14 修复：与 aimsFetch 同口径——403 且 detail 是
+        // password_change_required（大小写不敏感）时弹改密窗、置标志，
+        // 不然上传/导入的用户只看到一串英文错误、不知道要先改密码。
+        else if (resp.status === 403 && body && /PASSWORD_CHANGE_REQUIRED/i.test(String(body.detail || ''))) {
+          msg = t('forcePwdRequired');
+          aimsSetMustChangePassword(true);
+          aimsShowForcePwd();
+          aimsRenderSession();
+          aimsGoToChangePassword();
+        }
         var e2 = new Error(msg); e2.httpStatus = resp.status; throw e2;
       }
       return body;
@@ -1664,6 +1742,7 @@ const translations = {
     sysTabPassword: "Change Password", pwOpen: "Change password", pwTitle: "Change Password",
     pwRules: "At least 12 characters, mixing at least 3 of: lowercase, uppercase, digits, symbols. Must not be a common password or contain your username.",
     pwCurrent: "Current password", pwNew: "New password", pwConfirm: "Confirm new password", pwSubmit: "Change password",
+    forcePwdTitle: "Set a new password to continue", forcePwdDesc: "You signed in with the default password. For safety you must choose a new password before using AIMS.", forcePwdRequired: "Please change the default password first.", curPwd: "Current password", newPwd: "New password", newPwd2: "Confirm new password", pwdPolicy: "At least 12 characters, with at least 3 of: lowercase, uppercase, digits, symbols. It must not contain your username or be a common password.", changePwdBtn: "Change password", changePwdTitle: "Change password", pwdEmpty: "Please fill in the current and the new password.", pwdMismatch: "The two new passwords do not match.", pwdSame: "The new password must differ from the current one.", pwdChanged: "Password changed. Other signed-in devices were signed out.", pwdCurWrong: "The current password is incorrect.", pwdRejected: "The new password was rejected: {0}",
     pwErrEmpty: "Please fill in all three fields.",
     pwErrMismatch: "The new password and its confirmation do not match.",
     pwErrSame: "The new password must differ from the current one.",
@@ -1788,6 +1867,7 @@ const translations = {
     sysTabPassword: "修改密码", pwOpen: "修改密码", pwTitle: "修改密码",
     pwRules: "至少 12 位，且大写字母、小写字母、数字、符号至少包含其中 3 类；不能是常见口令，也不能包含用户名。",
     pwCurrent: "当前密码", pwNew: "新密码", pwConfirm: "确认新密码", pwSubmit: "修改密码",
+    forcePwdTitle: "请先设置新密码", forcePwdDesc: "你正在使用默认密码登录。为了安全，必须先设置一个新密码才能使用 AIMS。", forcePwdRequired: "请先修改默认密码。", curPwd: "当前密码", newPwd: "新密码", newPwd2: "确认新密码", pwdPolicy: "至少 12 个字符，且包含小写、大写、数字、符号中的至少 3 类；不能包含用户名，也不能是常见密码。", changePwdBtn: "修改密码", changePwdTitle: "修改密码", pwdEmpty: "请填写当前密码和新密码。", pwdMismatch: "两次输入的新密码不一致。", pwdSame: "新密码不能与当前密码相同。", pwdChanged: "密码已修改，其他已登录的设备已被退出登录。", pwdCurWrong: "当前密码不正确。", pwdRejected: "新密码未被接受：{0}",
     pwErrEmpty: "请把三项都填上。",
     pwErrMismatch: "两次输入的新密码不一致。",
     pwErrSame: "新密码不能和当前密码相同。",
@@ -2196,7 +2276,31 @@ var I18N_PAIRS = [
   ["Backend Components (real collection; unsupported items are shown as such)", "后台组件（真实采集，不支持项如实显示）"],
   ["API Endpoint", "API端点"],
   ["Auto Refresh Interval (seconds)", "自动刷新间隔(秒)"],
-  ["Save Settings", "保存设置"]
+  ["Save Settings", "保存设置"],
+  ["Maintenance Windows", "维护窗口"],
+  ["While a window is active, readings for the device (or component) are marked “maintenance”: they raise no process alarms and are excluded from AI analysis. Every window needs a reason and an expiry (max 7 days).", "窗口生效期间，该设备（或组分）的读数会被标记为“维护中”：不触发工艺报警，也不进入 AI 分析。每个窗口必须写明原因和到期时间（最长 7 天）。"],
+  ["(whole device)", "（整台设备）"],
+  ["Maintenance", "维护"],
+  ["Calibration", "标定"],
+  ["Other", "其他"],
+  ["minutes", "分钟"],
+  ["Reason (required)", "原因（必填）"],
+  ["Start window", "开始屏蔽"],
+  ["Show ended windows", "显示已结束的窗口"],
+  ["Reason", "原因"],
+  ["Start", "开始"],
+  ["Until", "到期"],
+  ["Suppressed breaches", "被压制的越限"],
+  ["Readings flagged", "已标记读数"],
+  ["Backfill / Sync Status", "补传 / 同步状态"],
+  ["How far behind each gateway is. A lag that keeps growing means the collector still has data it could not deliver.", "每个网关的数据滞后情况；滞后持续增大，说明采集端还有数据没补上来。"],
+  ["Last 24 hours", "最近 24 小时"],
+  ["Batches", "批次"],
+  ["Backfill batches", "补传批次"],
+  ["Points backfilled", "补传点数"],
+  ["Last push", "最近推送"],
+  ["Data lag", "数据滞后"],
+  ["Oldest backfilled point", "最早的补传点位"],
 ];
 var _i18nIdx = null;
 var _i18nNodes = [];
@@ -2445,6 +2549,7 @@ function showPage(id, btn) {
   if (id === 'know') loadKnowledgeDocsFromDatabase();
   if (id === 'tpl') tplOnEnter();
   if (id === 'alarm') { loadAlarms(); loadAlarmRules(); }
+  if (id === 'comm') syncLoad();
   if (id === 'maint') loadWorkOrdersFromDatabase();
   if (id === 'asset') loadAssetsFromDatabase();
   if (id === 'lab') loadLabSamplesFromDatabase();
@@ -2454,6 +2559,186 @@ function showPage(id, btn) {
   if (id === 'ai') aiOnEnter();
   if (id === 'maint' || id === 'lab') aiBindDeviceSelects();
   aimsRefreshLocks();
+}
+
+// ===== 强制改密码弹窗 + 维护窗口 + 补传/同步状态（fix-3 移植，1.0.14）=====
+function aimsPwdMsg(prefix, text, kind) {
+  var el = document.getElementById(prefix + 'Result');
+  if (!el) return;
+  el.style.display = 'block';
+  el.className = 'login-result' + (kind ? ' ' + kind : '');
+  el.textContent = text;
+}
+
+function aimsPwdReason(msg) {          // 后端的密码策略提示是英文，中文界面下翻译常见几条
+  if (currentLang !== 'zh') return msg;
+  var m = String(msg || '');
+  var map = [
+    [/at least (\d+) characters/i, function(x) { return '密码至少 ' + x[1] + ' 个字符'; }],
+    [/too common/i, function() { return '密码太常见'; }],
+    [/must not contain the username/i, function() { return '密码不能包含用户名'; }],
+    [/too repetitive/i, function() { return '密码过于重复'; }],
+    [/mix at least 3/i, function() { return '需包含小写、大写、数字、符号中的至少 3 类'; }],
+    [/at most (\d+) bytes/i, function(x) { return '密码最多 ' + x[1] + ' 字节'; }],
+    [/must differ/i, function() { return '新密码不能与当前密码相同'; }]
+  ];
+  for (var i = 0; i < map.length; i++) { var r = map[i][0].exec(m); if (r) return map[i][1](r); }
+  return m;
+}
+
+function aimsShowForcePwd(current) {
+  var o = document.getElementById('forcePwdOverlay');
+  if (!o) return;
+  o.style.display = 'flex';
+  if (current) document.getElementById('fpCur').value = current;
+  setTimeout(function() { var f = document.getElementById(current ? 'fpNew' : 'fpCur'); if (f) f.focus(); }, 50);
+}
+
+function aimsHideForcePwd() {
+  var o = document.getElementById('forcePwdOverlay');
+  if (o) o.style.display = 'none';
+  // 1.0.14 修复：藏弹窗时清掉当前口令输入框——doLogin 会把刚输的口令预填进来，
+  // 旧代码只在改密成功时才清空，中途登出/放弃会让明文口令一直留在 DOM 里。
+  var f = document.getElementById('fpCur');
+  if (f) f.value = '';
+}
+
+function aimsSubmitChangePassword(prefix) {
+  var cur = document.getElementById(prefix + 'Cur').value;
+  var nw = document.getElementById(prefix + 'New').value;
+  var nw2 = document.getElementById(prefix + 'New2').value;
+  if (!cur || !nw) return aimsPwdMsg(prefix, t('pwdEmpty'), 'error');
+  if (nw !== nw2) return aimsPwdMsg(prefix, t('pwdMismatch'), 'error');
+  if (nw === cur) return aimsPwdMsg(prefix, t('pwdSame'), 'error');
+  var btn = document.getElementById(prefix + 'Btn');
+  if (btn) btn.disabled = true;
+  aimsFetch('/auth/change-password', {
+    method: 'POST', timeout: 20000,
+    body: JSON.stringify({ current_password: cur, new_password: nw })
+  }).then(function(data) {
+    aimsStoreTokens(data);              // 服务端已作废旧的 refresh token，换成新签发的
+    aimsScheduleRefresh();
+    ['Cur', 'New', 'New2'].forEach(function(k) { var el = document.getElementById(prefix + k); if (el) el.value = ''; });
+    if (btn) btn.disabled = false;
+    aimsPwdMsg(prefix, t('pwdChanged'), 'success');
+    // 1.0.14 修复：改密成功本身就算成功——旧代码把随后取 /auth/me 的调用
+    // 串在同一条链上，/me 一失败（网络闪断/401）就进同一个 .catch，报"失败"
+    // 且弹窗不关，用户明明已经改成功了。/me 只作刷新，失败了静默忽略。
+    if (prefix === 'fp') {
+      setTimeout(function() {
+        aimsHideForcePwd();
+        if (typeof refreshData === 'function') refreshData();
+        aimsAfterLogin();
+      }, 700);
+    }
+    aimsFetch('/auth/me').then(function(me) {
+      _aimsUser = me;
+      aimsRenderSession();
+    }).catch(function() {});
+  }).catch(function(e) {
+    if (btn) btn.disabled = false;
+    var st = e && e.httpStatus;
+    if (st === 400) aimsPwdMsg(prefix, t('pwdCurWrong'), 'error');
+    else if (st === 422) aimsPwdMsg(prefix, tf('pwdRejected', aimsPwdReason(e.message)), 'error');
+    else if (st === 429) aimsPwdMsg(prefix, e.message, 'error');
+    else aimsPwdMsg(prefix, (e && e.message) || t('loginErrUnreachable'), 'error');
+  });
+}
+
+// ===== 维护窗口（报警屏蔽）=====
+function mwFmt(t) { return t ? escHtml(new Date(t).toLocaleString()) : '-'; }
+function mwStatusTag(st) {
+  var map = {
+    active: ['tag tg', L('Active', '生效中')], scheduled: ['tag to', L('Scheduled', '待生效')],
+    expired: ['tag', L('Expired', '已到期')], ended: ['tag', L('Ended', '已结束')]
+  };
+  var m = map[st] || ['tag', escHtml(st)];
+  return '<span class="' + m[0] + '">' + m[1] + '</span>';
+}
+function mwKindLabel(k) {
+  return ({maintenance: L('Maintenance', '维护'), calibration: L('Calibration', '标定'), other: L('Other', '其他')})[k] || escHtml(k);
+}
+function mwSetMsg(text, ok) {
+  var el = document.getElementById('mwMsg');
+  if (!el) return;
+  el.style.color = ok ? '#389e0d' : '#cf1322';
+  el.textContent = text || '';
+}
+function mwLoad() {
+  var body = document.getElementById('mwBody');
+  if (!body) return;
+  var ended = document.getElementById('mwShowEnded') && document.getElementById('mwShowEnded').checked;
+  aimsFetch('/maintenance/windows?limit=100&include_ended=' + (ended ? 'true' : 'false')).then(function(rows) {
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="10" style="text-align:center;color:#999">' + L('No maintenance windows', '没有维护窗口') + '</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map(function(w) {
+      var live = (w.status === 'active' || w.status === 'scheduled');
+      return '<tr><td>' + escHtml(w.device_code || w.device_id) + '</td><td>' + (w.component_name ? escHtml(w.component_name) : L('(whole device)', '（整台设备）'))
+        + '</td><td>' + mwKindLabel(w.kind) + '</td><td>' + escHtml(w.reason) + '</td><td>' + mwFmt(w.start_time)
+        + '</td><td>' + mwFmt(w.ended_at && w.ended_at < w.end_time ? w.ended_at : w.end_time) + '</td><td>' + mwStatusTag(w.status)
+        + '</td><td>' + w.suppressed_breaches + '</td><td>' + w.readings_flagged + '</td><td>'
+        + (live ? '<button class="btn btn-gray" onclick="mwEnd(' + w.id + ')">' + (w.status === 'scheduled' ? L('Cancel', '取消') : L('End now', '立即结束')) + '</button>' : '')
+        + '</td></tr>';
+    }).join('');
+  }).catch(function(e) {
+    var msg = (e && e.httpStatus) ? e.message : L('Cannot reach the backend — please start the backend service first.', '无法连接后端——请先启动后端服务。');
+    body.innerHTML = '<tr><td colspan="10" style="text-align:center;color:#f5222d">' + escHtml(msg) + '</td></tr>';
+  });
+}
+function mwCreate() {
+  var d = studioDev(document.getElementById('mwDev').value);
+  var reason = document.getElementById('mwReason').value.trim();
+  var minutes = parseInt(document.getElementById('mwMinutes').value, 10);
+  if (!d || d.dbId == null) return mwSetMsg(L('Pick a device from the database first.', '请先选择一台来自数据库的设备。'), false);
+  if (reason.length < 2) return mwSetMsg(L('A reason is required (for the audit trail).', '必须写明原因（审计要用）。'), false);
+  if (!(minutes >= 1 && minutes <= 10080)) return mwSetMsg(L('Duration must be between 1 minute and 7 days (10080 minutes).', '时长必须在 1 分钟到 7 天（10080 分钟）之间。'), false);
+  mwSetMsg(L('Saving…', '保存中…'), true);
+  aimsFetch('/maintenance/windows', {
+    method: 'POST',
+    body: JSON.stringify({
+      device_id: d.dbId, component_name: document.getElementById('mwComp').value || null,
+      kind: document.getElementById('mwKind').value, reason: reason, duration_minutes: minutes
+    })
+  }).then(function() {
+    document.getElementById('mwReason').value = '';
+    mwSetMsg(L('Window started: new readings are marked “maintenance” and raise no process alarms until it ends.', '窗口已开始：之后入库的读数会标记为“维护中”，到期或结束前不触发工艺报警。'), true);
+    mwLoad();
+  }).catch(function(e) { mwSetMsg(L('Failed: ', '失败：') + ((e && e.message) || ''), false); });
+}
+function mwEnd(id) {
+  if (!confirm(L('End this window now? Readings arriving afterwards are evaluated normally again.', '立即结束这个窗口？之后到达的读数会恢复正常评估和报警。'))) return;
+  aimsFetch('/maintenance/windows/' + id + '/end', {method: 'POST'}).then(function() { mwLoad(); })
+    .catch(function(e) { mwSetMsg(L('Failed: ', '失败：') + ((e && e.message) || ''), false); });
+}
+
+// ===== 补传 / 同步状态（通讯管理页）=====
+function syncFmtLag(sec) {
+  if (sec == null) return '-';
+  if (sec < 60) return sec + ' s';
+  if (sec < 3600) return Math.round(sec / 60) + ' min';
+  if (sec < 86400) return Math.floor(sec / 3600) + ' h ' + Math.round((sec % 3600) / 60) + ' min';
+  return Math.floor(sec / 86400) + ' d ' + Math.round((sec % 86400) / 3600) + ' h';
+}
+function syncLoad() {
+  var body = document.getElementById('syncBody');
+  if (!body) return;
+  aimsFetch('/communication/sync-status?hours=24').then(function(rows) {
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#999">' + L('No gateways yet', '还没有网关') + '</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map(function(g) {
+      var lag = g.lag_seconds, color = lag == null ? '#999' : (lag > 21600 ? '#f5222d' : (lag > 900 ? '#fa8c16' : '#389e0d'));
+      return '<tr><td>' + escHtml(g.gateway_code) + '</td><td>' + g.batches + '</td><td>' + g.backfill_batches
+        + '</td><td>' + g.points_backfilled + '</td><td>' + mwFmt(g.last_ingest_at)
+        + '</td><td style="color:' + color + ';font-weight:bold">' + syncFmtLag(lag) + '</td><td>' + mwFmt(g.oldest_backfilled_point) + '</td></tr>';
+    }).join('');
+  }).catch(function(e) {
+    var msg = (e && e.httpStatus) ? e.message : L('Cannot reach the backend — please start the backend service first.', '无法连接后端——请先启动后端服务。');
+    body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#f5222d">' + escHtml(msg) + '</td></tr>';
+  });
 }
 
 // ===== Demo Data =====
@@ -3226,7 +3511,7 @@ function aiFillComps(hit, comp) {
   });
 }
 function aiSyncMenus(hit) {
-  ['sopDev', 'roiDev', 'corrDev'].forEach(function(id) {
+  ['sopDev', 'roiDev', 'corrDev', 'mwDev'].forEach(function(id) {
     var sel = aiEl(id); if (!sel) return;
     for (var i = 0; i < sel.options.length; i++) { if (sel.options[i].value === hit.device_code) { sel.value = hit.device_code; break; } }
   });
@@ -3358,7 +3643,7 @@ function aiPickCode(code) {
 // Keep the hard-coded device dropdowns of other menus in sync with the real device list.
 function aiBindDeviceSelects() {
   if (!devices || !devices.length) return;
-  ['sopDev', 'roiDev', 'corrDev'].forEach(function(id) {
+  ['sopDev', 'roiDev', 'corrDev', 'mwDev'].forEach(function(id) {
     var sel = aiEl(id); if (!sel) return;
     var cur = sel.value;
     sel.innerHTML = devices.map(function(d) {
@@ -3713,7 +3998,7 @@ function studioFillComps(devSelId, compSelId, allowAny) {
   for (var i = 0; i < cs.options.length; i++) { if (cs.options[i].value === prev) { cs.value = prev; break; } }
 }
 function labDevChanged() { studioFillComps('corrDev', 'corrComp', false); }
-function studioAfterSync() { studioFillComps('sopDev', 'sopComp', true); labDevChanged(); }
+function studioAfterSync() { studioFillComps('sopDev', 'sopComp', true); labDevChanged(); if (typeof studioFillComps === 'function') studioFillComps('mwDev', 'mwComp', true); }
 
 // ---------- 1. AI-generated SOP ----------
 function generateSOP() {
@@ -4250,10 +4535,10 @@ function switchAiTab(tab, btn) {
 // ===== Runtime local-AI package installer (llama-cpp-python etc.) =====
 function aiIsEnginePkg(p) { return /^llama-/.test(p.id); }   // llama.cpp 的 CPU / CUDA 构建才是推理引擎；其余是分析依赖
 
-function aiJump(id) {
-  var el = document.getElementById(id);
-  if (el && el.scrollIntoView) el.scrollIntoView({behavior: 'smooth', block: 'start'});
-}
+// 1.0.14 修复：这里曾经还有第二个同名 aiJump(id) 定义（滚动到元素），
+// 它会覆盖上面那个菜单版 aiJump(menu)，导致 AI 中心的"↗"跳转全部失效
+// （aiJump('maint')/aiJump('danal') 去找 id="maint" 的元素，根本不存在）。
+// 本树里滚动版没有任何调用点，直接删掉，菜单版 aiJump 是唯一的 aiJump。
 function aiGoModelsTab() {
   var b = document.querySelector('#page-ai .tab-btn[onclick*="\'models\'"]');
   if (b) switchAiTab('models', b);
@@ -4661,6 +4946,7 @@ function switchMaintTab(tab, btn) {
   document.querySelectorAll('#page-maint .tc').forEach(function(c){c.classList.remove('active')});
   btn.classList.add('active');
   document.getElementById('maint-'+tab).classList.add('active');
+  if (tab === 'mwin') mwLoad();
 }
 
 function handleFaultPdf(input) {
@@ -5174,7 +5460,7 @@ function doLogin() {
       result.textContent = t('loginSuccess') + me.username + (me.is_superuser ? t('loginAdminTag') : '');
       aimsRenderSession();
       aimsLoginBusy(false);
-      if (aimsMustChangePassword()) { aimsGoToChangePassword(); return; }
+      if (aimsMustChangePassword()) { aimsGoToChangePassword(); aimsShowForcePwd(pass); return; }
       // 登录后立刻拉一次真实数据：此前未登录时按设计不发受保护请求，
       // 页面停留在演示数据，登录成功应当自动换成数据库里的真实内容。
       if (typeof refreshData === 'function') refreshData();

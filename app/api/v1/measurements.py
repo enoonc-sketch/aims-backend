@@ -68,7 +68,15 @@ def ingest_measurement(payload: MeasurementIn, db: Session = Depends(get_db), us
         quality=payload.quality,
     )
     # 数据质量评估 -> 写库 -> TAG -> 报警 -> AI诊断 -> 知识库 -> 工单 (row.quality 会被就地定级)
-    data_chain.process_readings(db, device, [row], realtime=payload.time is None)
+    # 1.0.14 修复：realtime 按读数的新鲜程度定（与 /communication/ingest 同口径：
+    # 最新读数在 15 分钟"实时窗口"内就是实时数据），不按"有没有带时间戳"定——
+    # 旧代码里带了当前时间戳的实时读数会被当成补传，通讯中断报警永远不自动关闭。
+    from app.core.config import settings as _settings
+
+    _ts = payload.time
+    realtime = _ts is None or _ts >= datetime.now(timezone.utc) - timedelta(
+        minutes=_settings.INGEST_LIVE_WINDOW_MINUTES)
+    data_chain.process_readings(db, device, [row], realtime=realtime)
     db.commit()
     return row
 

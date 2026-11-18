@@ -43,7 +43,12 @@ def active_maintenance_window(
     """覆盖此刻、命中该设备（与点位，若填了）的检修窗口。"""
     now = _aware(now) or datetime.now(timezone.utc)
     for w in db.scalars(select(MaintenanceWindow)).all():
-        if not (_aware(w.starts_at) <= now <= _aware(w.ends_at)):
+        # 1.0.14：提前结束（ended_at，fix-3 的列）立即生效——只看 ends_at 会让已提前结束的
+        # 窗口继续抑制报警（test_after_early_end_alarms_work_again 失败的根因）。
+        effective_end = _aware(w.ends_at)
+        if getattr(w, "ended_at", None) is not None:
+            effective_end = min(effective_end, _aware(w.ended_at))
+        if not (_aware(w.starts_at) <= now < effective_end):
             continue
         if w.device_id is not None and w.device_id != device.id:
             continue

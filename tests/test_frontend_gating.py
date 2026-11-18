@@ -178,10 +178,11 @@ def test_login_gate_covers_advanced_pages():
     m = re.search(r"var AIMS_LOCKED_PAGES = \[([^\]]*)\]", HTML)
     assert m
     locked = set(re.findall(r"'(\w+)'", m.group(1)))
-    # 高级功能页全部锁定：AI 中心、知识库、模板、维护、资产、实验室、云数据、
-    # 系统设置，外加数据分析（AI 解读/导入/图表也是高级功能）。
-    assert {"ai", "know", "tpl", "maint", "asset", "lab", "ext", "sys", "danal"} <= locked
-    assert not ({"dash", "dev", "comm", "alarm", "data"} & locked)   # 基础页面保持可看
+    # 1.0.14 改编：fix-3 §8 把门禁扩大到除仪表盘外的全部页面（设备/通讯/报警/
+    # 数据管理也锁定），1.0.13 只锁高级页的旧断言已过时。仪表盘（落地页）仍可看。
+    assert {"dev", "comm", "alarm", "data", "danal", "ai", "know", "tpl", "maint",
+            "asset", "lab", "calib", "ext", "sys"} <= locked
+    assert "dash" not in locked   # 仪表盘保持可看
     show = _func("showPage")
     assert show.index("aimsPageLocked(id)") < show.index("classList.remove('active')"), "门禁必须在切页之前"
     assert "aimsAfterLogin();" in _func("doLogin")          # 登录后回到原来想去的页面
@@ -321,3 +322,49 @@ def test_ui_state_is_reported_on_token_changes():
     for fn in ("aimsStoreTokens", "aimsClearTokens", "aimsRenderSession"):
         assert "aimsReportUiState()" in _func(fn), fn
     assert "'/auth/ui-state'" in _func("aimsReportUiState")
+
+
+# ------------------------------------------------------------------ fix-3 移植（1.0.14）：改密码弹窗 / 维护窗口 / 补传
+# test_chat_tab_is_called_model_application... 未移植：1.0.13 已有等价测试
+# test_chat_tab_is_called_model_status_and_models_tab_has_engine（标签名 模型状态）；
+# test_data_analysis_page_has_no_small_hint_text 未移植：1.0.13 已有
+# test_data_analysis_page_has_no_helper_hints / test_data_analysis_page_has_no_da_hint_elements。
+def test_change_password_texts_exist_in_both_languages():
+    for key in ("forcePwdTitle", "forcePwdDesc", "curPwd", "newPwd", "newPwd2", "pwdPolicy", "changePwdBtn",
+                "pwdMismatch", "pwdSame", "pwdChanged", "pwdCurWrong", "pwdRejected"):
+        assert HTML.count(f"{key}: ") >= 2, key
+
+
+def test_forced_password_change_is_wired_everywhere():
+    assert 'id="forcePwdOverlay"' in HTML and 'id="changePwdBox"' in HTML
+    # 登录成功 / 页面刷新(/auth/me) / 任何接口返回 PASSWORD_CHANGE_REQUIRED 都会弹窗
+    assert "aimsShowForcePwd(pass)" in _func("doLogin")
+    assert "me.must_change_password) aimsShowForcePwd()" in HTML
+    assert "PASSWORD_CHANGE_REQUIRED" in _func("aimsFetch")
+    # 弹窗不能被"导航回原页面"绕过：登录成功后必须先改密，aimsAfterLogin 在改完之后才调用
+    login = _func("doLogin")
+    assert login.index("aimsShowForcePwd(pass); return;") < login.index("aimsAfterLogin()")
+    submit = _func("aimsSubmitChangePassword")
+    assert "aimsStoreTokens(data)" in submit                 # 服务端会作废旧 refresh token，必须换成新的
+
+
+def test_maintenance_window_tab_and_sync_panel_exist():
+    assert "switchMaintTab('mwin',this)" in HTML and 'id="maint-mwin"' in HTML
+    assert "if (tab === 'mwin') mwLoad();" in _func("switchMaintTab")
+    assert "mwDev" in _func("aiBindDeviceSelects")
+    assert 'id="syncBody"' in HTML and "if (id === 'comm') syncLoad();" in _func("showPage")
+    for fn in ("mwCreate", "mwEnd", "mwLoad", "syncLoad"):
+        _func(fn)
+    assert "Cannot reach the backend — please start the backend service first." in _func("mwLoad")
+
+
+def test_no_function_shadows_the_translation_function():
+    funcs = list(re.finditer(r"(?:^|\n)(?:async )?function (\w+)\(([^)]*)\)\s*\{", HTML))
+    bad = []
+    for i, m in enumerate(funcs):
+        end = funcs[i + 1].start() if i + 1 < len(funcs) else len(HTML)
+        seg = HTML[m.start():end]
+        shadow = re.search(r"\b(var|let|const)\s+t\s*=", seg) or re.search(r"(^|,)\s*t\s*(,|$)", m.group(2))
+        if shadow and re.search(r"""(?<![\w.])t\(\s*['"]""", seg):
+            bad.append(m.group(1))
+    assert not bad, f"这些函数里局部变量 t 遮住了翻译函数 t()：{bad}"

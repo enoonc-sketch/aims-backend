@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from app.models.device import Device, DeviceComponent
 from app.models.measurement import Measurement
+from app.services import maintenance_window  # fix-3：按时间判定维护窗口（见 assess_rows）
 
 GOOD, UNCERTAIN, BAD = "good", "uncertain", "bad"
 # 1.0.13 P1 新增质量值:
@@ -63,6 +64,7 @@ REASON_TEXT = {
     "client_uncertain": "设备/网关上报质量存疑",
     "client_calibrating": "设备上报标定中",
     "client_maintenance": "设备上报维护中",
+    "maintenance_window": "处于维护/标定窗口内",  # fix-3：读数落在维护窗口内
     "client_comm_lost": "设备/网关上报通讯中断",
     "device_calibrating": "设备处于标定中状态",
     "device_maintenance": "设备处于维护中状态",
@@ -91,6 +93,7 @@ def describe(reasons: Iterable[str]) -> str:
 class Assessment:
     quality: str = GOOD
     reasons: list[str] = field(default_factory=list)
+    window_id: Optional[int] = None      # fix-3：命中的维护窗口（quality == maintenance 时）
 
 
 class ComponentAssessor:
@@ -122,7 +125,10 @@ class ComponentAssessor:
             quality, reasons = BAD, reasons + ["client_bad"]
         elif cq == UNCERTAIN:
             quality, reasons = UNCERTAIN, reasons + ["client_uncertain"]
-        elif cq == CALIBRATING:
+        elif cq in (CALIBRATING, "calibration"):
+            # 1.0.14：设备自报 "calibration"（名词拼法，fix-3 的 _CLIENT_MAINTENANCE 覆盖它）
+            # 也要当标定中处理；旧代码只认 "calibrating"，漏掉后会按 good 参与报警判定。
+            # 标签仍用 1.0.13 的 calibrating（与 maintenance 区分更细），不是 fix-3 的 maintenance。
             quality, reasons = CALIBRATING, reasons + ["client_calibrating"]
         elif cq == MAINTENANCE:
             quality, reasons = MAINTENANCE, reasons + ["client_maintenance"]
@@ -206,7 +212,9 @@ def _load_tail(db: Session, device_id: int, component: str, before: Optional[dat
     stmt = select(Measurement.value).where(
         Measurement.device_id == device_id,
         Measurement.component_name == component,
-        Measurement.quality != BAD,
+        # fix-3：维护期读数不能污染尖峰/冻结的基线（1.0.13 的 EXCLUDED_FROM_ALARMS 含
+        # bad/calibrating/maintenance/comm_lost，比 fix-3 的 NOT_USABLE 更全）
+        Measurement.quality.notin_(EXCLUDED_FROM_ALARMS),
     )
     if before is not None:
         stmt = stmt.where(Measurement.time < before)
@@ -238,6 +246,12 @@ def assess_rows(db: Session, device: Device, rows: list[Measurement], *, realtim
     if not rows:
         return report
     now = datetime.now(timezone.utc)
+    # fix-3：本批读数时间跨度内生效的维护窗口（一次查询）。窗口内的读数直接定级
+    # maintenance（带 window_id，供 data_chain 记 suppressed_breaches），不交给
+    # assessor——它的基线不能被这段读数污染。设备自报维护/标定仍走 assessor 的
+    # client 质量映射（1.0.13 的 calibrating / maintenance 区分更细，保留）。
+    stamps = [_aware(r.time) or now for r in rows]
+    windows = maintenance_window.load_windows(db, device.id, min(stamps), max(stamps))
     # 设备级覆盖：标定/维护中的设备，本批所有读数都先按对应质量标（再与逐条评估结果取较差者，
     # 所以数值本身不可信时仍是 bad，见 worse() 的劣化顺序）。
     override = device_quality_override(device)
@@ -270,6 +284,18 @@ def assess_rows(db: Session, device: Device, rows: list[Measurement], *, realtim
         n_bad = 0
         reason_counter: Counter = Counter()
         for r in comp_rows:
+            win = windows.match(comp, _aware(r.time) or now)
+            if win is not None:
+                # 维护/标定窗口内：直接定级，不交给 assessor（见上方注释）。
+                # 设备级覆盖（标定中）让位于更具体的时间窗口：两者报警行为相同
+                #（都在 EXCLUDED_FROM_ALARMS 里），窗口的 window_id 必须保留以便追溯。
+                a = Assessment(MAINTENANCE, ["maintenance_window"], window_id=win.id)
+                r.quality = MAINTENANCE
+                report.by_row[id(r)] = a
+                report.counts[MAINTENANCE] += 1
+                reason_counter.update(a.reasons)
+                run = 0
+                continue
             a = assessor.assess(r.value, r.time, r.quality)
             if override is not None:
                 a = Assessment(worse(override, a.quality),

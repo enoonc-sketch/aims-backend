@@ -119,6 +119,26 @@ def client(db_session, test_user):
 
 
 @pytest.fixture()
+def prod_client(db_session, test_user):
+    """和生产一致的会话配置（autoflush=False）。fix-3 §4 的夹具。
+
+    conftest 里的 db_session 用的是 sessionmaker 默认值 autoflush=True，会把"待写入对象
+    查不到"这一类缺陷整个掩盖掉——第 1 个缺陷在 618 个测试里一直没被发现就是这个原因。
+    1.0.13 的 test_functional_regressions.py 里有一个同名本地夹具（该模块内优先），
+    这里补成全局夹具，供 test_maintenance_windows / test_backfill 等 fix-3 测试使用。
+    """
+    session = sessionmaker(bind=db_session.get_bind(), autoflush=False, future=True)()
+    app.dependency_overrides[get_db] = lambda: (yield session)
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        app.dependency_overrides.clear()
+        session.close()
+
+
+@pytest.fixture()
 def anon_client(db_session):
     """Same DB as `client`, but with real auth enforcement left in place —
     no Authorization header will pass. For asserting that write endpoints
