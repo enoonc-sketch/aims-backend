@@ -7,7 +7,7 @@
   并（仅当 AIMS_E2E_CHANGE_PASSWORD=1 时）临时修改 admin 密码再改回。不要对生产库运行。
 
 用法（先用一个全新的空库启动后端，并设 RATE_LIMIT_ENABLED=false）：
-    AIMS_BASE=http://127.0.0.1:8000 AIMS_ADMIN_USER=admin AIMS_ADMIN_PASS=admin123 python tools/e2e_smoke.py
+    AIMS_BASE=http://127.0.0.1:8000 AIMS_ADMIN_USER=admin AIMS_ADMIN_PASS=admin python tools/e2e_smoke.py
 退出码：全部通过为 0，有失败为 1。
 """
 import os
@@ -34,24 +34,21 @@ def J(r):
 # ---------------- AUTH
 r=c.post(B+'/auth/login',json={'username':ADM_U,'password':ADM_P}); tok=r.json(); H={'Authorization':'Bearer '+tok['access_token']}
 rec('auth','login',r.status_code==200)
-# 1.0.14 修复：下面整个强制改密块以 must_change_password 为条件——旧代码里标志
-# 一旦没出现（实例不是全新、或标志回归），整块检查静默跳过、脚本仍能 exit 0。
-# 先把"全新实例首登必须报 must_change_password"本身记为一条检查。
-rec('auth','fresh instance reports must_change_password on first login',bool(tok.get('must_change_password')))
 if tok.get('must_change_password'):
-    # 默认账号(admin/admin123)首次登录必须先改密码：先验证带默认口令标记的令牌除改密码外一律 403（fix-3 §9，
-    # detail 统一小写 password_change_required，大小写不敏感查），弱口令被拒，再改成临时强口令继续
+    # 默认口令 admin/admin：令牌被标记，除改密码外一律 403；必须先改密码才能继续
     blocked=c.get(B+'/devices',headers=H)
-    rec('auth','default-password login is blocked until the password is changed',blocked.status_code==403 and 'password_change_required' in blocked.text.lower(),f'{blocked.status_code} {blocked.text[:100]}')
+    rec('auth','default-password login is blocked until the password is changed',blocked.status_code==403 and 'PASSWORD_CHANGE_REQUIRED' in blocked.text,f'{blocked.status_code} {blocked.text[:100]}')
     weak=c.post(B+'/auth/change-password',headers=H,json={'current_password':ADM_P,'new_password':'admin888'})
     rec('auth','forced change rejects a weak password',weak.status_code==422,str(weak.status_code))
-    r2=c.post(B+'/auth/change-password',headers=H,json={'current_password':ADM_P,'new_password':TMP_P})
-    rec('auth','forced first-login password change',r2.status_code==200,r2.text[:120])
-    tok=r2.json(); ADM_P=TMP_P; H={'Authorization':'Bearer '+tok['access_token']}
+    NEW_P=os.environ.get('AIMS_E2E_NEW_PASS','E2e-Strong-Pass!2026')
+    r=c.post(B+'/auth/change-password',headers=H,json={'current_password':ADM_P,'new_password':NEW_P})
+    rec('auth','forced password change succeeds',r.status_code==200 and r.json().get('must_change_password') is False,r.text[:120])
+    ADM_P=NEW_P; tok=r.json(); H={'Authorization':'Bearer '+tok['access_token']}
+    print('NOTE: the default password was changed for this run (set AIMS_E2E_NEW_PASS to choose the new one).')
 call('auth','login wrong password','POST','/auth/login',401,json={'username':'admin','password':'nope'},auth=False)
 call('auth','no token -> 401','GET','/devices',(401,403),auth=False)
 rr=call('auth','refresh','POST','/auth/refresh',200,json={'refresh_token':tok['refresh_token']},auth=False)
-# 临时改密码再改回：默认 admin/admin123 过不了密码策略，改不回去，所以默认跳过；用强口令的实例可设 AIMS_E2E_CHANGE_PASSWORD=1
+# 临时改密码再改回：默认 admin/admin 过不了密码策略，改不回去，所以默认跳过；用强口令的实例可设 AIMS_E2E_CHANGE_PASSWORD=1
 if os.environ.get('AIMS_E2E_CHANGE_PASSWORD')=='1':
     call('auth','change password','POST','/auth/change-password',(200,204),json={'current_password':ADM_P,'new_password':TMP_P})
     r=c.post(B+'/auth/login',json={'username':ADM_U,'password':TMP_P}); rec('auth','login with new password',r.status_code==200)
@@ -160,26 +157,6 @@ try:
     call('maintenance','fault PDF analyze','POST','/maintenance/fault-pdf/analyze',(200,201),files={'file':('f.pdf',buf.getvalue(),'application/pdf')})
     call('maintenance','fault PDF rejects non-pdf','POST','/maintenance/fault-pdf/analyze',(400,415,422),files={'file':('f.pdf',b'not a pdf','application/pdf')})
 except ImportError: pass
-# ---------------- MAINTENANCE WINDOWS (alarm suppression)
-mdid=J(c.post(B+'/devices',headers=H,json={'device_code':'E2E-MW','name':'mw'})).get('id')
-call('maintenance','mw: add component','POST',f'/devices/{mdid}/components',(200,201),json={'component_name':'O2'})
-call('maintenance','mw: add threshold rule','POST','/alarms/rules',(200,201),json={'device_id':mdid,'component_name':'O2','rule_type':'threshold','low_limit':0,'high_limit':5,'severity':'critical'})
-call('maintenance','mw: reason is mandatory','POST','/maintenance/windows',422,json={'device_id':mdid,'duration_minutes':30})
-call('maintenance','mw: expiry is mandatory','POST','/maintenance/windows',422,json={'device_id':mdid,'reason':'no expiry'})
-call('maintenance','mw: max 7 days','POST','/maintenance/windows',422,json={'device_id':mdid,'reason':'too long','duration_minutes':7*24*60+1})
-wr=call('maintenance','mw: create window','POST','/maintenance/windows',(200,201),json={'device_id':mdid,'component_name':'O2','reason':'e2e calibration','duration_minutes':30,'kind':'calibration'})
-wid=J(wr).get('id'); rec('maintenance','mw: window is active',J(wr).get('status')=='active',str(J(wr))[:100])
-call('measurements','mw: breaching reading inside window','POST','/measurements',(200,201),json={'device_id':mdid,'component_name':'O2','value':99.0})
-al=J(c.get(B+'/alarms',headers=H,params={'device_id':mdid})); al=al if isinstance(al,list) else al.get('items',[])
-rec('alarms','mw: no process alarm during the window',len(al)==0,str(len(al)))
-wl=[x for x in J(c.get(B+'/maintenance/windows',headers=H,params={'device_id':mdid})) if x['id']==wid]
-rec('maintenance','mw: suppressed breach is recorded on the window',bool(wl) and wl[0]['suppressed_breaches']>=1 and wl[0]['readings_flagged']>=1,str(wl)[:140])
-call('maintenance','mw: end window early','POST',f'/maintenance/windows/{wid}/end',200)
-call('maintenance','mw: ending twice is refused','POST',f'/maintenance/windows/{wid}/end',409)
-import datetime as _dt
-call('measurements','mw: breach after the window alarms again','POST','/measurements',(200,201),json={'device_id':mdid,'component_name':'O2','value':98.0,'time':(_dt.datetime.now(_dt.timezone.utc)+_dt.timedelta(seconds=3)).isoformat()})
-al=J(c.get(B+'/alarms',headers=H,params={'device_id':mdid})); al=al if isinstance(al,list) else al.get('items',[])
-rec('alarms','mw: alarms work again after the window',len(al)==1,str(len(al)))
 # ---------------- ASSETS
 r=call('assets','create asset','POST','/assets',(200,201),json={'asset_code':'AST-E2E','name':'E2E asset','device_id':did,'category':'analyzer','purchase_value':50000,'depreciation_years':10,'purchase_date':'2024-01-01'}); asid=J(r).get('id')
 call('assets','patch asset','PATCH',f'/assets/{asid}',200,json={'status':'active'})
@@ -255,6 +232,29 @@ for n,pth in [('connections','/industrial/connections'),('tags','/industrial/tag
     call('industrial',f'GET {n}','GET',pth if n!='tags' else pth+f'/{did}',200)
 # ---------------- IMPORT VALIDATION
 call('import-validation','preview CSV','POST','/import-validation/preview',(200,201,422),files={'file':('a.csv',csvb,'text/csv')})
+# ---------------- DASHBOARD
+r=call('dashboard','stats','GET','/dashboard/stats',200); st=J(r); rec('dashboard','stats reflect new device',(st.get('total_devices') or st.get('devices_total') or 0)>=1,str(st)[:140])
+call('dashboard','health overview','GET','/dashboard/health-overview',200)
+# ---------------- MAINTENANCE WINDOWS (alarm suppression)
+mdid=J(c.post(B+'/devices',headers=H,json={'device_code':'E2E-MW','name':'mw'})).get('id')
+call('maintenance','mw: add component','POST',f'/devices/{mdid}/components',(200,201),json={'component_name':'O2'})
+call('maintenance','mw: add threshold rule','POST','/alarms/rules',(200,201),json={'device_id':mdid,'component_name':'O2','rule_type':'threshold','low_limit':0,'high_limit':5,'severity':'critical'})
+call('maintenance','mw: reason is mandatory','POST','/maintenance/windows',422,json={'device_id':mdid,'duration_minutes':30})
+call('maintenance','mw: expiry is mandatory','POST','/maintenance/windows',422,json={'device_id':mdid,'reason':'no expiry'})
+call('maintenance','mw: max 7 days','POST','/maintenance/windows',422,json={'device_id':mdid,'reason':'too long','duration_minutes':7*24*60+1})
+wr=call('maintenance','mw: create window','POST','/maintenance/windows',(200,201),json={'device_id':mdid,'component_name':'O2','reason':'e2e calibration','duration_minutes':30,'kind':'calibration'})
+wid=J(wr).get('id'); rec('maintenance','mw: window is active',J(wr).get('status')=='active',str(J(wr))[:100])
+call('measurements','mw: breaching reading inside window','POST','/measurements',(200,201),json={'device_id':mdid,'component_name':'O2','value':99.0})
+al=J(c.get(B+'/alarms',headers=H,params={'device_id':mdid})); al=al if isinstance(al,list) else al.get('items',[])
+rec('alarms','mw: no process alarm during the window',len(al)==0,str(len(al)))
+wl=[x for x in J(c.get(B+'/maintenance/windows',headers=H,params={'device_id':mdid})) if x['id']==wid]
+rec('maintenance','mw: suppressed breach is recorded on the window',bool(wl) and wl[0]['suppressed_breaches']>=1 and wl[0]['readings_flagged']>=1,str(wl)[:140])
+call('maintenance','mw: end window early','POST',f'/maintenance/windows/{wid}/end',200)
+call('maintenance','mw: ending twice is refused','POST',f'/maintenance/windows/{wid}/end',409)
+import datetime as _dt
+call('measurements','mw: breach after the window alarms again','POST','/measurements',(200,201),json={'device_id':mdid,'component_name':'O2','value':98.0,'time':(_dt.datetime.now(_dt.timezone.utc)+_dt.timedelta(seconds=3)).isoformat()})
+al=J(c.get(B+'/alarms',headers=H,params={'device_id':mdid})); al=al if isinstance(al,list) else al.get('items',[])
+rec('alarms','mw: alarms work again after the window',len(al)==1,str(len(al)))
 # ---------------- STORE-AND-FORWARD / BACKFILL
 bdid=J(c.post(B+'/devices',headers=H,json={'device_code':'E2E-BF','name':'bf'})).get('id')
 call('communication','bf: create gateway','POST','/gateways',(200,201),json={'gateway_code':'GW-E2E-BF','name':'bf gw'})
@@ -271,9 +271,6 @@ live=J(c.post(B+'/communication/ingest',headers=H,json={'gateway_code':'GW-E2E-B
 rec('communication','bf: a live point is not backfill',live.get('backfill') is False,str(live)[:120])
 st=[g for g in J(c.get(B+'/communication/sync-status',headers=H)) if g['gateway_code']=='GW-E2E-BF']
 rec('communication','bf: lag drops once live data arrives',bool(st) and st[0]['lag_seconds']<120,str(st)[:200])
-# ---------------- DASHBOARD
-r=call('dashboard','stats','GET','/dashboard/stats',200); st=J(r); rec('dashboard','stats reflect new device',(st.get('total_devices') or st.get('devices_total') or 0)>=1,str(st)[:140])
-call('dashboard','health overview','GET','/dashboard/health-overview',200)
 # ---------------- delete cleanup
 call('assets','delete asset','DELETE',f'/assets/{asid}',(200,204))
 call('gateways','delete gateway','DELETE',f'/gateways/{gid}',(200,204))

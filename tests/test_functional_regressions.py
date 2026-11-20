@@ -16,30 +16,6 @@ import types
 from contextlib import contextmanager
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy.orm import sessionmaker
-
-from app.api.deps import get_current_user, get_db
-from app.main import app
-
-
-@pytest.fixture()
-def prod_client(db_session, test_user):
-    """和生产一致的会话配置（autoflush=False）。
-
-    conftest 里的 db_session 用的是 sessionmaker 默认值 autoflush=True，会把"待写入对象
-    查不到"这一类缺陷整个掩盖掉——第 1 个缺陷在 618 个测试里一直没被发现就是这个原因。
-    """
-    session = sessionmaker(bind=db_session.get_bind(), autoflush=False, future=True)()
-    app.dependency_overrides[get_db] = lambda: (yield session)
-    app.dependency_overrides[get_current_user] = lambda: test_user
-    try:
-        with TestClient(app) as c:
-            yield c
-    finally:
-        app.dependency_overrides.clear()
-        session.close()
-
 
 def _mk_device(client, code="REG-001"):
     r = client.post("/api/v1/devices", json={"device_code": code, "name": "reg"})

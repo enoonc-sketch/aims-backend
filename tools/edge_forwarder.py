@@ -42,7 +42,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Iterable, Optional
 
 __all__ = ["Forwarder", "AuthError"]
@@ -178,24 +178,8 @@ class Forwarder:
     # ------------------------------------------------------------------ 发送
     def _post_batch(self, rows: list) -> int:
         """发一批。成功返回 200 并删除这些行；返回其它状态码交给调用方分类。"""
-        # 1.0.14 修复：补传要显式打 backfill=true。旧代码只发 {gateway_code, points}，
-        # 服务端只能靠"最新点位比现在早 15 分钟以上"猜——断线刚恢复、补传批次的最新点
-        # 已接近现在时会被当成实时数据：旧数据能把设备置在线、能关通讯中断报警。
-        # 与服务端同口径（INGEST_LIVE_WINDOW_MINUTES=15 分钟）：批内最新点位早于
-        # 15 分钟前即为补传；其余情况不发该字段，沿用服务端自动判定。
-        backfill = False
-        try:
-            newest = max(
-                datetime.fromisoformat(str(r[1]).replace("Z", "+00:00")) for r in rows
-            )
-            if newest.tzinfo is None:
-                newest = newest.replace(tzinfo=timezone.utc)
-            backfill = newest < datetime.now(timezone.utc) - timedelta(minutes=15)
-        except Exception:
-            backfill = False
         body = {
             "gateway_code": self.gateway_code,
-            **({"backfill": True} if backfill else {}),
             "points": [
                 {"tag_address": r[2], "value": r[3], "time": r[1], **({"quality": r[4]} if r[4] else {})}
                 for r in rows
@@ -261,19 +245,14 @@ class Forwarder:
     def flush(self, max_batches: Optional[int] = None) -> dict:
         """能发多少发多少（最老的先发）。不阻塞等待重试：遇到需要退避的错误就带着 retry_after 返回。"""
         result = {"sent": 0, "batches": 0, "dead": 0, "remaining": 0, "retry_after": None, "error": None}
-        # 1.0.14 修复：max_batches 按"尝试的批次数"算。旧代码只在 HTTP 200 时
-        # 加 result["batches"]，死信隔离的批不算——队列里全是毒数据时 flush
-        # 会一直二分、把整个队列清空，max_batches 形同虚设。
-        attempts = 0
         try:
-            while max_batches is None or attempts < max_batches:
+            while max_batches is None or result["batches"] < max_batches:
                 with self._lock:
                     rows = self._db.execute(
                         "SELECT id, ts, addr, value, quality FROM q ORDER BY ts, id LIMIT ?", (self.batch_size,)
                     ).fetchall()
                 if not rows:
                     break
-                attempts += 1
                 self._send(rows, result)
         except _Backoff as b:
             result["retry_after"], result["error"] = round(b.delay, 2), b.why
