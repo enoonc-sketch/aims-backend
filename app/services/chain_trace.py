@@ -19,7 +19,6 @@ from app.models.alarm import Alarm, AlarmRule
 from app.models.device import Device, DeviceComponent, Gateway
 from app.models.maintenance import MaintenanceRecord, MaintenanceSOP, WorkOrder
 from app.models.measurement import Measurement
-from app.services import data_quality  # fix-3：维护期读数不算可用值/证据
 
 STAGES = (
     "device", "tag", "communication", "realtime_data", "data_quality", "alarm",
@@ -51,7 +50,7 @@ def post_repair_check(db: Session, alarm: Alarm, wo: WorkOrder) -> Optional[dict
             Measurement.time > since,
         )
     ).all()
-    usable = [v for v, q in rows if q not in data_quality.EXCLUDED_FROM_ALARMS]  # fix-3：维护期读数也不算可用值
+    usable = [v for v, q in rows if q not in ("bad", "maintenance")]
     rule = db.get(AlarmRule, alarm.rule_id) if alarm.rule_id else None
     breaches = 0
     if rule is not None:
@@ -150,7 +149,7 @@ def build_chain(db: Session, alarm: Alarm) -> dict[str, Any]:
         break_points.append("该点位在库里没有任何实时数据")
     if quality_24h.get("bad"):
         break_points.append(f"该点位存在 {quality_24h['bad']} 条 bad 质量读数(已被排除在报警与诊断证据之外)")
-    if quality_24h.get("maintenance"):  # fix-3
+    if quality_24h.get("maintenance"):
         break_points.append(f"该点位有 {quality_24h['maintenance']} 条读数处于维护/标定窗口内(已被排除在报警与诊断证据之外)")
 
     # 报警

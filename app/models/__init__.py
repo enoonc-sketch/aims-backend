@@ -4,8 +4,7 @@ from app.models.device import (  # noqa
     DeviceModel, Device, DeviceComponent, Gateway, GatewayDevice, DeviceCalibrationRecord
 )
 from app.models.measurement import MeasurementImport, Measurement  # noqa
-from app.models.alarm import AlarmRule, Alarm, AlarmShelf, MaintenanceWindow  # noqa
-from app.models.maintenance_window import GatewayIngestLog  # noqa  (fix-3：网关入库记录)
+from app.models.alarm import AlarmRule, Alarm  # noqa
 from app.models.maintenance import (  # noqa
     WorkOrder, MaintenanceRecord, MaintenanceSOP, SparePart,
     Asset, AssetDocument, LabSample, LabCorrelationResult, LabAICertification
@@ -24,3 +23,4 @@ from app.models.industrial import (  # noqa
     CommunicationConnection, DeviceTag, TagMapping, AcquisitionEvent, DataQualityEvent,
     ImportValidation, AIModelVersion, AIFeedback
 )
+from app.models.maintenance_window import MaintenanceWindow, GatewayIngestLog  # noqa

@@ -24,7 +24,6 @@ from app.models.alarm import Alarm
 from app.models.device import Device, DeviceComponent, Gateway
 from app.models.maintenance import Asset, LabCorrelationResult, MaintenanceSOP, WorkOrder
 from app.models.measurement import Measurement
-from app.services import data_quality  # fix-3：LLM 上下文不含不可信/维护期读数
 
 _KEYWORDS: dict[str, tuple[str, ...]] = {
     "devices": ("设备", "device", "分析仪", "analyzer"),
@@ -121,10 +120,7 @@ def _measurement_section(db: Session, device: Optional[Device]) -> Optional[str]
     rows = db.scalars(
         select(Measurement).where(
             Measurement.device_id == device.id, Measurement.time >= since,
-            # fix-3：不把不可信/维护期读数写进 LLM 上下文（1.0.13 的
-            # EXCLUDED_FROM_ALARMS 含 bad/calibrating/maintenance/comm_lost，比
-            # fix-3 的 ("bad", "maintenance") 更全，口径与 diagnosis_flow 一致）
-            Measurement.quality.notin_(data_quality.EXCLUDED_FROM_ALARMS),
+            Measurement.quality.notin_(("bad", "maintenance")),      # 不把不可信/维护期读数写进 LLM 上下文
         )
     ).all()
     if not rows:

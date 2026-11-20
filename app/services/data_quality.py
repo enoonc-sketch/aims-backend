@@ -6,9 +6,6 @@
     good       正常
     uncertain  存疑 —— 仍会参与报警判断(报警信息里会注明存疑原因), 但要让人知道
     bad        不可信 —— 不触发工艺报警、不进入 AI 诊断的证据; 连续出现则升级为「数据质量报警」
-    calibrating 标定中 —— 设备处于标定中，读数不触发工艺报警、不进入 AI 诊断的证据
-    maintenance 维护中 —— 设备处于维护中，同上
-    comm_lost  通讯中断 —— 网关/设备明确上报通讯中断，同上
 
 设计取舍(重要): 只有**确定不可信**的数据才会被标 bad 并压制工艺报警:
     - 数值不是有限数 (NaN / inf)
@@ -34,19 +31,15 @@ from sqlalchemy.orm import Session
 
 from app.models.device import Device, DeviceComponent
 from app.models.measurement import Measurement
-from app.services import maintenance_window  # fix-3：按时间判定维护窗口（见 assess_rows）
+from app.services import maintenance_window
 
 GOOD, UNCERTAIN, BAD = "good", "uncertain", "bad"
-# 1.0.13 P1 新增质量值:
-#   calibrating  标定中 —— 设备正在标定，读数不参与报警判定与 AI 证据
-#   maintenance  维护中 —— 设备正在维护/检修，同上
-#   comm_lost    通讯中断 —— 网关/设备明确上报通讯中断（不是推导值，见 device_quality_override）
-CALIBRATING, MAINTENANCE, COMM_LOST = "calibrating", "maintenance", "comm_lost"
-# 质量劣化顺序: bad（确定不可信）最差；comm_lost 次之；标定/维护中再次之；uncertain 仅存疑。
-_RANK = {GOOD: 0, UNCERTAIN: 1, CALIBRATING: 2, MAINTENANCE: 2, COMM_LOST: 3, BAD: 4}
-# 不参与工艺报警判定与 AI 证据的质量（uncertain 不在其中：1.0.12 现状是 uncertain
-# 照常参与报警、仅在报警信息里注明存疑，本批保持该语义，见 CHANGES_1_0_13_P1.md）。
-EXCLUDED_FROM_ALARMS = frozenset({BAD, CALIBRATING, MAINTENANCE, COMM_LOST})
+# 维护 / 标定中：读数落在维护窗口内，或设备自己上报了维护/标定状态。它不是"数据坏了"（不触发数据质量报警），
+# 但这段读数既不触发工艺报警、也不该进入诊断/预测/健康评分/异常模型/LLM 上下文，所以和 bad 一起列入 NOT_USABLE。
+MAINTENANCE = "maintenance"
+NOT_USABLE = (BAD, MAINTENANCE)
+_CLIENT_MAINTENANCE = {MAINTENANCE, "calibration"}
+_RANK = {GOOD: 0, UNCERTAIN: 1, BAD: 2}
 
 FUTURE_TOLERANCE = timedelta(minutes=5)
 STALE_AFTER = timedelta(hours=24)      # 仅实时路径: 时间戳比"现在"旧这么多 -> uncertain
@@ -62,16 +55,12 @@ REASON_TEXT = {
     "future_timestamp": "时间戳在未来",
     "client_bad": "设备/网关上报质量为 bad",
     "client_uncertain": "设备/网关上报质量存疑",
-    "client_calibrating": "设备上报标定中",
-    "client_maintenance": "设备上报维护中",
-    "maintenance_window": "处于维护/标定窗口内",  # fix-3：读数落在维护窗口内
-    "client_comm_lost": "设备/网关上报通讯中断",
-    "device_calibrating": "设备处于标定中状态",
-    "device_maintenance": "设备处于维护中状态",
     "out_of_tag_range": "超出 TAG 量程",
     "spike": "孤立尖峰",
     "flatline": "数值疑似冻结",
     "stale_timestamp": "时间戳过旧",
+    "maintenance_window": "处于维护/标定窗口内",
+    "client_maintenance": "设备上报处于维护/标定状态",
 }
 
 
@@ -93,7 +82,7 @@ def describe(reasons: Iterable[str]) -> str:
 class Assessment:
     quality: str = GOOD
     reasons: list[str] = field(default_factory=list)
-    window_id: Optional[int] = None      # fix-3：命中的维护窗口（quality == maintenance 时）
+    window_id: Optional[int] = None      # 命中的维护窗口（quality == maintenance 时）
 
 
 class ComponentAssessor:
@@ -125,15 +114,6 @@ class ComponentAssessor:
             quality, reasons = BAD, reasons + ["client_bad"]
         elif cq == UNCERTAIN:
             quality, reasons = UNCERTAIN, reasons + ["client_uncertain"]
-        elif cq in (CALIBRATING, "calibration"):
-            # 1.0.14：设备自报 "calibration"（名词拼法，fix-3 的 _CLIENT_MAINTENANCE 覆盖它）
-            # 也要当标定中处理；旧代码只认 "calibrating"，漏掉后会按 good 参与报警判定。
-            # 标签仍用 1.0.13 的 calibrating（与 maintenance 区分更细），不是 fix-3 的 maintenance。
-            quality, reasons = CALIBRATING, reasons + ["client_calibrating"]
-        elif cq == MAINTENANCE:
-            quality, reasons = MAINTENANCE, reasons + ["client_maintenance"]
-        elif cq == COMM_LOST:
-            quality, reasons = COMM_LOST, reasons + ["client_comm_lost"]
 
         if value is None or not math.isfinite(value):
             return Assessment(BAD, reasons + ["not_finite"])
@@ -183,38 +163,17 @@ class QualityReport:
     reasons: dict[str, Counter] = field(default_factory=dict)     # 组分 -> 原因计数
 
     def summary(self) -> dict:
-        return {k: int(self.counts.get(k, 0)) for k in (GOOD, UNCERTAIN, BAD, CALIBRATING, MAINTENANCE, COMM_LOST)}
-
-
-def device_quality_override(device: Device) -> Optional[str]:
-    """设备整机质量覆盖（标定中 / 维护中），判定来源写死在这里：
-
-    只认 Device.status == "calibrating" / "maintenance"（操作员/检修流程在设备页显式置位，
-    状态字段是自由字符串，无需新增表或字段）。
-
-    刻意不用「有未结案维护工单」作判定：报警自动建的工单（process 报警 -> repair、
-    comm/data_quality 报警 -> inspection，status=open）会让任何报过警的设备永远被当作
-    维护中，形成「报过一次警就再也不报警」的反馈回路。
-
-    comm_lost 不在这里推导：设备默认状态就是 offline，从 offline 推导会把所有新设备
-    的读数都标 comm_lost；comm_lost 只认网关/设备明确上报的质量码（见 assess 的
-    client_quality 分支）。
-    """
-    status = (getattr(device, "status", None) or "").strip().lower()
-    if status == CALIBRATING:
-        return CALIBRATING
-    if status == MAINTENANCE:
-        return MAINTENANCE
-    return None
+        out = {k: int(self.counts.get(k, 0)) for k in (GOOD, UNCERTAIN, BAD)}
+        if self.counts.get(MAINTENANCE):       # 只有真的出现了才带这个键，已有调用方/测试看到的结构不变
+            out[MAINTENANCE] = int(self.counts[MAINTENANCE])
+        return out
 
 
 def _load_tail(db: Session, device_id: int, component: str, before: Optional[datetime]) -> list[float]:
     stmt = select(Measurement.value).where(
         Measurement.device_id == device_id,
         Measurement.component_name == component,
-        # fix-3：维护期读数不能污染尖峰/冻结的基线（1.0.13 的 EXCLUDED_FROM_ALARMS 含
-        # bad/calibrating/maintenance/comm_lost，比 fix-3 的 NOT_USABLE 更全）
-        Measurement.quality.notin_(EXCLUDED_FROM_ALARMS),
+        Measurement.quality.notin_(NOT_USABLE),     # 维护期读数不能污染尖峰/冻结的基线
     )
     if before is not None:
         stmt = stmt.where(Measurement.time < before)
@@ -246,19 +205,6 @@ def assess_rows(db: Session, device: Device, rows: list[Measurement], *, realtim
     if not rows:
         return report
     now = datetime.now(timezone.utc)
-    # fix-3：本批读数时间跨度内生效的维护窗口（一次查询）。窗口内的读数直接定级
-    # maintenance（带 window_id，供 data_chain 记 suppressed_breaches），不交给
-    # assessor——它的基线不能被这段读数污染。设备自报维护/标定仍走 assessor 的
-    # client 质量映射（1.0.13 的 calibrating / maintenance 区分更细，保留）。
-    stamps = [_aware(r.time) or now for r in rows]
-    windows = maintenance_window.load_windows(db, device.id, min(stamps), max(stamps))
-    # 设备级覆盖：标定/维护中的设备，本批所有读数都先按对应质量标（再与逐条评估结果取较差者，
-    # 所以数值本身不可信时仍是 bad，见 worse() 的劣化顺序）。
-    override = device_quality_override(device)
-    override_reason = (
-        "device_calibrating" if override == CALIBRATING
-        else "device_maintenance" if override == MAINTENANCE else None
-    )
 
     tags = {
         t.component_name: t
@@ -268,6 +214,10 @@ def assess_rows(db: Session, device: Device, rows: list[Measurement], *, realtim
     by_comp: dict[str, list[Measurement]] = {}
     for r in rows:
         by_comp.setdefault(r.component_name, []).append(r)
+
+    # 本批读数时间跨度内生效的维护窗口（一次查询）
+    stamps = [_aware(r.time) or now for r in rows]
+    windows = maintenance_window.load_windows(db, device.id, min(stamps), max(stamps))
 
     for comp, comp_rows in by_comp.items():
         comp_rows.sort(key=lambda r: _aware(r.time) or now)
@@ -285,11 +235,12 @@ def assess_rows(db: Session, device: Device, rows: list[Measurement], *, realtim
         reason_counter: Counter = Counter()
         for r in comp_rows:
             win = windows.match(comp, _aware(r.time) or now)
-            if win is not None:
-                # 维护/标定窗口内：直接定级，不交给 assessor（见上方注释）。
-                # 设备级覆盖（标定中）让位于更具体的时间窗口：两者报警行为相同
-                #（都在 EXCLUDED_FROM_ALARMS 里），窗口的 window_id 必须保留以便追溯。
-                a = Assessment(MAINTENANCE, ["maintenance_window"], window_id=win.id)
+            if win is not None or (r.quality or GOOD).strip().lower() in _CLIENT_MAINTENANCE:
+                # 维护/标定中：直接定级，不交给 assessor（它的基线不能被这段读数污染）
+                a = Assessment(
+                    MAINTENANCE, ["maintenance_window" if win is not None else "client_maintenance"],
+                    window_id=win.id if win is not None else None,
+                )
                 r.quality = MAINTENANCE
                 report.by_row[id(r)] = a
                 report.counts[MAINTENANCE] += 1
@@ -297,9 +248,6 @@ def assess_rows(db: Session, device: Device, rows: list[Measurement], *, realtim
                 run = 0
                 continue
             a = assessor.assess(r.value, r.time, r.quality)
-            if override is not None:
-                a = Assessment(worse(override, a.quality),
-                               a.reasons + [override_reason] if a.quality != override else a.reasons)
             r.quality = a.quality
             report.by_row[id(r)] = a
             report.counts[a.quality] += 1
@@ -321,8 +269,7 @@ def assess_rows(db: Session, device: Device, rows: list[Measurement], *, realtim
 # returns issue dicts that are stored as DataQualityEvent rows.
 # ---------------------------------------------------------------------------
 QUALITY_GOOD = "good"
-QUALITY_CODES = {"good", "uncertain", "bad", "stale", "estimated", "manual",
-                 "calibrating", "maintenance", "comm_lost"}
+QUALITY_CODES = {"good", "uncertain", "bad", "stale", "estimated", "manual"}
 
 def validate_measurement(*, value: Any, quality: str, low: float | None = None, high: float | None = None,
                          source_timestamp: datetime | None = None, received_at: datetime | None = None) -> list[dict]:

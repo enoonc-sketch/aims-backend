@@ -203,10 +203,6 @@ def schedule_retention(hour: int = 3) -> None:
         coalesce=True,
     )
     logger.info("Scheduled daily retention job at %02d:30 UTC", hour)
-    # 1.0.14 修复：docstring 承诺"启动时也跑一次，让久未开机的机器追上来"，
-    # 旧代码只注册了定时任务、从没兑现——停机几天的机器要等到次日 03:30 才清理。
-    # _run_retention 内部已捕获异常，启动失败不影响主流程。
-    _run_retention()
 
 
 def _run_retention() -> None:
@@ -218,85 +214,5 @@ def _run_retention() -> None:
         run_retention(db)
     except Exception:
         logger.exception("Scheduled retention run failed")
-    finally:
-        db.close()
-
-
-# ---------------------------------------------------------------------------
-# 标定到期提醒（AIMS 1.0.13 P2）
-#
-# 每天扫描 devices.next_due 在 `days` 天内到期的设备并记一条系统日志
-# （已有提醒机制只有 notifications 表且必须绑定 user_id，定时任务没有
-# “提醒谁”的上下文，所以不发明新通知通道；到期清单由 GET /calibration/due
-# 暴露，前端标定页直接展示）。
-# ---------------------------------------------------------------------------
-CALIBRATION_DUE_JOB_ID = "calibration_due_daily"
-
-
-def scan_calibration_due(db, days: int = 7) -> list[dict]:
-    """Devices due for calibration within `days` (overdue included), earliest
-    due date first. Logs one warning line per due device so the daily run
-    leaves a trace in the system log. Pure query + logging: safe to call
-    from tests without a scheduler."""
-    from datetime import date, timedelta
-
-    from app.models.device import Device
-
-    today = date.today()
-    horizon = today + timedelta(days=days)
-    rows = db.scalars(
-        select(Device)
-        .where(Device.next_due.is_not(None), Device.next_due <= horizon)
-        .order_by(Device.next_due.asc(), Device.id.asc())
-    ).all()
-    out = []
-    for d in rows:
-        days_left = (d.next_due - today).days
-        item = {
-            "device_id": d.id,
-            "device_code": d.device_code,
-            "device_name": d.name,
-            "next_due": d.next_due,
-            "days_left": days_left,
-            "overdue": days_left < 0,
-        }
-        out.append(item)
-        logger.warning(
-            "Calibration due: device %s (%s) next_due=%s (%d day(s) left)",
-            d.device_code, d.name, d.next_due, days_left,
-        )
-    return out
-
-
-def schedule_calibration_due(hour: int = 8) -> None:
-    """Register the daily calibration-due scan (default 08:00 UTC). Call once
-    on app startup alongside schedule_retention()."""
-    scheduler = get_scheduler()
-    if scheduler is None:
-        return
-    if scheduler.get_job(CALIBRATION_DUE_JOB_ID):
-        scheduler.remove_job(CALIBRATION_DUE_JOB_ID)
-    from apscheduler.triggers.cron import CronTrigger
-
-    scheduler.add_job(
-        _run_calibration_due,
-        trigger=CronTrigger(hour=hour, minute=0),
-        id=CALIBRATION_DUE_JOB_ID,
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-    )
-    logger.info("Scheduled daily calibration-due scan at %02d:00 UTC", hour)
-
-
-def _run_calibration_due() -> None:
-    SessionLocal = get_session_factory()
-    db = SessionLocal()
-    try:
-        due = scan_calibration_due(db)
-        if due:
-            logger.warning("Calibration-due scan: %d device(s) due within 7 days", len(due))
-    except Exception:
-        logger.exception("Scheduled calibration-due scan failed")
     finally:
         db.close()

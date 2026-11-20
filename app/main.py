@@ -3,8 +3,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI
-from app.api.deps import enforce_password_change
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -125,7 +124,6 @@ async def lifespan(app: FastAPI):
     try:
         from app.services.external_scheduler import (
             init_all_jobs,
-            schedule_calibration_due,
             schedule_comm_stale_scan,
             schedule_retention,
         )
@@ -136,8 +134,6 @@ async def lifespan(app: FastAPI):
         # 审计项 D-1：数据保留清理（每日 03:30 UTC）+ 启动时立即补跑一次，
         # 让长时间不关机的机器也能追上清理进度。
         schedule_retention(hour=3)
-        # 1.0.13 P2：标定到期每日扫描（08:00 UTC），到期清单见 GET /calibration/due。
-        schedule_calibration_due(hour=8)
     except Exception as e:
         logger.exception("External data scheduler init failed: %s", e)
     # 审计项 D-2：启动时回收崩溃后停留在 processing 的导入批次。
@@ -159,7 +155,6 @@ app = FastAPI(
     description="Industrial Analyzer Smart O&M Platform — backend API",
     version=APP_VERSION,
     lifespan=lifespan,
-    dependencies=[Depends(enforce_password_change)],   # 默认口令账号先改密码，见 app/api/deps.py
     # API docs are off in production unless ENABLE_DOCS=true
     docs_url="/docs" if settings.docs_enabled else None,
     redoc_url=None,

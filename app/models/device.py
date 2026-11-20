@@ -31,8 +31,6 @@ class Device(Base):
     health_score = Column(Numeric(5, 2), nullable=False, default=100)
     ip_address = Column(String(64))
     installed_at = Column(Date)
-    # 下次标定到期日（1.0.13 P2）：由标定记录写入；为空表示未排期。
-    next_due = Column(Date)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -98,11 +96,3 @@ class DeviceCalibrationRecord(Base):
     deviation = Column(Numeric(10, 4))
     operator = Column(String(100))
     notes = Column(Text)
-    # 1.0.13 P2 标定流程：标准气管理 + 标定前后偏差。
-    # deviation 保留作兼容（历史记录只有它）；新记录优先用 deviation_after，
-    # 趋势接口取 deviation_after（无则回落到 deviation）。
-    gas_batch = Column(String(100))                    # 标准气批号
-    gas_concentration = Column(Numeric(12, 4))        # 标准气浓度（数值；单位见 calibration_gas 文本）
-    gas_expires_at = Column(Date)                     # 标准气有效期
-    deviation_before = Column(Numeric(10, 4))        # 标定前偏差
-    deviation_after = Column(Numeric(10, 4))         # 标定后偏差

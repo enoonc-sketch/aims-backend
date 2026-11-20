@@ -147,61 +147,6 @@ def compare_stats(pairs: list[dict]) -> dict:
     return out
 
 
-def link_calibration(pairs: list[dict], last_calibration: Optional[dict],
-                     *, near_zero_pct: float = 1.0, shrink_ratio: float = 0.25) -> dict:
-    """Lab-vs-online comparison linked to the most recent calibration record.
-
-    Conclusion (never guessed when the evidence is missing):
-    - "instrument_drift": after calibration the deviation is back near zero
-      (or shrunk to <= max(near_zero_pct, shrink_ratio x before-mean)) — the
-      instrument itself was drifting and the calibration fixed it.
-    - "process_change": the deviation is still there after calibration, so
-      the cause is on the process side, not the instrument.
-    - "unknown": no calibration record at all, or no lab pair sampled after
-      the calibration to judge from.
-
-    `pairs`: lab_compare pair dicts with sampled_at (ISO str or datetime) and
-    diff_pct. `last_calibration`: None, or {"calibrated_at": datetime | ISO str,
-    "deviation": ...} — only calibrated_at is used here.
-    """
-    base = {"conclusion": "unknown", "reason": None, "before_mean_abs_pct": None,
-            "after_mean_abs_pct": None, "pairs_before": 0, "pairs_after": 0,
-            "calibrated_at": None}
-    if not last_calibration:
-        return {**base, "reason": "no_calibration_record"}
-    cal_at = last_calibration.get("calibrated_at")
-    if isinstance(cal_at, str):
-        cal_at = datetime.fromisoformat(cal_at)
-    if cal_at is not None and cal_at.tzinfo is None:
-        cal_at = cal_at.replace(tzinfo=timezone.utc)
-    base["calibrated_at"] = cal_at.isoformat() if cal_at else None
-    before: list[float] = []
-    after: list[float] = []
-    for p in pairs:
-        pct = p.get("diff_pct")
-        if pct is None:
-            continue
-        t = p.get("sampled_at")
-        if isinstance(t, str):
-            t = datetime.fromisoformat(t)
-        if t is not None and t.tzinfo is None:
-            t = t.replace(tzinfo=timezone.utc)
-        (after if (cal_at is not None and t is not None and t >= cal_at) else before).append(abs(float(pct)))
-    base["pairs_before"], base["pairs_after"] = len(before), len(after)
-    if not after:
-        return {**base, "reason": "no_post_calibration_pairs"}
-    after_mean = sum(after) / len(after)
-    before_mean = sum(before) / len(before) if before else None
-    base["after_mean_abs_pct"] = round(after_mean, 4)
-    base["before_mean_abs_pct"] = round(before_mean, 4) if before_mean is not None else None
-    threshold = max(near_zero_pct, shrink_ratio * before_mean) if before_mean is not None else near_zero_pct
-    if after_mean <= threshold:
-        return {**base, "conclusion": "instrument_drift",
-                "reason": "deviation returned to near zero after calibration"}
-    return {**base, "conclusion": "process_change",
-            "reason": "deviation persists after calibration"}
-
-
 def _chk(code: str, ok: bool, value: Any, threshold: Any, zh: str, en: str) -> dict:
     return {"code": code, "ok": bool(ok), "hard": code in HARD, "value": value, "threshold": threshold, "zh": zh, "en": en}
 

@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from app.models.analysis import DashboardSnapshot
 from app.models.external_source import ExternalSyncLog
 from app.models.industrial import AcquisitionEvent
-from app.models.maintenance_window import GatewayIngestLog, MaintenanceWindow  # fix-3
+from app.models.maintenance_window import GatewayIngestLog, MaintenanceWindow
 from app.models.measurement import Measurement, MeasurementImport
 from app.models.system import AuditLog, LoginFailure, SystemSetting
 
@@ -40,8 +40,8 @@ RETENTION_KEYS: dict[str, tuple[str, int]] = {
     "sync_log_retention_days": ("外部同步日志保留天数", 180),
     "acquisition_event_retention_days": ("采集事件保留天数", 365),
     "login_failure_retention_days": ("登录失败记录保留天数", 30),
-    "ingest_log_retention_days": ("网关入库记录保留天数", 30),  # fix-3
-    "maintenance_window_retention_days": ("维护窗口记录保留天数", 730),  # fix-3
+    "ingest_log_retention_days": ("网关入库记录保留天数", 30),
+    "maintenance_window_retention_days": ("维护窗口记录保留天数", 730),
 }
 
 # 登录失败记录量小且自愈，单独用较短默认值
@@ -121,13 +121,13 @@ def run_retention(db: Session, *, now: datetime | None = None) -> dict[str, int]
         db, LoginFailure, LoginFailure.created_at < c
     )
 
-    # fix-3：网关入库记录（每次 /communication/ingest 一行，量小但会一直涨）
+    # 网关入库记录（每次 /communication/ingest 一行，量小但会一直涨）
     c = cutoff("ingest_log_retention_days")
     result["ingest_log_retention_days"] = _chunked_delete(db, GatewayIngestLog, GatewayIngestLog.received_at < c)
 
-    # fix-3：维护窗口（屏蔽记录有追溯价值，保留得久一些；只清已结束很久的）
+    # 维护窗口（屏蔽记录有追溯价值，保留得久一些；只清已结束很久的）
     c = cutoff("maintenance_window_retention_days")
-    result["maintenance_window_retention_days"] = _chunked_delete(db, MaintenanceWindow, MaintenanceWindow.ends_at < c)
+    result["maintenance_window_retention_days"] = _chunked_delete(db, MaintenanceWindow, MaintenanceWindow.end_time < c)
 
     logger.info("Retention run: %s", {k: v for k, v in result.items() if v})
     return result
