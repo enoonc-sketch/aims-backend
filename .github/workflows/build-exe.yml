@@ -1,9 +1,14 @@
 name: build-exe
 # 在 GitHub 云端的 Windows 机器上打包 AIMS 后端：不需要自己电脑装 Python。
-# 用法：Actions → build-exe → Run workflow，
-# 跑完在页面底部 Artifacts 里下载一个产物：AIMS-Backend-Setup-Lite（安装包，AIMS-Backend-Setup.exe，双击安装）。
-# 只上传安装包（便携版文件夹不再上传），产物保留 3 天，防止 Actions 存储配额满。
-# 也可以推一个 v* 标签（如 v0.5.5）自动触发。
+# 用法：把这个文件放到仓库 .github/workflows/build-exe.yml → Actions → build-exe → Run workflow，
+# 也可以推一个 v* 标签（如 v0.5.9）自动触发。
+#
+# 【产物放哪里——重要】以前这里每次都把整个 dist/AIMS-Backend/ 文件夹（150~250 MB）和 Setup.exe 一起传成
+# Actions 产物，默认保留 90 天；GitHub 免费账号的产物存储配额只有 500 MB，两三次就满，
+# 之后报 "Failed to CreateArtifact: Artifact storage quota has been hit"。现在默认发布到 GitHub Release
+# （附件不占这个配额）：推 v* 标签 -> 附加到同名 Release；手动运行 -> 刷新名为 dev-build-exe 的预发布版。
+# 文件夹版打成一个 zip（AIMS-Backend-win-x64.zip），解压后双击 AIMS-Backend.exe。
+# 想要 Actions 产物（占配额）：手动运行时 publish 选 artifact 或 both，只保留 3 天。
 on:
   workflow_dispatch:
     inputs:
@@ -14,8 +19,21 @@ on:
         type: choice
         options: [lite, full]
         default: lite
+      publish:
+        description: "产物发布到哪里：release（默认，不占配额）/ artifact（Actions 产物，占配额，保留 3 天）/ both"
+        type: choice
+        options: [release, artifact, both]
+        default: release
   push:
     tags: ["v*"]
+
+permissions:
+  contents: write      # 发布 / 更新 GitHub Release 需要
+
+concurrency:
+  group: build-exe-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: windows-latest
@@ -65,19 +83,60 @@ jobs:
         run: |
           if (-not (Test-Path dist\AIMS-Backend\AIMS-Backend.exe)) { throw "AIMS-Backend.exe not found after build" }
           Get-ChildItem -Recurse dist\AIMS-Backend | Select-Object FullName, Length | Format-Table -AutoSize
-      - name: Build installer (Inno Setup)
+      - name: Install Inno Setup and build installer
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { $iscc = "$env:ProgramFiles\Inno Setup 6\ISCC.exe" }
-          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after choco install" }
-          & $iscc installer\AIMS-Backend.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer/AIMS-Backend.iss
+      - name: Check installer output
+        shell: pwsh
+        run: |
           if (-not (Test-Path installer_output\AIMS-Backend-Setup.exe)) { throw "AIMS-Backend-Setup.exe not found after ISCC" }
-          Get-Item installer_output\AIMS-Backend-Setup.exe | Select-Object FullName, Length | Format-Table -AutoSize
-      - uses: actions/upload-artifact@v7
+      - name: Zip the folder build
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\AIMS-Backend -DestinationPath AIMS-Backend-win-x64.zip -CompressionLevel Optimal
+          Get-ChildItem AIMS-Backend-win-x64.zip, installer_output\AIMS-Backend-Setup.exe | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}} | Format-Table -AutoSize
+
+      - name: Publish to a GitHub Release (does not use Actions artifact storage)
+        if: ${{ github.event_name == 'push' || inputs.publish != 'artifact' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          files=(AIMS-Backend-win-x64.zip installer_output/AIMS-Backend-Setup.exe)
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+            gh release view "$tag" >/dev/null 2>&1 \
+              || gh release create "$tag" --title "$tag" --notes "AIMS $tag" --verify-tag \
+              || gh release view "$tag" >/dev/null
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            tag="dev-build-exe"
+            gh release delete "$tag" --cleanup-tag --yes >/dev/null 2>&1 || true
+            gh release create "$tag" "${files[@]}" --prerelease --target "$GITHUB_SHA" \
+              --title "dev build (exe) #$GITHUB_RUN_NUMBER" \
+              --notes "手动构建，提交 $GITHUB_SHA（运行 #$GITHUB_RUN_NUMBER）。每次手动构建会替换这一份。"
+          fi
+          echo "下载：https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the zip as an Actions artifact (counts against the storage quota)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish != 'release' }}
+        uses: actions/upload-artifact@v7
         with:
-          name: ${{ inputs.ai_stack == 'lite' && 'AIMS-Backend-Setup-Lite' || 'AIMS-Backend-Setup' }}
+          name: ${{ inputs.ai_stack == 'lite' && 'AIMS-Backend-Lite' || 'AIMS-Backend' }}
+          path: AIMS-Backend-win-x64.zip
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
+
+      - name: Upload the installer as an Actions artifact (counts against the storage quota)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish != 'release' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: AIMS-Backend-Setup
           path: installer_output/AIMS-Backend-Setup.exe
           retention-days: 3
+          compression-level: 0
+          overwrite: true

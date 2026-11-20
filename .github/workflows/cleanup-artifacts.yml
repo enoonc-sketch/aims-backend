@@ -1,0 +1,42 @@
+name: cleanup-artifacts
+# 清理 Actions 产物，释放存储配额。
+# 症状："Failed to CreateArtifact: Artifact storage quota has been hit. Unable to upload any new artifacts."
+# 用法：Actions -> cleanup-artifacts -> Run workflow。older_than_days=0 表示删光；
+# 每周一也会自动删除超过 2 天的产物，防止再次占满。
+# 注意：GitHub 的存储用量每 6~12 小时才重新计算一次，清理后可能要等一会儿才能继续上传
+# （默认发布到 Release 的流程不受这个限制）。
+on:
+  workflow_dispatch:
+    inputs:
+      older_than_days:
+        description: "删除早于 N 天的产物（0 = 全部删除）"
+        default: "0"
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DAYS: ${{ inputs.older_than_days || '2' }}
+        run: |
+          set -euo pipefail
+          cutoff=$(date -u -d "-${DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
+          echo "删除 $cutoff 之前创建的产物（${REPO}）"
+          total=0; bytes=0
+          while read -r id size name; do
+            [ -n "$id" ] || continue
+            gh api -X DELETE "repos/${REPO}/actions/artifacts/${id}" --silent && {
+              total=$((total+1)); bytes=$((bytes+size)); echo "deleted #$id $name ($((size/1048576)) MB)"; }
+          done < <(gh api --paginate "repos/${REPO}/actions/artifacts?per_page=100" \
+                     --jq ".artifacts[] | select(.created_at < \"${cutoff}\") | \"\(.id) \(.size_in_bytes) \(.name)\"")
+          echo "共删除 ${total} 个产物，约 $((bytes/1048576)) MB" | tee -a "$GITHUB_STEP_SUMMARY"
