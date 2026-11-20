@@ -11,3 +11,4 @@ installer_output/
 venv/
 aims_data/
 .env
+.pyi-work/
