@@ -345,7 +345,13 @@ function Build-Launcher {
         '--name', 'AIMS', (Join-Path $script:RepoRoot 'aims_launcher.py'),
         '--icon', (Join-Path $script:RepoRoot 'assets\aims.ico'),
         '--windowed', '--noupx',
-        '--collect-submodules', 'app.launcher') -What '启动器打包'
+        '--hidden-import', 'pystray._win32',
+        '--hidden-import', 'PIL.ImageDraw',
+        '--collect-submodules', 'app.launcher',
+        # AIMS Desktop 原生窗口（pywebview → Windows 上经 pythonnet 驱动 WebView2）
+        '--collect-submodules', 'webview',
+        '--hidden-import', 'pythonnet',
+        '--hidden-import', 'clr_loader') -What '启动器打包'
 }
 
 function Build-Backend {
@@ -357,21 +363,36 @@ function Build-Backend {
         '--distpath', $OutDir, '--workpath', (Join-Path $script:BuildDir 'pyi-backend'), $spec) -What '后端打包'
 }
 
+function Find-Iscc {
+    # 找 Inno Setup 编译器 ISCC.exe。以前只查 Program Files，而"仅为当前用户安装"
+    # （winget install JRSoftware.InnoSetup 的默认方式）装在 %LOCALAPPDATA%\Programs 下，会被误报"找不到"。
+    # 顺序：环境变量 AIMS_ISCC → PATH → Program Files → 当前用户目录 → 注册表。
+    $c = @()
+    if ($env:AIMS_ISCC) { $c += $env:AIMS_ISCC }
+    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $c += $cmd.Source }
+    $bases = @(${env:ProgramFiles(x86)}, $env:ProgramFiles)
+    if ($env:LOCALAPPDATA) { $bases += (Join-Path $env:LOCALAPPDATA 'Programs') }
+    foreach ($b in $bases) { if ($b) { $c += (Join-Path $b 'Inno Setup 6\ISCC.exe') } }
+    foreach ($k in @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+                     'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+                     'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1')) {
+        $loc = (Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue).InstallLocation
+        if ($loc) { $c += (Join-Path $loc 'ISCC.exe') }
+    }
+    foreach ($p in $c) { if ($p -and (Test-Path -LiteralPath $p)) { return $p } }
+    return $null
+}
+
 function Build-Installer {
     param(
         [Parameter(Mandatory = $true)][string]$Version,
         [ValidateSet('x64', 'arm64')][string]$Arch = 'x64',
         [string]$Iscc
     )
-    if (-not $Iscc) {
-        $candidates = @(
-            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
-            (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
-        )
-        foreach ($c in $candidates) { if ($c -and (Test-Path -LiteralPath $c)) { $Iscc = $c; break } }
-    }
+    if (-not $Iscc) { $Iscc = Find-Iscc }
     if (-not $Iscc -or -not (Test-Path -LiteralPath $Iscc)) {
-        throw "找不到 ISCC.exe。请安装 Inno Setup 6（https://jrsoftware.org/isdl.php）后重试。"
+        throw "找不到 ISCC.exe（已查 PATH、Program Files、%LOCALAPPDATA%\Programs 和注册表）。请安装 Inno Setup 6（https://jrsoftware.org/isdl.php），或设置环境变量 AIMS_ISCC 指向 ISCC.exe。"
     }
     $iss = Join-Path $script:RepoRoot 'installer\AIMS.iss'
     Invoke-Checked -Exe $Iscc -Arguments @("/DAppVersion=$Version", "/DBuildArch=$Arch", $iss) -What '编译安装程序'

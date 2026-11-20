@@ -13,14 +13,20 @@
 ; 否则数据文件会变成管理员所有、窗口也以管理员身份运行。
 ;
 ; 注意：本文件含中文，必须保存为 UTF-8 带 BOM，否则 ISCC 会按 ANSI 读出乱码。
-; 升版时 MyAppVersion 要和 app/main.py 里的版本号一起改。
+; 版本号默认值要和 app/deploy/__init__.py 的 APP_VERSION 一致（tests/test_build_scripts.py 会检查）；
+; 也可以在命令行覆盖：ISCC.exe /DMyAppVersion=1.2.3 installer\AIMS-Backend.iss
+;
+; 兼容性：x64compatible 是 Inno Setup 6.3 才有的写法，老版本（6.0~6.2）会报"值无效"，
+; 所以下面按编译器版本（ISPP 的 Ver）自动选 x64compatible 或 x64。
 
 #define MyAppName "AIMS Backend"
-#define MyAppVersion "1.0.14"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
 #define MyAppExeName "AIMS-Backend.exe"
 
 [Setup]
-AppId={{2B5C694D-8468-45C9-9B97-E586A493AF76}
+AppId={{D055BF0E-1D49-4D94-BAC9-0E137C837925}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 ; 程序运行时创建同名互斥体（run_standalone.py 的 _hold_app_mutex）：升级或卸载时安装程序据此
@@ -40,7 +46,11 @@ OutputDir=..\installer_output
 OutputBaseFilename=AIMS-Backend-Setup
 Compression=lzma2
 SolidCompression=yes
+#if Ver >= 0x06030000
 ArchitecturesInstallIn64BitMode=x64compatible
+#else
+ArchitecturesInstallIn64BitMode=x64
+#endif
 WizardStyle=modern
 SetupIconFile=..\assets\aims.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -70,3 +80,36 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "安装完成后立即运行"; Flags: nowait postinstall skipifsilent runasoriginaluser
+
+[Code]
+{ 检查 WebView2 Runtime：桌面窗口需要它。没有也能装、也能跑，
+  程序会回退到浏览器并提示；所以只提示、不阻止安装。
+  GUID {F3017226-FE2A-4295-8BDF-00C3A9A7E4C5} 已对照微软文档确认。
+  运行时可能是"每台机器"（HKLM）或"每用户"（HKCU）安装，三处都要查。 }
+function WebView2Available(): Boolean;
+begin
+  Result := RegKeyExists(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
+  if not Result then
+    Result := RegKeyExists(HKLM, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
+  if not Result then
+    Result := RegKeyExists(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ErrorCode: Integer;
+begin
+  if (CurStep = ssPostInstall) and (not WizardSilent()) then
+  begin
+    if not WebView2Available() then
+    begin
+      if MsgBox('没有检测到 WebView2 Runtime。' + #13#10#13#10 +
+                '程序可以正常安装；没有它时界面会在系统浏览器里打开，' +
+                '而不是桌面窗口。' + #13#10 +
+                '需要桌面窗口的话，请安装 WebView2 Runtime（免费，微软官方提供），' +
+                '装好后重启本程序。' + #13#10#13#10 +
+                '现在打开下载页面吗？', mbInformation, MB_YESNO) = IDYES then
+        ShellExec('open', 'https://developer.microsoft.com/microsoft-edge/webview2/', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
+    end;
+  end;
+end;

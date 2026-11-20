@@ -31,6 +31,26 @@ function Test-IsAdmin {
         [Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Find-Iscc {
+    # 找 Inno Setup 编译器 ISCC.exe（与 build_common.ps1 里的同名函数保持一致）。
+    # 以前只查 Program Files，"仅为当前用户安装"（winget 的默认方式）装在 %LOCALAPPDATA%\Programs 下会被误报找不到。
+    $c = @()
+    if ($env:AIMS_ISCC) { $c += $env:AIMS_ISCC }
+    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $c += $cmd.Source }
+    $bases = @(${env:ProgramFiles(x86)}, $env:ProgramFiles)
+    if ($env:LOCALAPPDATA) { $bases += (Join-Path $env:LOCALAPPDATA 'Programs') }
+    foreach ($b in $bases) { if ($b) { $c += (Join-Path $b 'Inno Setup 6\ISCC.exe') } }
+    foreach ($k in @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+                     'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+                     'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1')) {
+        $loc = (Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue).InstallLocation
+        if ($loc) { $c += (Join-Path $loc 'ISCC.exe') }
+    }
+    foreach ($p in $c) { if ($p -and (Test-Path -LiteralPath $p)) { return $p } }
+    return $null
+}
+
 # --------------------------------------------------------------------------- #
 if ($ForBuild) {
     $py = Get-Command python -ErrorAction SilentlyContinue
@@ -52,10 +72,7 @@ if ($ForBuild) {
         Add-Result 'Python' 'FAIL' '未找到 python/py' '安装 Python 3.11 x64 并勾选 Add to PATH'
     }
 
-    $iscc = @(
-        (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
-        (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
-    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    $iscc = Find-Iscc
     if ($iscc) { Add-Result 'Inno Setup' 'OK' $iscc }
     else { Add-Result 'Inno Setup' 'FAIL' '未找到 ISCC.exe' '安装 Inno Setup 6（含中文语言文件）' }
 

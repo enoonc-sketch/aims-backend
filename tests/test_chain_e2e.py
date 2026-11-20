@@ -250,7 +250,7 @@ def test_comm_loss_scan_raises_alarm_then_data_resumption_resolves_it(client, db
     device, gw, _ = _setup_chain(client, db_session, code="E2E-COMM", gw_code="GW-COMM", address="40090", with_rule=False)
     old = datetime.now(timezone.utc) - timedelta(hours=3)
     # 设备"曾经在线、之后沉默了 3 小时"：显式声明这是实时数据(backfill=False)，
-    # 否则服务端会把这批 3 小时前的读数当作补传、不把设备置为在线。（fix-3 §9.6）
+    # 否则服务端会把这批 3 小时前的读数当作补传、不把设备置为在线。
     _push(client, gw["gateway_code"], "40090", [20.0, 20.1, 20.2], start=old, backfill=False)
 
     scan = client.post(f"{API}/communication/scan-stale", params={"stale_minutes": 30}).json()
