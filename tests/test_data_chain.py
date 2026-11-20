@@ -160,3 +160,27 @@ def test_ai_chat_device_section_shows_tags(client):
     answer = resp.json()["answer"]
     assert "Ethane" in answer
     assert gateway["gateway_code"] in answer
+
+
+def test_analysis_import_grades_quality_through_pipeline(client, db_session):
+    # 安全报告 M-03：分析导入以前 bulk_save 直写库，行自带 quality="good"
+    # 直接入库，冻结/尖峰/越限都不会被重定级。改走 process_readings 后，
+    # 12 个完全相同的非零值（冻结）里后几行必须被定级为 uncertain。
+    device = _create_device(client, "Analyzer-CHAIN7")
+    rows = "\n".join(f"2026-09-19 {i:02d}:00:00,42.0" for i in range(12))
+    csv_bytes = f"Time,Methane\n{rows}\n".encode("utf-8")
+    resp = client.post(
+        "/api/v1/analysis/import",
+        data={"device_id": device["id"]},
+        files={"file": ("an.csv", io.BytesIO(csv_bytes), "text/csv")},
+    )
+    assert resp.status_code == 201, resp.text
+
+    from app.models.measurement import Measurement
+
+    db_session.expire_all()
+    quals = [m.quality for m in db_session.query(Measurement).filter(
+        Measurement.device_id == device["id"]).order_by(Measurement.time).all()]
+    assert len(quals) == 12
+    assert quals[0] == "good"  # 首行无历史可判，仍为 good
+    assert "uncertain" in quals[9:], quals  # 冻结行被重定级，不再是全 good

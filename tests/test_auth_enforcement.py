@@ -92,13 +92,33 @@ def test_write_endpoints_reject_anonymous_across_routers(anon_client, db_session
 
 
 def test_write_endpoint_succeeds_once_authenticated(anon_client, db_session):
-    _make_user(db_session, username="writer", password="writer-pw-123")
+    # H-04 之后：光登录不够，写操作还要操作级权限。无角色用户仍 403，
+    # 有 engineer 角色（device.write）才能建设备。
+    from app.db import init_db as init_mod
+    from app.models.system import Role, UserRole
+
+    init_mod._seed_roles(db_session)
+    init_mod._seed_permissions(db_session)
+    db_session.commit()
+    writer, _ = _make_user(db_session, username="writer", password="writer-pw-123")
     db_session.commit()
     token = _login(anon_client, "writer", "writer-pw-123")
+    body = {"device_code": "AUTH-DEV-OK", "name": "x", "protocol": "Modbus TCP"}
 
     resp = anon_client.post(
         "/api/v1/devices",
-        json={"device_code": "AUTH-DEV-OK", "name": "x", "protocol": "Modbus TCP"},
+        json=body,
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403, resp.text
+    assert "device.write" in resp.json()["detail"]
+
+    role = db_session.query(Role).filter(Role.code == "engineer").one()
+    db_session.add(UserRole(user_id=writer.id, role_id=role.id))
+    db_session.commit()
+    resp = anon_client.post(
+        "/api/v1/devices",
+        json=body,
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 201, resp.text

@@ -96,8 +96,74 @@ def test_binary_candidate_urls_prefers_manifest_mirror_over_hf_mirror():
 
 
 def test_binary_candidate_urls_dedupes():
-    entry = {"url": "https://example.com/model.gguf", "mirrors": ["https://example.com/model.gguf"]}
-    assert ai_cores._binary_candidate_urls(entry) == ["https://example.com/model.gguf"]
+    entry = {"url": "https://cdn.jsdelivr.net/npm/x@1.0.0/model.gguf",
+             "mirrors": ["https://cdn.jsdelivr.net/npm/x@1.0.0/model.gguf"]}
+    assert ai_cores._binary_candidate_urls(entry) == ["https://cdn.jsdelivr.net/npm/x@1.0.0/model.gguf"]
+
+
+def test_binary_candidate_urls_rejects_non_whitelisted_mirror():
+    # 安全报告 M-01：manifest 里的 mirror 也不例外，白名单之外的 host 直接拒绝。
+    entry = {"url": "https://huggingface.co/Qwen/x/resolve/main/model.gguf",
+             "mirrors": ["https://evil.example.com/model.gguf"]}
+    with pytest.raises(ValueError, match="不在白名单"):
+        ai_cores._binary_candidate_urls(entry)
+
+
+def test_download_binary_to_disk_rejects_hash_mismatch(tmp_path):
+    # 安全报告 M-01：下载内容与 manifest 登记的 sha256 不符时拒绝落盘，
+    # 目标文件与 .part 临时文件都不应留下。
+    content = b"real-bytes"
+    url, server = _start_file_server(content)
+    try:
+        entry = {"id": "test-model", "url": url,
+                 "sha256": hashlib.sha256(b"something-else").hexdigest()}
+        dest = tmp_path / "model.gguf"
+        with pytest.raises(RuntimeError, match="sha256"):
+            ai_cores._download_binary_to_disk(entry, dest)
+        assert not dest.exists()
+        assert not dest.with_suffix(dest.suffix + ".part").exists()
+    finally:
+        server.shutdown()
+
+
+def test_download_binary_to_disk_falls_back_after_hash_mismatch(tmp_path, monkeypatch):
+    # 哈希不符只否定这一个镜像：下一个镜像内容正确就应成功落盘。
+    good = b"good-bytes"
+    good_url, server = _start_file_server(good)
+    bad_url, server2 = _start_file_server(b"bad-bytes")
+    monkeypatch.setattr(ai_cores, "_candidate_urls", lambda url: [bad_url, good_url])
+    try:
+        entry = {"id": "test-model", "url": "https://huggingface.co/x/m.gguf",
+                 "sha256": hashlib.sha256(good).hexdigest()}
+        dest = tmp_path / "model.gguf"
+        size, sha = ai_cores._download_binary_to_disk(entry, dest)
+        assert sha == hashlib.sha256(good).hexdigest()
+        assert dest.read_bytes() == good
+    finally:
+        server.shutdown()
+        server2.shutdown()
+
+
+def test_fetch_core_bytes_rejects_hash_mismatch(monkeypatch):
+    content = b'{"ok": true}'
+    url, server = _start_file_server(content)
+    monkeypatch.setattr(ai_cores, "_candidate_urls", lambda u: [url])
+    try:
+        entry = {"id": "test-pack", "url": "https://huggingface.co/x/p.json",
+                 "sha256": hashlib.sha256(b"other").hexdigest()}
+        with pytest.raises(RuntimeError, match="sha256"):
+            ai_cores._fetch_core_bytes(entry)
+    finally:
+        server.shutdown()
+
+
+def test_manifest_entries_all_have_sha256():
+    # 安全报告 M-01：manifest 的每个条目都必须登记期望 sha256（64 位十六进制）。
+    entries = ai_cores.load_manifest()
+    assert len(entries) >= 17
+    for e in entries:
+        sha = e.get("sha256") or ""
+        assert len(sha) == 64 and all(c in "0123456789abcdef" for c in sha), e.get("id")
 
 
 def _start_resumable_server(content: bytes):
@@ -161,5 +227,25 @@ def test_fetch_core_bytes_falls_back_to_mirror(monkeypatch, tmp_path):
         entry = {"id": "test-pack", "url": "https://huggingface.co/whatever/pack.json"}
         raw = ai_cores._fetch_core_bytes(entry)
         assert raw == content
+    finally:
+        server.shutdown()
+
+
+def test_download_survives_bracketed_ipv6_in_no_proxy(monkeypatch, tmp_path):
+    """Regression: httpx.Client() raises InvalidURL on NO_PROXY entries like
+    "[::1]" (it parses ':1]' as a port) while building the client, before any
+    request is made — so every core download failed in such environments.
+    The downloader must fall back to trust_env=False instead."""
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,[::1]")
+    monkeypatch.setenv("no_proxy", "localhost,127.0.0.1,[::1]")
+    content = b"no-proxy-ipv6" * 1000
+    url, server = _start_file_server(content)
+    try:
+        entry = {"id": "test-model", "url": url}
+        dest = tmp_path / "model.gguf"
+        size, sha = ai_cores._download_binary_to_disk(entry, dest)
+        assert size == len(content)
+        assert sha == hashlib.sha256(content).hexdigest()
+        assert dest.read_bytes() == content
     finally:
         server.shutdown()
