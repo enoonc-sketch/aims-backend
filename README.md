@@ -1,6 +1,6 @@
 # AIMS Backend — Industrial Analyzer Smart O&M Platform
 
-> **Windows 离线安装版（1.0.0，基准 0.5.9）**
+> **Windows 离线安装版（1.0.14，基准 1.0.13 + fix-3 移植）**
 >
 > 本仓库现在同时是「Windows 桌面独立软件」的源码：单文件安装包、零外部依赖、
 > 内置 PostgreSQL 16 + pgvector + 本地 AI 引擎、桌面托盘启动器、一键备份/恢复、
@@ -21,13 +21,13 @@
 >
 > ```powershell
 > cd build; .\build_x64.ps1          # 依赖 → 内置PG → 打包 → 冒烟 → 出安装包
-> .\package_release.ps1 -Installer ..\installer_output\AIMS-1.0.0-x64-Setup.exe
+> .\package_release.ps1 -Installer ..\installer_output\AIMS-1.0.11-x64-Setup.exe
 > ```
 >
 > 快速上手（目标机，无需任何开发环境）：
 >
 > ```
-> 双击 AIMS-1.0.0-x64-Setup.exe → 桌面 AIMS 图标 → 托盘菜单
+> 双击 AIMS-1.0.11-x64-Setup.exe → 桌面 AIMS 图标 → 托盘菜单
 > 运维：C:\Program Files\AIMS\tools\*.ps1（备份/恢复/诊断/卸载）
 > 验收：tools\Windows-Acceptance.ps1 -Setup <安装包>
 > ```
@@ -35,6 +35,27 @@
 > 安装布局：程序在 `C:\Program Files\AIMS`，数据在 `C:\ProgramData\AIMS`
 > （Config / Database / Models / Logs / Uploads / Backup），升级与卸载默认都不动数据。
 
+## 界面截图（1.0.14，中文界面）
+
+**仪表盘** — 设备总数、在线、告警、故障、工单与状态分布。
+
+![仪表盘](docs/screenshots/01-dashboard.png)
+
+**报警** — 报警列表，确认/解决按权限显示（1.0.13）。
+
+![报警](docs/screenshots/02-alarms.png)
+
+**标定管理** — 新建标定记录、漂移趋势与标定记录表（1.0.13）。
+
+![标定管理](docs/screenshots/03-calibration.png)
+
+**修改密码** — 首次用默认账号登录时强制先改密码，才能用其他功能（1.0.13）。
+
+![修改密码](docs/screenshots/04-change-password.png)
+
+**用户管理** — 账号列表、启用/停用与超级管理员（1.0.13）。
+
+![用户管理](docs/screenshots/05-users.png)
 
 后端基础框架，对应前端原型 `AIMS_完整版.html`（Dashboard / Devices / Comm / Data /
 Data Analysis / AI Center / Knowledge / Maintenance / Assets / Lab / System 等模块）。
@@ -198,13 +219,71 @@ pytest -v
 |---|---|
 | `DATABASE_URL` | SQLAlchemy 连接串，Docker Compose 中自动指向 `db` 服务 |
 | `SECRET_KEY` | JWT 签名密钥。**生产必填**（≥32 位随机值，`python -m app.cli gen-secret`）；开发/独立 EXE 可留空，自动生成并保存在数据库同目录的 `.dev_secret_key` |
-| `ALLOW_DEV_ADMIN` / `DEV_ADMIN_USERNAME` / `DEV_ADMIN_PASSWORD` | 开发/桌面环境空库时自动创建的默认管理员（默认 `admin` / `admin`；`ALLOW_DEV_ADMIN=false` 可关闭）。已有数据库不会被改动账号，要改成 admin/admin 可用 `python -m app.cli reset-password admin`。生产环境一律禁止，强制开启会拒绝启动 |
+| `ALLOW_DEV_ADMIN` / `DEV_ADMIN_USERNAME` / `DEV_ADMIN_PASSWORD` | 开发/桌面环境空库时自动创建的默认管理员（默认 `admin` / `admin123`；`ALLOW_DEV_ADMIN=false` 可关闭）。已有数据库不会被改动账号（旧版 admin/admin 的老库照常能登录），要改成 admin/admin123 可用 `python -m app.cli reset-password admin`。生产环境一律禁止，强制开启会拒绝启动 |
 | `BOOTSTRAP_ADMIN_USERNAME` / `_PASSWORD` | 空库首次启动时注入的管理员（须满足密码策略），优先于开发管理员 |
 | `AI_PROVIDER` / `AI_API_KEY` / `AI_API_BASE` / `AI_CHAT_MODEL` | AI Center 对接的 LLM（OpenAI 兼容接口），留空则以内置规则引擎离线运行 |
 | `AI_EMBEDDING_DIM` | 需与 `knowledge_chunks.embedding` 的 `vector(N)` 维度一致 |
 | `CORS_ORIGINS` | 前端域名，逗号分隔 |
 
-## 采集可靠性：断线补传、维护窗口、首次改密
+## 管理员密码设置
+
+首次安装建管理员、已有账号改密码、忘了密码，都走下面这几条路。密码策略见本节末尾。
+
+### 首次安装：setup 向导
+
+```bash
+AIMS-Backend.exe setup            # 打包好的 EXE
+python run_standalone.py setup    # 源码部署
+```
+
+一步完成密钥 + HTTPS 证书 + 首个管理员。密码交互输入、不回显，须满足密码策略；连续 3 次不合格会退出（其他配置已保存，再运行一次即可）。
+
+### 已安装：管理员命令行（在服务器本机上用，不经过网络接口）
+
+```bash
+AIMS-Backend.exe list                        # 查看账号（superuser / active / DISABLED）
+AIMS-Backend.exe create-admin <用户名>        # 新建管理员（交互输密码）
+AIMS-Backend.exe reset-password <用户名>      # 重置密码 + 重新启用 + 让所有旧会话失效
+AIMS-Backend.exe activate <用户名>            # 仅重新启用
+```
+
+源码部署对应 `python scripts/manage_users.py <子命令> <用户名>`，
+或 `python -m app.cli create-admin --username <用户名>`（另有 `reset-password` / `unlock` 清除登录失败锁定）。
+
+### EXE 下跑命令行之前：先开调试控制台
+
+EXE 是按无控制台（GUI 子系统）打包的，直接在 cmd 里跑上面的命令看不到输出、也等不到密码输入。
+先在同一个 cmd 窗口里执行，再跑命令（新开窗口要重设）：
+
+```bash
+set AIMS_DEBUG_CONSOLE=1
+AIMS-Backend.exe list
+```
+
+注意：该模式下密码输入关不掉回显，输密码时会显示在屏幕上。
+不想让密码出现在屏幕上，用环境变量传密码（不要把密码写在命令行参数里，会进 shell 历史和进程列表）：
+
+```bash
+set AIMS_ADMIN_PW=<新密码>
+AIMS-Backend.exe reset-password admin --password-env AIMS_ADMIN_PW
+```
+
+### 密码策略（`app/core/security.py: validate_password_strength`）
+
+- 至少 12 位，最多 72 字节（bcrypt 上限，超了直接拒绝，不会静默截断）。
+- 不能包含用户名（用户名 ≥ 3 位时）。
+- 至少 6 个不同字符（太重复会被拒）。
+- 大写字母 / 小写字母 / 数字 / 符号，四类里至少混 3 类。
+- 不能是常见密码。
+
+### 其他方式
+
+- 空库首次启动注入管理员：环境变量 `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_PASSWORD`（须满足密码策略），优先于开发管理员。
+- 开发环境空库自动创建的开发管理员：`ALLOW_DEV_ADMIN` / `DEV_ADMIN_USERNAME` / `DEV_ADMIN_PASSWORD`（默认 `admin` / `admin123`），生产环境禁止，强制开启会拒绝启动。
+- 登录状态下改密码：`POST /api/v1/auth/change-password`。
+
+
+## 采集可靠性：断线补传、维护窗口、首次改密（1.0.14 新增，fix-3 §9 移植）
 
 ### 断线补传（存储-转发）
 工业现场网络会断。**采集端**用 `tools/edge_forwarder.py`（纯标准库，可直接放到网关电脑上）：读数先落盘到本地
@@ -212,28 +291,35 @@ SQLite 队列，再按时间顺序分批推给 `POST /api/v1/communication/inges
 恢复后自动补传；限流（429）遵守 `Retry-After`；令牌过期自动重登；403/404（账号被要求改密码、`gateway_code`
 填错）这类配置问题只报错、不丢数据；真正被服务端 4xx 拒收的"毒数据"会被二分隔离进死信表，不堵住后面的队列。
 
-    AIMS_PASSWORD=*** python tools/edge_forwarder.py --base-url http://aims:8000 --gateway GW-001 --user gw \
-        --queue queue.db run --interval 5          # 常驻；也有 enqueue / flush / status 子命令
-
 **服务端**：按 (点位, 时间) 去重，所以重发是幂等的。一批读数里最新一条也早于 `INGEST_LIVE_WINDOW_MINUTES`
 （默认 15 分钟，或请求里 `backfill=true`）就按补传处理：不做"时间戳过旧"判断（断网超过 24 小时的数据照样可信）、
 **不会因为收到旧数据就关闭通讯中断报警、也不会把离线设备置为在线**；补传期间的越限读数照常报警，报警时间取
 读数自己的时间，信息里注明"补传/历史数据"。每次推送在 `gateway_ingest_log` 留一行（保留 30 天），
 `GET /api/v1/communication/sync-status` 与界面「通讯管理 → 补传 / 同步状态」显示每个网关补传了多少、数据滞后多久——
-滞后持续增大说明采集端还有数据没补上来。
+滞后持续增大说明采集端还有数据没补上来。行为变化：自动识别为补传的批次不再把设备置为在线（旧数据不能证明设备
+"现在"在线）；`tests/test_chain_e2e.py` 里模拟"设备曾在线、之后沉默"的用例已改为显式声明 `backfill=false`。
 
 ### 维护窗口（报警屏蔽）
 分析仪标定 / 维护期间读数本来就不准。`POST /api/v1/maintenance/windows`（界面：维护管理 → 维护窗口）登记一个窗口：
 **必须写原因、必须有到期时间（最长 7 天）**，可限定到某个组分，可预约，可提前结束，创建/结束都写审计。窗口内之后入库的读数
 质量记为 `maintenance`：不触发工艺报警、不触发数据质量报警、不进入诊断/预测/健康评分/异常模型/LLM 上下文，
 也不污染尖峰/冻结判断的基线；窗口内通讯中断扫描也不开报警。被压制的越限次数记在窗口上（屏蔽了什么可追溯）。
-设备自己上报 `quality=calibration|maintenance` 也按维护处理。窗口不回溯已入库的数据。
+设备自己上报 `quality=calibration|maintenance` 也按维护处理（服务端记为 `calibrating` / `maintenance` 两个细标签，
+处理相同：不报警、不进 AI 证据）。窗口不回溯已入库的数据。
 
-### 首次登录必须改密码
-开发/桌面环境空库自动创建的默认账号 `admin / admin`：用默认口令登录得到的令牌带 `pwd_default` 标记，
-除 `/auth/me`、`/auth/change-password`、`/auth/logout`、`/auth/refresh` 外所有接口返回 403
-`PASSWORD_CHANGE_REQUIRED`；前端弹出不可关闭的改密码窗口，改完才进入系统。所有人也可在「系统设置 → 登录」页的
-"修改密码"里自助修改。生产环境不创建默认账号。
+1.0.14 的 `maintenance_windows` 表是 1.0.13 与 fix-3 的并集：1.0.13 已有该表（011 迁移，`starts_at` / `ends_at`），
+1.0.14 用 014 迁移补上 fix-3 才有的 `kind` / `ended_at` / `suppressed_breaches` / `work_order_id` 四列，
+并新建 `gateway_ingest_log` 表；两边接口共用同一张表，不会重复建表。
+
+### 首次登录必须改密码（两套机制并存）
+开发/桌面环境空库自动创建的默认账号是 `admin / admin123`（1.0.13 的默认值，fix-3 的 `admin / admin` 未采用；
+但老库里遗留的 `admin/admin` 账号同样会被强制改密）。用默认口令登录时**两处标记同时打上**：令牌带 `pwd_default`
+标记（fix-3 方案），数据库 `users.must_change_password` 列也为真（1.0.13 方案）；两者都表示"在用默认口令"。
+除改密码相关接口（`/auth/me`、`/auth/change-password`、`/auth/logout`、`/auth/refresh`、`/auth/login`、
+`/auth/ui-state`）外所有接口返回 403 `password_change_required`（统一用 1.0.13 的小写错误码）；
+前端弹出不可关闭的改密码窗口，改完才进入系统。改完密码后两处标记同时清掉（新口令的哈希不再是默认口令，
+新令牌不再带 `pwd_default`），其他接口恢复正常。`DEV_ADMIN_FORCE_PASSWORD_CHANGE=false` 时两套机制同时关闭。
+所有人也可在「系统设置 → 登录」页的"修改密码"里自助修改。生产环境不创建默认账号。
 
 ## 后续可扩展方向
 
@@ -334,7 +420,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 python run_standalone.py
 # 浏览器打开 http://127.0.0.1:8000/ui
 # API 文档 http://127.0.0.1:8000/docs
-# 登录: POST /api/v1/auth/login  {"username":"admin","password":"admin"}（默认账号；首次登录必须先改密码）
+# 登录: POST /api/v1/auth/login  {"username":"admin","password":"admin123"}
 ```
 
 ---
@@ -373,7 +459,7 @@ alembic upgrade head
 ```bash
 python run_standalone.py
 # 打开 http://127.0.0.1:8000/ui
-# 系统页登录（开发/桌面环境默认 admin / admin，首次登录会强制先改密码）
+# 系统页登录（开发环境默认 admin / admin123）
 # Knowledge 搜索 Methane → 应返回种子文档
 # AI Chat 勾选/调用 use_rag 提问
 # POST critical 告警 → 检查 Maintenance 工单
@@ -428,11 +514,11 @@ EXE 仅使用 SQLite，不依赖 Docker / PostgreSQL。
 
 ## 桌面版与安装包（0.5.4）
 
-- 双击 `AIMS-Backend.exe` 打开的是**桌面窗口**（pywebview 内嵌 `/ui`），不再跳到系统浏览器；关闭窗口即停止服务、退出进程。控制台窗口仍会保留，用来显示启动报错和日志。
-- 没有 WebView2 Runtime（Windows 11 自带，Windows 10 通常随 Edge 更新带上）、开了 TLS（`SSL_CERTFILE` / `HTTPS_REQUIRED`）、或从源码运行 `python run_standalone.py` 时，会回退到系统浏览器；`AIMS_OPEN_BROWSER=0` 则什么都不打开、只跑服务。
+- 双击 `AIMS-Backend.exe` 打开的是系统自带的 Edge --app 窗口（无地址栏、像桌面软件），不再用内嵌窗口；关窗口应用仍在托盘后台运行，托盘菜单选“退出程序”才真正退出。控制台窗口仍会保留，用来显示启动报错和日志。
+- 机器上没有 Edge/Chrome 时退回系统默认浏览器；`AIMS_OPEN_BROWSER=0` 则什么都不打开、只跑服务。
 - 运行 `build_installer.bat` 打 Windows 安装包：先调用 `build_exe.bat`，再用 Inno Setup 6（<https://jrsoftware.org/isdl.php>，或 `choco install innosetup`）编译 `installer\AIMS-Backend.iss`，产出 `installer_output\AIMS-Backend-Setup.exe`。按电脑安装（所有用户可用）：需要管理员权限，默认装到 `C:\Program Files\AIMS Backend`；数据目录 `aims_data`、`data`、`cores\models` 在安装目录内，安装包已授予普通用户读写权限，卸载时不会被删除。同一台电脑上的所有 Windows 用户共用这份数据。
 - 重复双击不会再起第二个服务：检测到本机端口上已有 AIMS 在运行时，只会再开一个窗口连到它；端口被其他程序占用时会立刻报错并保持控制台打开（改 `.env` 里的 `PORT` 即可）。
-- 程序图标取自 `assets/aims-logo.png`：`assets/aims.ico` 用于 EXE、桌面窗口、快捷方式和安装包。换图标时替换 `assets/aims.ico` 即可。
+- 程序图标取自 `assets/aims-logo.png`：`assets/aims.ico` 用于 EXE、快捷方式和安装包。换图标时替换 `assets/aims.ico` 即可。
 - 数据安全：启动时自动备份数据库到 `aims_data\backups\`（12 小时内最多一份，保留最近 7 份，`AIMS_BACKUP_KEEP=0` 关闭）；日志同时写入 `aims_data\logs\aims.log`（2MB × 3 轮转，`AIMS_LOG_FILE=0` 关闭）。恢复备份：先关闭程序，再在安装目录里运行 `AIMS-Backend.exe backups`（列出备份）和 `AIMS-Backend.exe restore`（恢复最新一份；`restore aims-时间戳.db` 恢复指定的一份）。恢复前会校验备份并把当前数据库另存为 `backups\pre-restore-时间戳.db`；程序还在运行时会拒绝恢复。
 - 默认构建是轻量版（不含 AI 栈）；完整版请先 `set AIMS_BUILD_AI=1` 再构建。
 

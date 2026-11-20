@@ -325,3 +325,24 @@ GUI 模式下会被 `_capture_output` 一并带进弹窗。
   （新增 `tf()` 带占位符翻译函数）；
 - 语言选择持久化到 localStorage（`aims_lang`），下次打开自动恢复，语言下拉框同步；
 - 状态栏「System Status: Online」、登录框占位符、Signed in as / Sign out 同步翻译。
+
+----
+
+## 合版说明（2026-11-11，1.0.3，对照已发布 1.0.2 核实）
+
+本包（首次登录凭据 + 前端中文翻译）底包基于 1.0.2 源码，合版时从已发布
+1.0.2 恢复了：NO_PROXY 修复及回归测试、CHANGES_0_5_4/0_5_5 合并版、
+CHANGES_0_5_10.md、CHANGES_0_6_0.md、CHANGES_1_0_1.md 与 CHANGES_1_0_2.md、
+加固版 build-exe 工作流（示例标签改到 v1.0.3）、修好的 AIMS-Backend.iss
+（GUID 花括号 bug + 已发布 AppId，版本号 1.0.3）、bat 的 webview
+hidden-import、lock 的 pefile/pywin32-ctypes、LICENSES.txt 版本。本包自己
+的改动全部保留：首次登录凭据（conf/init_db/provision/AIMS.iss/部署说明/
+新测试 5 例）、前端中文翻译（data-i18n、tf()、aims_lang 持久化）、build/
+目录（本包自带原版签名实现，另有 .gitignore 修复：此前整目录被忽略，
+导致 git archive 导出的源码包丢失打包链路）。另改三处：package_release.ps1
+的清单哈希改取签名后的交付件（来包原版取的是签名前原文件，签完哈希就对
+不上了——顺序陷阱 2 的真 bug）；`_capture_output` 的缓冲封顶 64KB（同
+1.0.2）；test_no_console_window.py 的 4 项回归测试按捕获式设计重写（同
+1.0.2，来包不含这 4 项）。安装说明里三处"1.0.0 已修/已修复/起"改成 1.0.3
+（这些修复不在已发布的 1.0.0 里）。工作流文件不能用 push-files 推，
+须在网页上改。
