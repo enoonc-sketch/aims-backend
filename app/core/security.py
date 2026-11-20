@@ -70,21 +70,28 @@ def validate_password_strength(password: str, username: str | None = None) -> No
 
 
 def uses_default_password(username: str, hashed_password: str) -> bool:
-    """账号是否仍在使用开发默认口令（admin / admin）。
+    """账号是否仍在使用开发默认口令（admin / admin123，含遗留的 admin / admin）。
 
-    只对开发默认管理员做一次 bcrypt 校验（其它账号直接 False，零开销）；生产环境恒为 False。
-    用于"首次用默认口令登录必须先改密码"：签发令牌时打 pwd_default 标记，见 deps.get_current_user。"""
-    from app.core.config import settings
+    只对开发默认管理员做 bcrypt 校验（其它账号直接 False，零开销）；生产环境恒为 False。
+    用于"首次用默认口令登录必须先改密码"：签发令牌时打 pwd_default 标记（见 auth._issue_tokens），
+    与 1.0.13 的数据库 must_change_password 列并存、互相兼容（见 deps.enforce_password_change）。
+    移植自 fix-3（原版只认 admin/admin；这里同时覆盖 1.0.13 的默认口令 admin123 与遗留 admin）。"""
+    from app.deploy.conf import DEFAULT_ADMIN_PASSWORD, LEGACY_DEFAULT_ADMIN_PASSWORDS
 
     if not settings.dev_admin_allowed:
         return False
+    # Security report H-01: the forced-change gate is unconditional now; the old
+    # DEV_ADMIN_FORCE_PASSWORD_CHANGE=false opt-out has been removed.
     if username != (settings.DEV_ADMIN_USERNAME.strip() or "admin"):
         return False
-    return verify_password(settings.DEV_ADMIN_PASSWORD, hashed_password)
+    return any(
+        verify_password(pw, hashed_password)
+        for pw in (DEFAULT_ADMIN_PASSWORD, *LEGACY_DEFAULT_ADMIN_PASSWORDS)
+    )
 
 
 def is_dev_default_credential(username: str, password: str) -> bool:
-    """True only for the explicitly allowed development administrator (admin / admin by default).
+    """True only for the explicitly allowed development administrator (admin / admin123 by default).
 
     That one pair is exempt from the strength policy where an operator sets it by hand
     (first-run bootstrap, `python -m app.cli`). It is never accepted by the HTTP API
@@ -137,6 +144,16 @@ def burn_password_check(plain: str) -> None:
 # ---------------------------------------------------------------------------
 # Access tokens (signed JWT)
 # ---------------------------------------------------------------------------
+def _signing_keys() -> list[str]:
+    """轮换窗口内的签名密钥：当前 SECRET_KEY 在前，旧密钥在后。
+    安全报告 M-06：只保留一代旧密钥；新令牌一律用当前密钥签发。"""
+    keys = [settings.SECRET_KEY]
+    prev = (getattr(settings, "PREVIOUS_SECRET_KEY", "") or "").strip()
+    if prev and prev != settings.SECRET_KEY:
+        keys.append(prev)
+    return keys
+
+
 def create_access_token(subject: str | int, extra: Optional[dict[str, Any]] = None) -> str:
     now = datetime.now(timezone.utc)
     payload: dict[str, Any] = {
@@ -159,20 +176,25 @@ def decode_access_token(token: str) -> Optional[dict[str, Any]]:
     """Return verified claims of a valid *access* token, else None."""
     if not token or token.count(".") != 2:
         return None
-    try:
-        # PyJWT options 语义：require=[...] 强制令牌必须携带这些声明；
-        # algorithms 显式钉死 HS256，杜绝 alg=none / RS-HS 混淆。
-        payload = pyjwt.decode(
-            token,
-            settings.SECRET_KEY,
-            algorithms=[_JWT_ALGORITHM],
-            audience=settings.JWT_AUDIENCE,
-            issuer=settings.JWT_ISSUER,
-            options={
-                "require": ["exp", "iat", "nbf", "sub", "iss", "aud", "jti"],
-            },
-        )
-    except (PyJWTError, ValueError):
+    payload = None
+    for key in _signing_keys():
+        try:
+            # PyJWT options 语义：require=[...] 强制令牌必须携带这些声明；
+            # algorithms 显式钉死 HS256，杜绝 alg=none / RS-HS 混淆。
+            payload = pyjwt.decode(
+                token,
+                key,
+                algorithms=[_JWT_ALGORITHM],
+                audience=settings.JWT_AUDIENCE,
+                issuer=settings.JWT_ISSUER,
+                options={
+                    "require": ["exp", "iat", "nbf", "sub", "iss", "aud", "jti"],
+                },
+            )
+            break
+        except (PyJWTError, ValueError):
+            continue
+    if payload is None:
         return None
     if payload.get("type") != "access":
         return None
@@ -191,3 +213,16 @@ def hash_refresh_token(token: str) -> str:
     password hash: the input has 384 bits of entropy so a fast keyed digest is the
     correct primitive, and a database leak alone cannot be used to mint tokens."""
     return hmac.new(settings.SECRET_KEY.encode("utf-8"), token.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def hash_refresh_token_candidates(token: str) -> list[str]:
+    """轮换窗口内的 refresh token 哈希候选：当前密钥在前，旧密钥在后。
+    安全报告 M-06：旧密钥签发的 refresh token 在轮换后仍能查到（命中后
+    刷新流程会签发新密钥下的新 token，旧 token 单次使用即吊销）。"""
+    candidates = [hash_refresh_token(token)]
+    prev = (getattr(settings, "PREVIOUS_SECRET_KEY", "") or "").strip()
+    if prev and prev != settings.SECRET_KEY:
+        candidates.append(
+            hmac.new(prev.encode("utf-8"), token.encode("utf-8"), hashlib.sha256).hexdigest()
+        )
+    return candidates

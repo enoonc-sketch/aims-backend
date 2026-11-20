@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, Up
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, has_permission, require_permission
 from app.api.pagination import LimitQuery, SkipQuery
 from app.models.device import Device, DeviceModel
 from app.models.maintenance import MaintenanceRecord, MaintenanceSOP, SparePart, WorkOrder
@@ -78,7 +78,11 @@ def get_work_order(work_order_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/work-orders", response_model=WorkOrderOut, status_code=201)
-def create_work_order(payload: WorkOrderCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def create_work_order(payload: WorkOrderCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("maintenance.create"))):
+    # P0（1.0.13）：标定类工单是标定参数的写入口，须有 calibration.write
+    # （maintainer/admin/超管）；维修、检查、更换类工单仍只要求登录，行为不变。
+    if (payload.order_type or "").lower() == "calibration" and not has_permission(db, user, "calibration.write"):
+        raise HTTPException(status_code=403, detail="Permission required: calibration.write")
     if payload.device_id and not db.get(Device, payload.device_id):
         raise HTTPException(status_code=404, detail="Device not found")
     wo = WorkOrder(**payload.model_dump())
@@ -89,7 +93,7 @@ def create_work_order(payload: WorkOrderCreate, db: Session = Depends(get_db), u
 
 
 @router.patch("/work-orders/{work_order_id}", response_model=WorkOrderOut)
-def update_work_order(work_order_id: int, payload: WorkOrderUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def update_work_order(work_order_id: int, payload: WorkOrderUpdate, db: Session = Depends(get_db), user: User = Depends(require_permission("maintenance.create"))):
     wo = db.get(WorkOrder, work_order_id)
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
@@ -106,7 +110,7 @@ def update_work_order(work_order_id: int, payload: WorkOrderUpdate, db: Session 
 
 
 @router.post("/work-orders/{work_order_id}/close", response_model=WorkOrderOut)
-def close_work_order(work_order_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def close_work_order(work_order_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("maintenance.close"))):
     """行政性关闭(不记录维修结果)。要走完 维修结果 -> AI反馈 闭环, 请用 /complete。
 
     如果这张工单带着 AI 诊断, 这里会登记一条 verdict=unrated 的反馈, 让它出现在
@@ -135,7 +139,7 @@ def complete_work_order(
     work_order_id: int,
     payload: WorkOrderComplete,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("maintenance.close")),
 ):
     """工单 -> 维修结果 -> AI反馈, 一步完成:
 
@@ -154,6 +158,10 @@ def complete_work_order(
     wo = db.get(WorkOrder, work_order_id)
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
+    # P0（1.0.13）：完成一张标定工单就是写标定结果，与创建标定工单同一权限；
+    # 非标定工单的完成仍只要求登录。
+    if (wo.order_type or "").lower() == "calibration" and not has_permission(db, user, "calibration.write"):
+        raise HTTPException(status_code=403, detail="Permission required: calibration.write")
     if wo.status in ("done", "cancelled", "closed"):
         raise HTTPException(status_code=409, detail=f"Work order already {wo.status}")
 
@@ -222,7 +230,7 @@ def download_work_orders_import_template():
 
 
 @router.post("/work-orders/import", response_model=TableImportResult, status_code=201)
-async def import_work_orders(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+async def import_work_orders(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(require_permission("maintenance.create"))):
     """Bulk-import work orders from an uploaded CSV/Excel file (维护管理 -> 批量导入).
 
     Auto-detects title/device_code/order_type/priority/status/due_date columns
@@ -333,7 +341,7 @@ def list_records(
 
 
 @router.post("/records", response_model=MaintenanceRecordOut, status_code=201)
-def create_record(payload: MaintenanceRecordCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def create_record(payload: MaintenanceRecordCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("maintenance.write"))):
     record = MaintenanceRecord(**payload.model_dump())
     db.add(record)
     db.commit()
@@ -390,7 +398,7 @@ def generate_sop(
 
 
 @router.post("/sop", response_model=MaintenanceSOPOut, status_code=201)
-def create_sop(payload: MaintenanceSOPCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def create_sop(payload: MaintenanceSOPCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("maintenance.write"))):
     if payload.device_model_id and not db.get(DeviceModel, payload.device_model_id):
         raise HTTPException(status_code=404, detail="Device model not found")
     sop = MaintenanceSOP(**payload.model_dump())
@@ -418,7 +426,7 @@ def list_spare_parts(
 
 
 @router.post("/spare-parts", response_model=SparePartOut, status_code=201)
-def create_spare_part(payload: SparePartCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def create_spare_part(payload: SparePartCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("maintenance.write"))):
     existing = db.scalar(select(SparePart).where(SparePart.part_code == payload.part_code))
     if existing:
         raise HTTPException(status_code=409, detail="part_code already exists")
@@ -430,7 +438,7 @@ def create_spare_part(payload: SparePartCreate, db: Session = Depends(get_db), u
 
 
 @router.patch("/spare-parts/{part_id}", response_model=SparePartOut)
-def update_spare_part(part_id: int, payload: SparePartUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def update_spare_part(part_id: int, payload: SparePartUpdate, db: Session = Depends(get_db), user: User = Depends(require_permission("maintenance.write"))):
     part = db.get(SparePart, part_id)
     if not part:
         raise HTTPException(status_code=404, detail="Spare part not found")
@@ -442,7 +450,7 @@ def update_spare_part(part_id: int, payload: SparePartUpdate, db: Session = Depe
 
 
 @router.post("/spare-parts/{part_id}/adjust-stock", response_model=SparePartOut)
-def adjust_stock(part_id: int, payload: SparePartStockAdjust, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def adjust_stock(part_id: int, payload: SparePartStockAdjust, db: Session = Depends(get_db), user: User = Depends(require_permission("maintenance.write"))):
     part = db.get(SparePart, part_id)
     if not part:
         raise HTTPException(status_code=404, detail="Spare part not found")
@@ -466,7 +474,7 @@ def adjust_stock(part_id: int, payload: SparePartStockAdjust, db: Session = Depe
 async def analyze_fault_pdf(
     file: UploadFile = File(...),
     component_name: str = Query("", description="可选：该 PDF 针对的测量组分，用于规则匹配"),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("ai.run")),
 ):
     from app.services import fault_pdf
     from app.services.upload_security import UploadRejected, read_upload

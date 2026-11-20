@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_permission
 from app.models.ai import AIDiagnosis, AIDiagnosisFeedback
 from app.models.maintenance import MaintenanceRecord, WorkOrder
 from app.models.system import User
@@ -52,7 +52,7 @@ def rate_diagnosis(
     payload: FeedbackRateIn,
     work_order_id: Optional[int] = Query(None, description="不填则评价这条诊断最近的一条复盘"),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("ai.feedback")),
 ):
     """工程师评价 AI 诊断对不对(correct / partially_correct / incorrect), 可补充实际根因。"""
     if payload.verdict not in repair_feedback.VERDICTS:

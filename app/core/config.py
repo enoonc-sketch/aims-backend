@@ -8,8 +8,10 @@ Security posture (enforced at import time):
     replaced by a random key that is generated once and persisted next to the
     database (aims_data/.dev_secret_key), so tokens survive restarts without
     any configuration. A weak/short key only logs a warning.
-  * A development administrator (admin / admin123) may be created on an empty
-    database (ALLOW_DEV_ADMIN). It is refused in production.
+  * A development administrator may be created on an empty database
+    (ALLOW_DEV_ADMIN) with a one-time RANDOM password written to
+    first-login.txt — there is no well-known default password any more
+    (security report H-01). It is refused in production.
   * CORS_ORIGINS is an explicit whitelist. "*" and "null" are always rejected.
   * In production, HTTPS is mandatory (direct TLS or a trusted TLS-terminating
     reverse proxy) and CORS origins must be https:// URLs.
@@ -86,6 +88,12 @@ class Settings(BaseSettings):
     # Production: must be injected externally (>= 32 chars, not a placeholder).
     # Development: if empty, a random key is generated once and persisted.
     SECRET_KEY: str = Field(default="", description="Injected externally in production; >= 32 chars")
+    # 安全报告 M-06：密钥轮换。轮换步骤：旧值移入 PREVIOUS_SECRET_KEY，新值
+    # 写入 SECRET_KEY，重启；此后旧密钥签发的 access token、旧密钥 HMAC 的
+    # refresh token、旧密钥加密的厂商密码仍可验证/解密（各一处回退见
+    # security.py / crypto_util.py）。确认所有会话都已用新密钥重建后，
+    # 清空 PREVIOUS_SECRET_KEY 并重启，旧密钥即彻底失效。只保留一代旧密钥。
+    PREVIOUS_SECRET_KEY: str = Field(default="", description="Previous SECRET_KEY kept for one rotation window; empty when not rotating")
 
     # ---- Tokens ----
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
@@ -94,22 +102,38 @@ class Settings(BaseSettings):
     JWT_AUDIENCE: str = "aims-api"
 
     # ---- Login throttling ----
-    LOGIN_MAX_FAILURES: int = 5              # per username, inside the window
-    LOGIN_MAX_FAILURES_PER_IP: int = 20      # per client IP, inside the window
+    LOGIN_MAX_FAILURES: int = 5              # per (client IP + username) pair, inside the window
+    LOGIN_MAX_FAILURES_PER_IP: int = 20      # per client IP over all usernames (spraying ceiling)
     LOGIN_LOCKOUT_MINUTES: int = 15
 
     # ---- Bootstrap admin (only used when the users table is empty) ----
     BOOTSTRAP_ADMIN_USERNAME: str = ""
     BOOTSTRAP_ADMIN_PASSWORD: str = ""
-    # Default administrator admin / admin, created only on an EMPTY users table when no
-    # BOOTSTRAP_ADMIN_* is given, so a fresh desktop/dev instance can always be logged into.
-    # None => automatic: ON outside production (1.0.0 had turned this OFF, which left the
-    # standalone build with no account at all; the owner asked for admin/admin as default).
-    # Set ALLOW_DEV_ADMIN=false to opt out. ALWAYS refused in production, whatever this says:
-    # production must inject BOOTSTRAP_ADMIN_* or run `python -m app.cli create-admin`.
+    # First administrator, created only on an EMPTY users table when no
+    # BOOTSTRAP_ADMIN_* is given, so a fresh desktop/dev instance can always be
+    # logged into. Security report H-01: the password is a one-time RANDOM value
+    # (written to first-login.txt next to the database); there is no well-known
+    # default password any more. (An older deliberate choice had made it the
+    # public admin/admin123; that is gone - fresh installs get a random password
+    # and old installs keep forcing a password change via must_change_password.)
+    # None => automatic: ON outside production. Set ALLOW_DEV_ADMIN=false to opt
+    # out. ALWAYS refused in production, whatever this says: production must
+    # inject BOOTSTRAP_ADMIN_* or run `python -m app.cli create-admin`.
     ALLOW_DEV_ADMIN: bool | None = None
+    # The first administrator created with a random initial password MUST change
+    # it on first login. This is unconditional (security report H-01): the old
+    # DEV_ADMIN_FORCE_PASSWORD_CHANGE=false opt-out has been removed - a switch
+    # that silently disables a forced password change is itself a vulnerability.
+    # fix-3 断线补传判定：一批读数里最新一条也早于这么多分钟，就按补传处理
+    #（不做时间戳过旧判断、不因收到旧数据关闭通讯中断报警、不把离线设备置为在线）。
+    INGEST_LIVE_WINDOW_MINUTES: int = 15
     DEV_ADMIN_USERNAME: str = "admin"
-    DEV_ADMIN_PASSWORD: str = "admin"
+    # Legacy default password value, kept ONLY to detect old installs that still
+    # use it (force-change detection, legacy demo-account cleanup, CLI exemption
+    # for an operator who explicitly sets it by hand). It is NEVER used to
+    # create an account any more (security report H-01): fresh installs get a
+    # random one-time password instead.
+    DEV_ADMIN_PASSWORD: str = "admin123"
     # Demo devices/alarms are never seeded in production; opt-in elsewhere.
     SEED_DEMO_DATA: bool = False
 
@@ -171,8 +195,6 @@ class Settings(BaseSettings):
     MAX_UPLOAD_BYTES: int = 20 * 1024 * 1024
     MAX_UPLOAD_ROWS: int = 500_000
     MAX_UPLOAD_COLUMNS: int = 500
-    # 网关推送：一批读数里最新的一条也比"现在"早过这么多分钟，就当作断线补传 / 历史回放（见 /communication/ingest）。
-    INGEST_LIVE_WINDOW_MINUTES: int = 15
     MAX_XLSX_UNCOMPRESSED_BYTES: int = 200 * 1024 * 1024
     MAX_XLSX_ENTRIES: int = 2000
     MAX_XLSX_COMPRESSION_RATIO: int = 200
@@ -258,6 +280,19 @@ class Settings(BaseSettings):
                 _log.warning("SECRET_KEY is weak/short (development mode only: accepted). "
                              "Use a random value of >= %d chars before deploying.", _MIN_SECRET_LEN)
         self.SECRET_KEY = key
+
+        # 安全报告 M-06：旧密钥只作轮换窗口内的验证回退，同样不能是弱口令，
+        # 且必须与当前密钥不同（相同等于没轮换）。
+        prev = (self.PREVIOUS_SECRET_KEY or "").strip()
+        if prev:
+            if self.is_production and (prev.lower() in _WEAK_SECRETS or len(prev) < _MIN_SECRET_LEN):
+                raise ValueError(
+                    "PREVIOUS_SECRET_KEY must be a random value of at least "
+                    f"{_MIN_SECRET_LEN} characters and must not be a well-known placeholder"
+                )
+            if prev == key:
+                raise ValueError("PREVIOUS_SECRET_KEY must differ from SECRET_KEY")
+        self.PREVIOUS_SECRET_KEY = prev
 
         # --- CORS whitelist: "*" and "null" are never acceptable ---
         for origin in self.cors_origin_list:

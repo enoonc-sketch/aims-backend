@@ -13,6 +13,7 @@ from app.api.v1 import (
     analysis,
     assets,
     auth,
+    calibration,
     communication,
     dashboard,
     devices,
@@ -38,6 +39,9 @@ from app.api.v1 import (
 #              are confined to administrators (report items M-6/M-1).
 # The auth router itself stays public (login/refresh must be reachable without
 # a token); system.py keeps its per-endpoint superuser checks.
+# Exception: POST /communication/ingest (H-03) is authenticated by the
+# per-gateway key (X-Gateway-Key), not by a user login, so it is mounted
+# separately below without _auth.
 _auth = [Depends(get_current_user)]
 _admin = [Depends(get_current_superuser)]
 
@@ -47,6 +51,7 @@ api_router.include_router(dashboard.router, dependencies=_auth)
 api_router.include_router(devices.router, dependencies=_auth)
 api_router.include_router(gateways.router, dependencies=_auth)
 api_router.include_router(communication.router, dependencies=_auth)
+api_router.include_router(communication.ingest_router)  # H-03: 网关密钥鉴权，不挂 _auth
 api_router.include_router(measurements.router, dependencies=_auth)
 api_router.include_router(alarms.router, dependencies=_auth)
 api_router.include_router(ai.router, dependencies=_auth)
@@ -55,7 +60,9 @@ api_router.include_router(ai_feedback.router, dependencies=_auth)
 api_router.include_router(ai_studio.router, dependencies=_auth)
 api_router.include_router(ai_studio.lab_router, dependencies=_auth)
 api_router.include_router(maintenance.router, dependencies=_auth)
+# fix-3 的维护窗口接口（/maintenance/windows），与 1.0.13 的 /alarms/maintenance-windows 并存
 api_router.include_router(maintenance_windows.router, dependencies=_auth)
+api_router.include_router(calibration.router, dependencies=_auth)
 api_router.include_router(assets.router, dependencies=_auth)
 api_router.include_router(analysis.router, dependencies=_auth)
 api_router.include_router(lab.router, dependencies=_auth)

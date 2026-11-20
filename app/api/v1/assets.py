@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, Up
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_permission
 from app.api.pagination import LimitQuery, SkipQuery
 from app.models.device import Device
 from app.models.maintenance import Asset, AssetDocument
@@ -70,7 +70,7 @@ def get_asset(asset_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=AssetOut, status_code=201)
-def create_asset(payload: AssetCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def create_asset(payload: AssetCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("asset.write"))):
     existing = db.scalar(select(Asset).where(Asset.asset_code == payload.asset_code))
     if existing:
         raise HTTPException(status_code=409, detail="asset_code already exists")
@@ -87,7 +87,7 @@ def create_asset(payload: AssetCreate, db: Session = Depends(get_db), user: User
 
 
 @router.patch("/{asset_id}", response_model=AssetOut)
-def update_asset(asset_id: int, payload: AssetUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def update_asset(asset_id: int, payload: AssetUpdate, db: Session = Depends(get_db), user: User = Depends(require_permission("asset.write"))):
     asset = db.get(Asset, asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
@@ -99,7 +99,7 @@ def update_asset(asset_id: int, payload: AssetUpdate, db: Session = Depends(get_
 
 
 @router.delete("/{asset_id}", status_code=204)
-def delete_asset(asset_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def delete_asset(asset_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("asset.write"))):
     asset = db.get(Asset, asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
@@ -175,7 +175,7 @@ def list_asset_documents(asset_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{asset_id}/documents", response_model=AssetDocumentOut, status_code=201)
-def add_asset_document(asset_id: int, payload: AssetDocumentCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def add_asset_document(asset_id: int, payload: AssetDocumentCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("asset.write"))):
     if not db.get(Asset, asset_id):
         raise HTTPException(status_code=404, detail="Asset not found")
     doc = AssetDocument(asset_id=asset_id, **payload.model_dump())
@@ -203,7 +203,7 @@ def download_assets_import_template():
 
 
 @router.post("/import", response_model=TableImportResult, status_code=201)
-async def import_assets(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+async def import_assets(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(require_permission("asset.write"))):
     """Bulk-import assets from an uploaded CSV/Excel file (资产管理 -> 批量导入).
 
     Auto-detects asset_code/name/category/device_code/purchase_date/

@@ -6,14 +6,14 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import get_current_user, get_db
-from app.models.device import Device, DeviceComponent, Gateway
+from app.api.deps import get_current_user, get_db, require_permission
 from app.core.config import settings
+from app.models.device import Device, DeviceComponent, Gateway
 from app.models.maintenance_window import GatewayIngestLog
 from app.models.measurement import Measurement
 from app.models.system import User
@@ -25,14 +25,21 @@ from app.schemas.communication import (
     GatewaySyncStatus,
     StaleScanOut,
 )
-from app.services import comm_test, data_chain, data_health, ssrf_guard
+from app.services import comm_test, data_chain, data_health, gateway_keys, ssrf_guard
+from app.services.audit import record_audit
 
 router = APIRouter(prefix="/communication", tags=["Communication"])
+
+# 安全报告 H-03：采集入口只认网关密钥，不走用户登录。router.py 里
+# communication.router 是挂 _auth 的，所以 ingest 必须单独成一个 router
+#（不挂任何依赖），否则路由级 get_current_user 会先拦下它——被标记改密
+# 的账号拿 Bearer 来推数也会先被 403，网关密钥反而进不来。
+ingest_router = APIRouter(prefix="/communication", tags=["Communication"])
 
 
 @router.post("/test", response_model=CommTestResult)
 async def test_connection(
-    payload: CommTestRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)
+    payload: CommTestRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("communication.write"))
 ) -> CommTestResult:
     """Ad-hoc communication test against any host/port — used for gateways
     (and anything else) that aren't necessarily tied to a devices/gateways
@@ -63,12 +70,18 @@ def _aware(dt):
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-@router.post("/ingest", response_model=GatewayIngestOut)
+@ingest_router.post("/ingest", response_model=GatewayIngestOut)
 def gateway_ingest(
-    payload: GatewayIngestIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)
+    request: Request,
+    payload: GatewayIngestIn,
+    db: Session = Depends(get_db),
+    x_gateway_key: str | None = Header(default=None),
 ) -> GatewayIngestOut:
     """通讯 -> 实时数据: 网关/采集程序把读数推进来的**唯一真正的采集入口**。
 
+    安全报告 H-03：只认每网关的采集密钥（请求头 X-Gateway-Key，与 body 里的
+    gateway_code 对应）；用户的登录令牌（Bearer）不再能推数据，网关密钥
+    在建网关 / 轮换时一次性返回，服务端只存哈希。
     以前"通讯"只能被 ping(见 /test), 数据只能靠手工 POST 或文件导入进库, TAG 上配的
     gateway_id / tag_address 在整条链里从没被用来解析过任何一条数据。这里按
     (网关, tag_address) 找到 TAG -> 设备+组分, 然后走 data_chain.process_readings
@@ -80,16 +93,35 @@ def gateway_ingest(
       该点位上的「通讯中断」报警自动关闭。
     - **断线补传**: 采集端断网期间应在本地缓存读数、恢复后按时间顺序分批重发（见 tools/edge_forwarder.py）。
       服务端按 (点位, 时间) 去重, 所以重发是幂等的。一批读数里最新一条也早于 INGEST_LIVE_WINDOW_MINUTES
-      (或请求里 backfill=true) 就按补传处理: 不做\"时间戳过旧\"判断(断网超过 24 小时的数据照样可信)、
+      (或请求里 backfill=true) 就按补传处理: 不做"时间戳过旧"判断(断网超过 24 小时的数据照样可信)、
       不会因为收到旧数据就关闭通讯中断报警、也不会把离线设备置为在线(它现在可能还是断的)。
-      补传期间的越限读数照常报警, 报警时间取读数自己的时间, 信息里注明\"补传\"。
+      补传期间的越限读数照常报警, 报警时间取读数自己的时间, 信息里注明"补传"。
       每次推送在 gateway_ingest_log 留一行, 见 GET /communication/sync-status。
     """
     from app.models.measurement import Measurement as M
 
+    # Security report H-03: ingest is authenticated with the PER-GATEWAY key
+    # (X-Gateway-Key header), not with a user's Bearer token — any logged-in
+    # user used to be able to forge readings for any gateway. Unknown gateway
+    # and wrong key both answer 401 so the response never reveals whether a
+    # gateway code exists; the presented key is never logged. Failed attempts
+    # are written to the audit log (committed before the 401 goes out).
     gw = db.scalar(select(Gateway).where(Gateway.gateway_code == payload.gateway_code))
-    if gw is None:
-        raise HTTPException(status_code=404, detail="Gateway not found")
+    if gw is None or not gateway_keys.verify_ingest_key(x_gateway_key, gw.ingest_secret_hash):
+        record_audit(
+            db, user_id=None, action="INGEST_AUTH_FAILED", entity="gateways",
+            entity_id=payload.gateway_code,
+            detail={"reason": "unknown gateway" if gw is None else "key mismatch"},
+            ip_address=request.client.host if request.client else None,
+        )
+        db.commit()
+        raise HTTPException(status_code=401, detail="Invalid gateway key")
+
+    # 安全报告 M-05：批量写入的磁盘熔断。网关推送是最大写入源，鉴权通过后、
+    # 写库前检查剩余空间；不足 1 GiB 直接 429，数据留在网关本地队列等下次重发。
+    from app.services.retention import ensure_disk_room_for_bulk_write
+
+    ensure_disk_room_for_bulk_write()
 
     tags = db.scalars(select(DeviceComponent).where(DeviceComponent.gateway_id == gw.id)).all()
     by_addr = {(t.tag_address or "").strip(): t for t in tags if (t.tag_address or "").strip()}
@@ -205,7 +237,7 @@ def gateway_sync_status(
 def scan_stale_tags_endpoint(
     stale_minutes: int = Query(15, ge=1, le=7 * 24 * 60, description="超过多少分钟没新数据视为通讯中断"),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("communication.write")),
 ) -> StaleScanOut:
     """通讯 -> 数据质量: 找出绑定了网关、但已经很久没有新数据的 TAG(采集断了)。
 

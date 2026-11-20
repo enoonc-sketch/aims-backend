@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_permission
 from app.api.pagination import LimitQuery, SkipQuery
 from app.models.analysis import DataAnalysisDataset
 from app.models.device import Device, DeviceComponent
@@ -53,7 +53,7 @@ def _stats(values: list[float], name: str) -> SeriesStats:
 
 
 @router.post("/cores", response_model=AnalysisCoresResponse)
-def compute_cores(payload: AnalysisCoresRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def compute_cores(payload: AnalysisCoresRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.admin"))):
     """Compute statistical cores (min/max/mean/std/sum) for analyzer components.
 
     Used by the Data Analysis page for KPI cards and component-sum checks.
@@ -117,7 +117,7 @@ def compute_cores(payload: AnalysisCoresRequest, db: Session = Depends(get_db), 
 
 
 @router.post("/multi-trend", response_model=MultiTrendResponse)
-def multi_trend(payload: MultiTrendRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def multi_trend(payload: MultiTrendRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("measurement.read"))):
     """Return multi-series time-series for charting (Data Analysis curves)."""
     if not db.get(Device, payload.device_id):
         raise HTTPException(status_code=404, detail="Device not found")
@@ -206,7 +206,7 @@ async def import_analysis_file(
     name: Optional[str] = Form(None, description="Dataset name; defaults to the file name"),
     time_column: Optional[str] = Form(None, description="Override auto-detected timestamp column name"),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("measurement.import")),
 ):
     """Import a CSV/Excel file straight into Data Analysis (数据分析 -> 批量导入).
 
@@ -258,16 +258,19 @@ async def import_analysis_file(
         raise HTTPException(status_code=400, detail="No valid measurement rows found after parsing")
 
     try:
-        db.bulk_save_objects(rows)
+        # 安全报告 M-03：分析导入以前 bulk_save_objects 直写库，只逐行调一次
+        # 阈值判断——不走 assess_rows，没有质量定级、没有 DataQualityEvent、
+        # 没有连续 bad 的数据质量报警，等于留了一条绕过质量门的写入路径。
+        # 改成与数据导入同一写法：解析后调 data_chain.process_readings
+        #（质量评估 -> 写库 -> TAG -> 报警 -> AI诊断 -> 知识库 -> 工单），
+        # realtime=False 表示历史回填，不做“时间戳过旧”判断。
         from app.services import data_chain
+        from app.services.retention import ensure_disk_room_for_bulk_write
 
+        # 安全报告 M-05：批量写入的磁盘熔断。
+        ensure_disk_room_for_bulk_write()
         device_row = db.get(Device, device_id)
-        seen_components: set[str] = set()
-        for r in rows:
-            if r.component_name not in seen_components:
-                data_chain.get_or_create_tag(db, device_row, r.component_name)
-                seen_components.add(r.component_name)
-            data_chain.evaluate_alarm_rules(db, device_row, r.component_name, r.value)
+        data_chain.process_readings(db, device_row, rows, realtime=False)
         import_row.status = "done"
         db.commit()
     except HTTPException:
@@ -302,7 +305,7 @@ def list_datasets(db: Session = Depends(get_db), skip: int = SkipQuery, limit: i
 
 
 @router.post("/datasets", response_model=DatasetOut, status_code=201)
-def create_dataset(payload: DatasetCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def create_dataset(payload: DatasetCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("analysis.write"))):
     row = DataAnalysisDataset(**payload.model_dump())
     db.add(row)
     db.commit()
@@ -319,7 +322,7 @@ def get_dataset(dataset_id: int, db: Session = Depends(get_db)):
 
 
 @router.delete("/datasets/{dataset_id}", status_code=204)
-def delete_dataset(dataset_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def delete_dataset(dataset_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("analysis.write"))):
     row = db.get(DataAnalysisDataset, dataset_id)
     if not row:
         raise HTTPException(status_code=404, detail="Dataset not found")

@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_superuser, get_current_user, get_db
+from app.api.deps import get_current_superuser, get_current_user, get_db, require_permission
 from app.core.config import settings
 from app.models.ai import AIChatMessage, AIChatSession, AIDiagnosis, AIHealthScore, AIPrediction
 from app.models.device import Device
@@ -39,6 +39,7 @@ from app.schemas.ai import (
     CoreDeleteResult,
     PyPackageInstallResult,
     PyPackageOut,
+    NativeEngineOut,
 )
 from app.services import py_packages, studio_data
 
@@ -53,8 +54,9 @@ def _recent_values(db: Session, device_id: int, component_name: str, hours: int 
             Measurement.device_id == device_id,
             Measurement.component_name == component_name,
             Measurement.time >= since,
-            # bad 质量 / 维护标定窗口内的读数不是证据: 不参与诊断 / 预测 / 健康评分 / 异常模型训练
-            Measurement.quality.notin_(("bad", "maintenance")),
+            # bad / 标定中 / 维护中 / 通讯中断质量的读数不是证据: 不参与诊断 / 预测 /
+            # 健康评分 / 异常模型训练（uncertain 仍是证据，见 diagnosis_flow.gather_evidence）
+            Measurement.quality.not_in(("bad", "calibrating", "maintenance", "comm_lost")),
         )
         .order_by(Measurement.time.asc())
     ).all()
@@ -89,7 +91,7 @@ async def _call_llm(prompt: str, db: Optional[Session] = None, system: Optional[
 
 
 @router.post("/diagnose", response_model=DiagnosisResult)
-async def diagnose(payload: DiagnosisRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+async def diagnose(payload: DiagnosisRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
     """手动诊断(可选 LLM 润色)。带 alarm_id 时绑定到该报警并刷新其未完成工单。
     规则包 / 统计 / 异常模型 / SOP / 历史复盘校准 与报警自动诊断共用 services/diagnosis_flow.py。"""
     from app.models.alarm import Alarm
@@ -146,6 +148,9 @@ async def diagnose(payload: DiagnosisRequest, db: Session = Depends(get_db), use
         confidence=float(row.confidence or draft["confidence"]),
         recommendation=row.recommendation or draft["recommendation"],
         created_at=row.created_at,
+        model_version=row.model_version,
+        rule_pack_version=row.rule_pack_version,
+        evidence=draft["evidence"],
         references=[
             {"document_id": h["document_id"], "document_title": h["document_title"], "chunk_id": h["chunk_id"],
              "score": h["score"], "excerpt": h["excerpt"]}
@@ -155,7 +160,7 @@ async def diagnose(payload: DiagnosisRequest, db: Session = Depends(get_db), use
 
 
 @router.post("/predict", response_model=PredictionResult)
-def predict(payload: PredictionRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def predict(payload: PredictionRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
     if not db.get(Device, payload.device_id):
         raise HTTPException(status_code=404, detail="Device not found")
 
@@ -207,7 +212,7 @@ def train_diagnosis_model(
     component_name: str,
     db: Session = Depends(get_db),
     days: int = 30,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("ai.admin")),
 ):
     """Fit a real (unsupervised) anomaly-detection model on this device+component's
     own measurement history — no labeled fault data required. Needs at least
@@ -318,7 +323,7 @@ def health_score(device_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/chat", response_model=ChatResponse)
-async def chat(payload: ChatRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+async def chat(payload: ChatRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
     session = db.get(AIChatSession, payload.session_id) if payload.session_id else None
     if not session:
         session = AIChatSession(title=payload.message[:50])
@@ -403,7 +408,7 @@ def list_cores(db: Session = Depends(get_db)):
 
 
 @router.post("/cores/{core_id}/download", response_model=CorePackOut)
-def download_core(core_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def download_core(core_id: str, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.admin"))):
     """Download one core/model (or read its bundled local copy) and store it in the
     database — this is the "把模型下载到数据库里" action triggered from the frontend."""
     from app.services.ai_cores import download_core_to_db
@@ -419,7 +424,7 @@ def download_core(core_id: str, db: Session = Depends(get_db), user: User = Depe
 
 
 @router.post("/cores/download-all", response_model=list[CorePackOut])
-def download_all_cores(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def download_all_cores(db: Session = Depends(get_db), user: User = Depends(require_permission("ai.admin"))):
     """Download every core listed in the manifest into the database."""
     from app.services.ai_cores import download_core_to_db, load_manifest
 
@@ -455,12 +460,20 @@ def engine_info():
         installed = False
 
     hw = get_system_info()
+    try:
+        from app.services import engine_installer
+
+        native_engines = engine_installer.list_engines()
+    except Exception:
+        native_engines = []
     return {
         "engine": "llama.cpp (llama-cpp-python)",
         "version": engine_version,
         "path": engine_path,
         "arch": _platform.machine(),
         "installed": installed,
+        "native_engines": native_engines,
+        "native_installed": [e for e in native_engines if e.get("installed")],
         "status": llm_local_status_snapshot(),
         "params": {
             "ctx": settings.AI_LOCAL_LLM_CTX,
@@ -520,7 +533,7 @@ def models_recommend(
 
 
 @router.post("/models/active", response_model=ActiveModelStatus)
-def set_active_model(payload: ActiveModelRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def set_active_model(payload: ActiveModelRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.admin"))):
     """Switch the active local LLM or embedding model at runtime (no restart needed).
     The chosen model must already be downloaded (see /ai/cores/{id}/download)."""
     from app.services import model_registry, ai_cores
@@ -546,7 +559,7 @@ def set_active_model(payload: ActiveModelRequest, db: Session = Depends(get_db),
 
 
 @router.post("/cores/{core_id}/unload", response_model=ActiveModelStatus)
-def unload_model(core_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def unload_model(core_id: str, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.admin"))):
     """卸载模型：释放 llama.cpp 在 RAM/VRAM 中的句柄，但保留模型文件（总方案 7.3）。
 
     与删除严格区分：卸载是运行时资源操作，随时可重新加载；删除才会动文件。
@@ -635,16 +648,82 @@ def list_py_packages(user: User = Depends(get_current_user)):
 
 
 @router.post("/packages/{package_id}/install", response_model=PyPackageInstallResult)
-def install_py_package(package_id: str, user: User = Depends(get_current_superuser)):
+def install_py_package(package_id: str, db: Session = Depends(get_db),
+                       user: User = Depends(get_current_superuser)):
     # 审计项 M-2：服务器端 pip 安装属于高危管理操作，收敛到超管。
     # 包名仍为代码内固定白名单（无任意包名注入面）；EXE 交付版直接禁用
     # （离线环境装不上，也避免供应链面）。
+    # 安全报告 M-02③：安装成败都记审计（含装上的版本与来源），事后可查
+    # 是谁、什么时候、从哪装了什么。
+    from app.services.audit import record_audit
+
     if getattr(sys, "frozen", False):
         raise HTTPException(
             status_code=400,
             detail="离线安装版不支持在线安装 AI 依赖包。请使用对应版本的完整安装包。",
         )
+    pkg = py_packages._BY_ID.get(package_id) or {}
+    source = pkg.get("extra_index_url") or "PyPI"
     try:
-        return py_packages.install_package(package_id)
+        result = py_packages.install_package(package_id)
     except py_packages.PackageInstallError as e:
+        record_audit(db, user_id=user.id, action="PY_PACKAGE_INSTALL_FAILED",
+                     entity="py_packages", entity_id=package_id,
+                     detail={"source": source, "error": str(e)[:500]})
+        db.commit()
+        raise HTTPException(status_code=400, detail=str(e))
+    record_audit(db, user_id=user.id, action="PY_PACKAGE_INSTALLED",
+                 entity="py_packages", entity_id=package_id,
+                 detail={"source": source, "version": result.get("version"),
+                         "installed": result.get("installed")})
+    db.commit()
+    return result
+
+
+# ============================================================
+# Standalone native engine installer (AI Center -> Model Download)
+#
+# The /ai/packages pip path above is refused inside a frozen EXE, so on the
+# installed Windows build the Model Download page's engine buttons could
+# never work. These endpoints download official prebuilt llama.cpp Windows
+# binaries (llama-server.exe) from GitHub releases into the writable models
+# directory — no pip, no rebuild — so they work from the packaged EXE too.
+# Superuser-only: downloading and executing a ~700 MB binary is an admin
+# action, same as the pip installer above.
+# ============================================================
+@router.get("/engines", response_model=list[NativeEngineOut])
+def list_native_engines(user: User = Depends(get_current_user)):
+    from app.services import engine_installer
+
+    return engine_installer.list_engines()
+
+
+@router.post("/engines/{engine_id}/install", response_model=NativeEngineOut)
+def install_native_engine(engine_id: str, user: User = Depends(get_current_superuser)):
+    from app.services import engine_installer
+
+    try:
+        return engine_installer.install_engine(engine_id)
+    except engine_installer.EngineInstallError as e:
+        msg = str(e)
+        # Download / upstream failures are a bad-gateway situation, not a
+        # bad request — but keep the distinction visible in the message.
+        if msg.startswith(("下载", "在 llama.cpp", "引擎包")):
+            raise HTTPException(status_code=502, detail=msg)
+        raise HTTPException(status_code=400, detail=msg)
+
+
+@router.delete("/engines/{engine_id}", response_model=dict)
+def uninstall_native_engine(
+    engine_id: str,
+    confirm: bool = Query(False, description="必须显式传 confirm=true 才执行卸载"),
+    user: User = Depends(get_current_superuser),
+):
+    from app.services import engine_installer
+
+    if not confirm:
+        raise HTTPException(status_code=400, detail="卸载需显式传 confirm=true")
+    try:
+        return engine_installer.uninstall_engine(engine_id)
+    except engine_installer.EngineInstallError as e:
         raise HTTPException(status_code=400, detail=str(e))

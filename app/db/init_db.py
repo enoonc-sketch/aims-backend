@@ -108,6 +108,7 @@ def _ensure_sqlite_measurement_import_columns(engine) -> None:
 # 闭环(报警->AI诊断->工单->维修结果->AI反馈)新增的列。SQLite(独立 EXE)没有 Alembic,
 # create_all() 不会给已存在的表加列, 所以对旧库在这里补。新表(ai_diagnosis_feedback)由 create_all 建。
 _SQLITE_CHAIN_COLUMNS: dict[str, dict[str, str]] = {
+    "users": {"must_change_password": "BOOLEAN NOT NULL DEFAULT 0"},
     "alarms": {"alarm_type": "VARCHAR(20) NOT NULL DEFAULT 'process'"},
     "ai_diagnoses": {
         "alarm_id": "INTEGER REFERENCES alarms(id) ON DELETE SET NULL",
@@ -126,6 +127,10 @@ _SQLITE_CHAIN_COLUMNS: dict[str, dict[str, str]] = {
         "storage": "VARCHAR(10) DEFAULT 'db'",
         "file_path": "VARCHAR(500)",
         "sha256": "VARCHAR(64)",
+    },
+    # 安全报告 H-03：每网关采集密钥的 SHA-256（明文只在创建/轮换时返回一次）。
+    "gateways": {
+        "ingest_secret_hash": "VARCHAR(128)",
     },
 }
 
@@ -166,6 +171,11 @@ def _seed_roles(db: Session) -> None:
         ("admin", "Administrator", "Full system access"),
         ("engineer", "Engineer", "Device & maintenance operations"),
         ("viewer", "Viewer", "Read-only access"),
+        # P0（1.0.13）：操作级权限分权。operator 只读 + 确认报警；maintainer
+        # 可写标定 + 确认/解决报警。auditor 不内置：它是自定义角色的惯用名
+        # （旧测试用它当例子），管理员需要时自行建角色再授 audit.export。
+        ("operator", "Operator", "Read-only, acknowledge alarms"),
+        ("maintainer", "Maintainer", "Calibration and maintenance operations"),
     ):
         if db.scalar(select(Role).where(Role.code == code)) is None:
             db.add(Role(code=code, name=name, description=desc))
@@ -184,35 +194,70 @@ _ensure_roles = _seed_roles
 BOOTSTRAP_ADMIN_CREATED = False
 
 
-def _bootstrap_admin(db: Session) -> None:
+def _write_dev_first_login(username: str, password: str) -> None:
+    """Write the one-time first-admin password to first-login.txt next to the
+    SQLite database file (security report H-01: the random password has to
+    reach the operator somehow, and the installer flow already uses exactly
+    this file in Config/). Skipped for :memory: databases (tests) and for
+    PostgreSQL (provision writes the file from secrets instead). Never raises:
+    a failed write must not break startup — the password is still logged as
+    "see first-login.txt", and the operator can reset it via CLI."""
+    try:
+        from app.deploy.conf import write_first_login_credentials
+        from app.deploy.paths import Layout
+
+        db_path = settings.sqlite_path
+        if db_path is None or str(db_path) in (":memory:", ".") or db_path.suffix not in (".db", ".sqlite", ".sqlite3"):
+            return
+        config_dir = db_path.resolve().parent / "Config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        write_first_login_credentials(
+            Layout(root=db_path.resolve().parent, data_root=db_path.resolve().parent),
+            username=username, password=password)
+        logger.warning("First-login credentials written to %s", config_dir / "first-login.txt")
+    except Exception:
+        logger.warning("Could not write first-login.txt; reset the admin password with "
+                       "`python -m app.cli reset-password --username %s`.", username, exc_info=True)
+
+
+def _bootstrap_admin(db: Session) -> str | None:
     """Create the FIRST administrator, only if the users table is empty AND the
     credentials were injected from outside (BOOTSTRAP_ADMIN_USERNAME / _PASSWORD).
 
-    Without injected credentials, outside production, the development administrator
-    (admin / admin by default, see ALLOW_DEV_ADMIN) is created so a fresh instance can be
-    logged into. In production there is no built-in account: the operator must inject
+    Returns the generated one-time password when a fresh-install admin was
+    created with a random password (security report H-01), else None.
+
+    Without injected credentials, outside production, a first administrator is
+    created with a one-time RANDOM password (security report H-01: there is no
+    well-known default password any more; the random password is written to
+    first-login.txt next to the database) so a fresh instance can be logged
+    into. In production there is no built-in account: the operator must inject
     BOOTSTRAP_ADMIN_* or run `python -m app.cli create-admin`."""
     from app.core.security import hash_password, validate_password_strength
     from app.models.system import Role, User, UserRole
 
     if db.execute(select(User).limit(1)).scalar_one_or_none() is not None:
-        return
+        return None
     username = settings.BOOTSTRAP_ADMIN_USERNAME.strip()
     password = settings.BOOTSTRAP_ADMIN_PASSWORD
     dev_admin = False
     if not username or not password:
         if settings.dev_admin_allowed:
-            # Development convenience: well-known account, refused in production
-            # by config validation. The password policy is intentionally skipped.
+            # Security report H-01: fresh installs get a RANDOM one-time
+            # password (written to first-login.txt, see below) — never the old
+            # public admin/admin123. The password policy is intentionally
+            # skipped: the value is generated, not chosen by a human.
+            from app.deploy.conf import new_bootstrap_password
+
             username = settings.DEV_ADMIN_USERNAME.strip() or "admin"
-            password = settings.DEV_ADMIN_PASSWORD
+            password = new_bootstrap_password()
             dev_admin = True
         else:
             logger.warning(
                 "No users exist and no BOOTSTRAP_ADMIN_USERNAME/BOOTSTRAP_ADMIN_PASSWORD were provided. "
                 "Create the first administrator with:  python -m app.cli create-admin"
             )
-            return
+            return None
     if not dev_admin:
         try:
             validate_password_strength(password, username)
@@ -220,7 +265,8 @@ def _bootstrap_admin(db: Session) -> None:
             raise RuntimeError(f"BOOTSTRAP_ADMIN_PASSWORD rejected: {e}") from e
 
     admin = User(username=username, hashed_password=hash_password(password),
-                 full_name="System Administrator", is_superuser=True)
+                 full_name="System Administrator", is_superuser=True,
+                 must_change_password=dev_admin)
     db.add(admin)
     db.flush()
     role = db.scalar(select(Role).where(Role.code == "admin"))
@@ -230,11 +276,15 @@ def _bootstrap_admin(db: Session) -> None:
     global BOOTSTRAP_ADMIN_CREATED
     BOOTSTRAP_ADMIN_CREATED = True
     if dev_admin:
-        logger.warning("DEVELOPMENT administrator %r created with the default dev password. "
-                       "Never expose this instance; production refuses this account.", username)
+        logger.warning("First administrator %r created with a one-time random password "
+                       "(see first-login.txt next to the database). Change it on first "
+                       "login; production refuses this account.", username)
+        _write_dev_first_login(username, password)
+        return password
     else:
         logger.info("Bootstrap administrator %r created from injected credentials. "
                     "Remove BOOTSTRAP_ADMIN_PASSWORD from the environment now.", username)
+    return None
 
 
 def _seed_demo_data_if_empty(db: Session) -> None:
@@ -445,6 +495,9 @@ def _seed_demo_data_if_empty(db: Session) -> None:
     db.add_all([
         SystemSetting(key="site_name", value="AIMS Demo Plant", description="Display name"),
         SystemSetting(key="data_retention_days", value="365", description="Measurement retention"),
+        # P0（1.0.13）：审计保留期可配，默认 730 天（retention.py 的回退值与之一致）；
+        # 管理员可在系统设置里 PUT /system/settings/audit_log_retention_days 改。
+        SystemSetting(key="audit_log_retention_days", value="730", description="Audit log retention"),
         SystemSetting(key="alarm_email_enabled", value="false", description="Send alarm emails"),
     ])
 
@@ -479,7 +532,7 @@ def _ensure_indexes(engine) -> None:
 
 
 _LEGACY_DEMO_CREDENTIALS = (
-    ("admin", "admin123"), ("admin", "admin"),   # admin/admin 只在 ALLOW_DEV_ADMIN 放行时才保留（见下）
+    ("admin", "admin123"), ("admin", "admin"),   # 开发管理员（admin/admin123，旧版 admin/admin）只在 ALLOW_DEV_ADMIN 放行时才保留（见下）
     ("system", "sys123"), ("operator", "op123"), ("maintainer", "maint123"),
 )
 
@@ -499,8 +552,8 @@ def _disable_legacy_demo_accounts(db: Session) -> int:
     disabled = 0
     for username, password in _LEGACY_DEMO_CREDENTIALS:
         if (settings.dev_admin_allowed and username == (settings.DEV_ADMIN_USERNAME.strip() or "admin")
-                and password == settings.DEV_ADMIN_PASSWORD):
-            continue  # the explicitly allowed development admin keeps working
+                and password in (settings.DEV_ADMIN_PASSWORD, "admin", "admin123")):
+            continue  # the explicitly allowed development admin keeps working (old admin/admin included)
         user = db.scalar(select(User).where(User.username == username))
         if user is not None and verify_password(password, user.hashed_password):
             user.is_active = False
@@ -550,12 +603,73 @@ def _seed_permissions(db: Session) -> None:
         ("communication.read","Communication read","communication"),("communication.write","Communication write","communication"),
         ("measurement.read","Measurement read","measurement"),("measurement.write","Measurement write","measurement"),("measurement.import","Measurement import","measurement"),
         ("alarm.ack","Acknowledge alarm","alarm"),("alarm.close","Close alarm","alarm"),
+        ("alarm.rule.write","Manage alarm rules","alarm"),
+        ("alarm.write","Create alarm","alarm"),
+        ("asset.write","Write asset","asset"),
+        ("lab.write","Write lab sample","lab"),
+        ("template.write","Write template","template"),
+        ("analysis.write","Write analysis dataset","analysis"),
+        ("maintenance.write","Write maintenance record","maintenance"),
+        ("calibration.write","Write calibration parameters","maintenance"),
+        ("data.delete","Delete measurement data","measurement"),
+        ("audit.export","Export audit logs","system"),
         ("maintenance.create","Create work order","maintenance"),("maintenance.close","Close work order","maintenance"),
         ("knowledge.write","Knowledge write","knowledge"),("ai.run","Run AI","ai"),("ai.admin","AI administration","ai"),("ai.feedback","AI feedback","ai"),
     ]
     for code,name,module in items:
         p=db.scalar(select(Permission).where(Permission.code==code))
         if p is None: db.add(Permission(code=code,name=name,module=module))
+    db.flush()
+    # 操作级权限按角色分配（P0，1.0.13）：只补授，不回收——已授过的权限
+    # 可能是管理员手工改的，种子不覆盖。admin 角色恒为全部权限（见下）。
+    _ROLE_OPERATION_PERMS: dict[str, tuple[str, ...]] = {
+        # operator 仅 ack（+只读）；maintainer 可写标定 + 确认/解决报警。
+        # audit.export 默认只在 admin 角色上（admin 恒为全部权限，见下）；
+        # 审计角色由管理员自建后在“权限设置”里授 audit.export。
+        # 安全报告 H-04：engineer 之前一个操作权限都没有——写接口一旦挂上
+        # require_permission，engineer 会全被 403，所以这里按角色本意补授：
+        # 全部业务操作权限，只留 data.delete（删数据）、audit.export（导审
+        # 计）、ai.admin（模型管理）给 admin。maintainer 另加 maintenance.write
+        #（维修记录/备件/SOP 本就是维修员的活）。
+        "operator": ("device.read", "tag.read", "communication.read", "measurement.read", "alarm.ack"),
+        "maintainer": ("device.read", "tag.read", "communication.read", "measurement.read",
+                       "alarm.ack", "alarm.close", "maintenance.create", "maintenance.close",
+                       "calibration.write", "maintenance.write"),
+        "engineer": ("device.read", "device.write", "tag.read", "tag.write",
+                     "communication.read", "communication.write",
+                     "measurement.read", "measurement.write", "measurement.import",
+                     "alarm.ack", "alarm.close", "alarm.rule.write", "alarm.write",
+                     "calibration.write",
+                     "maintenance.create", "maintenance.close", "maintenance.write",
+                     "knowledge.write", "ai.run", "ai.feedback",
+                     "asset.write", "lab.write", "template.write", "analysis.write"),
+    }
+    for role_code, codes in _ROLE_OPERATION_PERMS.items():
+        role = db.scalar(select(Role).where(Role.code == role_code))
+        if role is None:
+            continue
+        for code in codes:
+            perm = db.scalar(select(Permission).where(Permission.code == code))
+            if perm is None:
+                continue
+            exists = db.execute(select(RolePermission).where(
+                RolePermission.role_id == role.id, RolePermission.permission_id == perm.id)).first()
+            if not exists:
+                db.add(RolePermission(role_id=role.id, permission_id=perm.id))
+    db.flush()
+    # 页面权限 page.<id>：新建时授予所有现有角色（升级前谁都能开所有页面，行为不变），
+    # 之后由管理员在「系统设置 → 权限设置」里收紧；已存在的不再重复授予，免得覆盖管理员的修改。
+    from app.services.access import PAGE_IDS, PAGE_PERM_PREFIX
+    new_pages = []
+    for pid in PAGE_IDS:
+        code = PAGE_PERM_PREFIX + pid
+        if db.scalar(select(Permission).where(Permission.code == code)) is None:
+            perm = Permission(code=code, name=f"Page: {pid}", module="page")
+            db.add(perm); new_pages.append(perm)
+    db.flush()
+    for perm in new_pages:
+        for role in db.scalars(select(Role)).all():
+            db.add(RolePermission(role_id=role.id, permission_id=perm.id))
     db.flush()
     admin=db.scalar(select(Role).where(Role.code=="admin"))
     if admin:
