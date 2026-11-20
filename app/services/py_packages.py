@@ -75,7 +75,10 @@ PACKAGES: list[dict] = [
         "description": "本地推理引擎、异常检测、趋势预测都依赖它，通常会随上面任一推理引擎一起自动装上。",
         "description_en": "Required underneath the inference engine, anomaly detection, and forecasting. Usually pulled in automatically by any engine above.",
         "import_name": "numpy",
-        "pip_args": ["numpy>=1.26.4"],
+        # 安全报告 M-02：钉死 requirements.txt 里的版本（==），不给 pip 自由
+        # 选最新版的机会——开放下限等于把“装到哪个版本”的决定权交给 PyPI
+        # 当天的最新发布，供应链投毒窗口随之打开。
+        "pip_args": ["numpy==1.26.4"],
     },
     {
         "id": "sklearn",
@@ -84,7 +87,7 @@ PACKAGES: list[dict] = [
         "description": "AI 中心「诊断」页的统计异常检测模型使用。",
         "description_en": "Used by the Diagnosis tab's statistical anomaly-detection model.",
         "import_name": "sklearn",
-        "pip_args": ["scikit-learn>=1.5.2"],
+        "pip_args": ["scikit-learn==1.5.2"],
     },
     {
         "id": "statsmodels",
@@ -93,7 +96,7 @@ PACKAGES: list[dict] = [
         "description": "AI 中心「预测」页的剩余寿命/趋势预测模型使用。",
         "description_en": "Used by the Prediction tab's remaining-useful-life / trend forecasting model.",
         "import_name": "statsmodels",
-        "pip_args": ["statsmodels>=0.14.2"],
+        "pip_args": ["statsmodels==0.14.2"],
     },
 ]
 
@@ -127,10 +130,18 @@ def is_installed(import_name: str) -> tuple[bool, Optional[str]]:
 
 
 def list_packages() -> list[dict]:
+    """目录 + 当前安装状态。
+
+    ``installable``：本进程能不能在线 pip 安装。安装版的后端是 PyInstaller 冻结的 EXE，没有
+    pip / site-packages，一律 False；这时“已安装”其实是“构建时已内置进安装包”，``bundled``
+    就是这个意思。界面据此不显示装不了的“安装”按钮，而是直说“已内置 / 本安装包未内置”。
+    """
+    frozen = is_frozen()
     out = []
     for p in PACKAGES:
         installed, version = is_installed(p["import_name"])
-        out.append({**{k: v for k, v in p.items() if k != "pip_args"}, "installed": installed, "version": version})
+        out.append({**{k: v for k, v in p.items() if k != "pip_args"}, "installed": installed, "version": version,
+                    "installable": not frozen, "bundled": bool(frozen and installed)})
     return out
 
 
@@ -139,7 +150,11 @@ class PackageInstallError(Exception):
 
 
 def _run_pip(args: list[str]) -> subprocess.CompletedProcess:
-    cmd = [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--prefer-binary", *args]
+    # 安全报告 M-02：--only-binary=:all: 对所有包生效（以前只对 llama-cpp
+    # 加 --only-binary=llama-cpp-python，numpy/sklearn/statsmodels 及其传递
+    # 依赖仍可能走源码构建）。没有预编译 wheel 时直接失败，不编译任意 C 源码。
+    cmd = [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--prefer-binary",
+           "--only-binary=:all:", *args]
     # CREATE_NO_WINDOW（仅 Windows 有效，其他平台为 0）：pip 是控制台程序，
     # 若本进程是 GUI 子系统 EXE，裸调用会短暂弹出黑窗。
     return subprocess.run(cmd, capture_output=True, text=True, timeout=INSTALL_TIMEOUT_SECONDS,

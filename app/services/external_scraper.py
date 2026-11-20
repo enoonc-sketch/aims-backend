@@ -59,6 +59,20 @@ def _require_playwright():
         ) from e
 
 
+def _assert_public_url(url: str, what: str) -> None:
+    """安全报告 L-11：跳转后的最终 URL 必须仍是公网地址。登录页/列表页
+    被重定向到内网地址时拒绝继续——绝不往内网地址里填账号口令。配置时
+    的校验（external_data.py）只看填的 URL，不管运行时的跳转。
+    注意：这是普通函数（直接调用），不是上下文管理器——不要加
+    @contextmanager，否则调用时函数体根本不执行、检查成空操作。"""
+    from app.services.ssrf_guard import SSRFError, validate_public_url
+
+    try:
+        validate_public_url(url, field=what)
+    except SSRFError as e:
+        raise ScraperError(f"{what} 被重定向到不允许的地址：{e}") from e
+
+
 @contextmanager
 def external_session(source: ExternalSource) -> Iterator["object"]:
     """Log into `source` and yield a Playwright Page with an authenticated
@@ -88,6 +102,7 @@ def external_session(source: ExternalSource) -> Iterator["object"]:
         try:
             try:
                 page.goto(source.login_url, timeout=DEFAULT_TIMEOUT_MS, wait_until="load")
+                _assert_public_url(page.url, "登录页")
                 page.fill(source.username_selector, source.username, timeout=DEFAULT_TIMEOUT_MS)
                 page.fill(source.password_selector, password, timeout=DEFAULT_TIMEOUT_MS)
                 page.click(source.submit_selector, timeout=DEFAULT_TIMEOUT_MS)
@@ -133,6 +148,7 @@ def download_from_database(page, database: ExternalDatabase, download_dir: Path)
 
     try:
         page.goto(database.list_url, timeout=DEFAULT_TIMEOUT_MS, wait_until="load")
+        _assert_public_url(page.url, "列表页")
 
         for step in (database.pre_download_steps or []):
             action = step.get("action")

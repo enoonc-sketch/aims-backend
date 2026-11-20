@@ -65,7 +65,7 @@ def create_admin_user(db: Session, username: str, password: str, *, audit_action
                       allow_dev_default: bool = False) -> User:
     """Create a superuser (no commit). Password must pass the policy;
     violations raise ValueError with a user-facing message.
-    `allow_dev_default` (CLI only) exempts the development administrator pair (admin/admin)."""
+    `allow_dev_default` (CLI only) exempts the development administrator pair (admin/admin123)."""
     from app.core.security import hash_password, is_dev_default_credential, validate_password_strength
     from app.db.init_db import _seed_permissions, _seed_roles
 

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class MeasurementIn(BaseModel):
@@ -23,7 +23,10 @@ class MeasurementOut(BaseModel):
 
 class MeasurementBatchIn(BaseModel):
     device_id: int
-    readings: list[MeasurementIn]
+    # 安全报告 M-04：批量接口以前无上限，一个请求可塞无限行，一次性构造
+    # 几十万 ORM 对象会把内存和单事务撑爆。网关 ingest 的 points 早有
+    # max_length=5000，这里对齐同一上限；超限直接 422。
+    readings: list[MeasurementIn] = Field(..., max_length=5000)
 
 
 class ImportResult(BaseModel):

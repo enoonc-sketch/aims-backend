@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 from app.models.external_source import DataContinuityGap, ExternalDatabase, ExternalSyncLog
 from app.models.maintenance import LabSample
 from app.models.measurement import Measurement
-from app.services import maintenance_window
 
 
 def _aware(dt: Optional[datetime]) -> Optional[datetime]:
@@ -187,7 +186,7 @@ def scan_stale_tags(db: Session, stale_minutes: int = 15):
     never_reported_tags 计数。返回 StaleScanOut（与 API 响应模型一致）。
     """
     from app.models.device import Device, DeviceComponent, Gateway
-    from app.services import data_chain
+    from app.services import data_chain, maintenance_window
     from app.schemas.communication import StaleScanOut
 
     now = datetime.now(timezone.utc)
@@ -217,8 +216,12 @@ def scan_stale_tags(db: Session, stale_minutes: int = 15):
             continue
         age = now - lt
         is_stale = age >= threshold
-        gw_state.setdefault(tag.gateway_id, []).append(is_stale)
-        dev_state.setdefault(tag.device_id, []).append(is_stale)
+        # 1.0.14 修复：先判定窗口抑制，再决定这条"静默"算不算离线依据。
+        # 旧代码先把 is_stale 记进 gw_state/dev_state、后边才查窗口——维护期间
+        # 预期的静默也会把网关/设备打成 offline（报警虽然被抑制了，状态却自相矛盾）。
+        suppressed = maintenance_window.active_window(db, tag.device_id, tag.component_name, now) is not None
+        gw_state.setdefault(tag.gateway_id, []).append(is_stale and not suppressed)
+        dev_state.setdefault(tag.device_id, []).append(is_stale and not suppressed)
         if not is_stale:
             continue
         device, gw = devices[tag.device_id], gateways.get(tag.gateway_id)
@@ -228,8 +231,8 @@ def scan_stale_tags(db: Session, stale_minutes: int = 15):
             "gateway_code": gw.gateway_code if gw else None, "tag_address": tag.tag_address,
             "last_data_at": lt.isoformat(), "silent_minutes": minutes,
         }
-        if maintenance_window.active_window(db, device.id, tag.component_name, now) is not None:
-            # 维护/标定期间设备停止上报是预期的：不开通讯中断报警（仍计入 stale_tags 让人看得见）
+        if suppressed:
+            # fix-3：维护/标定期间设备停止上报是预期的：不开通讯中断报警（仍计入 stale_tags 让人看得见）
             entry["suppressed_by_maintenance_window"] = True
             result.comm_alarms_suppressed += 1
         elif not data_chain.open_alarm_exists(db, device.id, component_name=tag.component_name, alarm_type="comm"):

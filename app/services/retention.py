@@ -18,19 +18,31 @@ dashboard_snapshots / external_sync_logs / login_failures 全部无限增长，
 from __future__ import annotations
 
 import logging
+import shutil
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
+from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.models.analysis import DashboardSnapshot
 from app.models.external_source import ExternalSyncLog
-from app.models.industrial import AcquisitionEvent
-from app.models.maintenance_window import GatewayIngestLog, MaintenanceWindow
+from app.models.industrial import AcquisitionEvent, DataQualityEvent
+from app.models.maintenance_window import GatewayIngestLog, MaintenanceWindow  # fix-3
 from app.models.measurement import Measurement, MeasurementImport
 from app.models.system import AuditLog, LoginFailure, SystemSetting
 
 logger = logging.getLogger("aims.retention")
+
+# 安全报告 M-05：批量写入的磁盘熔断与保留清理的水位触发。
+# 批量写入（网关推送 / 批量接口 / 文件导入）是磁盘写满的最快路径：单条
+# 实时写入体量小、保留不动；批量写入在剩余空间低于 1 GiB 时直接 429，
+# 避免把 SQLite/Postgres 顶到“磁盘已满”后整个库不可用。
+BULK_WRITE_MIN_FREE_BYTES = 1 * 1024 ** 3
+# 保留清理的水位触发线：剩余空间低于 2 GiB 时，磁盘巡视任务不等每日
+# 03:30，立即跑一次保留清理（只按既有保留天数删，不越权多删）。
+RETENTION_DISK_TRIGGER_BYTES = 2 * 1024 ** 3
 
 # key -> (说明, 默认天数)。新增可清理表时在这里登记即可。
 RETENTION_KEYS: dict[str, tuple[str, int]] = {
@@ -40,11 +52,61 @@ RETENTION_KEYS: dict[str, tuple[str, int]] = {
     "sync_log_retention_days": ("外部同步日志保留天数", 180),
     "acquisition_event_retention_days": ("采集事件保留天数", 365),
     "login_failure_retention_days": ("登录失败记录保留天数", 30),
-    "ingest_log_retention_days": ("网关入库记录保留天数", 30),
-    "maintenance_window_retention_days": ("维护窗口记录保留天数", 730),
+    "ingest_log_retention_days": ("网关入库记录保留天数", 30),  # fix-3
+    "maintenance_window_retention_days": ("维护窗口记录保留天数", 730),  # fix-3
 }
 
 # 登录失败记录量小且自愈，单独用较短默认值
+
+
+def disk_free_bytes(path: str | Path | None = None) -> int:
+    """数据卷剩余字节数。默认检查数据目录所在的卷（数据库、日志、备份、
+    模型都在同一卷上，任一路径的剩余空间都代表该卷）。路径不存在时沿
+    父目录向上找；查不到则返回 -1（调用方按“未知”处理，不因此拦截写入）。"""
+    try:
+        from app.deploy.paths import load_layout
+
+        target = Path(path) if path is not None else load_layout().data_dir
+        while not target.exists():
+            if target.parent == target:
+                break
+            target = target.parent
+        return shutil.disk_usage(str(target)).free
+    except Exception:  # noqa: BLE001 - 磁盘检查失败不能反过来堵住写入
+        logger.warning("disk-space check failed", exc_info=True)
+        return -1
+
+
+def ensure_disk_room_for_bulk_write() -> None:
+    """批量写入前的磁盘熔断（M-05）。剩余空间低于 1 GiB 时 429 拒绝，
+    单条实时写入不受影响。检查本身失败时放行并记一条告警日志——熔断器
+    坏了不能反过来让正常采集停摆。"""
+    free = disk_free_bytes()
+    if 0 <= free < BULK_WRITE_MIN_FREE_BYTES:
+        logger.warning(
+            "bulk write refused: only %d bytes free on the data volume", free
+        )
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "磁盘剩余空间不足 1 GB，批量写入已暂停以保护数据库；"
+                "请清理磁盘或等待保留清理任务执行，单条实时写入不受影响。"
+            ),
+        )
+
+
+def run_retention_if_disk_low(db: Session) -> bool:
+    """磁盘水位触发的保留清理（M-05）。剩余空间低于 2 GiB 时立即按既有
+    保留天数跑一次清理，返回 True；空间充足时什么都不做，返回 False。
+    由每小时一次的磁盘巡视任务调用，不等每日 03:30。"""
+    free = disk_free_bytes()
+    if 0 <= free < RETENTION_DISK_TRIGGER_BYTES:
+        logger.warning(
+            "disk low (%d bytes free): running retention early", free
+        )
+        run_retention(db)
+        return True
+    return False
 
 
 def get_retention_days(db: Session, key: str) -> int:
@@ -91,6 +153,13 @@ def run_retention(db: Session, *, now: datetime | None = None) -> dict[str, int]
         db, Measurement, Measurement.time < c
     )
 
+    # 稳定性 S-05a：数据质量事件以前从不清理——它是按读数逐条记的，
+    # 量级与 measurements 相当，却不在任何保留策略里。按与读数同一
+    # 保留天数、同一截止点清理（measurement_time 字段）。
+    result["data_quality_events"] = _chunked_delete(
+        db, DataQualityEvent, DataQualityEvent.measurement_time < c
+    )
+
     # 采集事件（工业域高频表）
     c = cutoff("acquisition_event_retention_days")
     result["acquisition_event_retention_days"] = _chunked_delete(
@@ -121,13 +190,13 @@ def run_retention(db: Session, *, now: datetime | None = None) -> dict[str, int]
         db, LoginFailure, LoginFailure.created_at < c
     )
 
-    # 网关入库记录（每次 /communication/ingest 一行，量小但会一直涨）
+    # fix-3：网关入库记录（每次 /communication/ingest 一行，量小但会一直涨）
     c = cutoff("ingest_log_retention_days")
     result["ingest_log_retention_days"] = _chunked_delete(db, GatewayIngestLog, GatewayIngestLog.received_at < c)
 
-    # 维护窗口（屏蔽记录有追溯价值，保留得久一些；只清已结束很久的）
+    # fix-3：维护窗口（屏蔽记录有追溯价值，保留得久一些；只清已结束很久的）
     c = cutoff("maintenance_window_retention_days")
-    result["maintenance_window_retention_days"] = _chunked_delete(db, MaintenanceWindow, MaintenanceWindow.end_time < c)
+    result["maintenance_window_retention_days"] = _chunked_delete(db, MaintenanceWindow, MaintenanceWindow.ends_at < c)
 
     logger.info("Retention run: %s", {k: v for k, v in result.items() if v})
     return result
