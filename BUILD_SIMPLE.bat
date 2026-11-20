@@ -44,7 +44,12 @@ python -m pip install -U pip setuptools wheel
 
 echo.
 echo Installing packages (latest compatible versions)...
-pip install fastapi "uvicorn[standard]" sqlalchemy pydantic pydantic-settings python-dotenv python-multipart httpx "bcrypt>=4.1,<6" "defusedxml" "python-jose[cryptography]" "pyinstaller>=6.15.0"
+if not exist requirements-exe.txt (
+  echo [ERROR] requirements-exe.txt not found in %CD% - run this script from the project folder.
+  pause
+  exit /b 1
+)
+pip install -r requirements-exe.txt
 if errorlevel 1 (
   echo pip install failed
   pause
@@ -72,7 +77,8 @@ if not exist frontend.html (
 )
 :gothtml
 
-if exist build rmdir /s /q build
+REM do NOT delete "build\": it holds the project's own release scripts (see build_exe.bat)
+if exist .pyi-work rmdir /s /q .pyi-work
 if exist dist rmdir /s /q dist
 
 echo.
@@ -84,7 +90,7 @@ if not exist cores\vendor mkdir cores\vendor
 echo.
 
 echo Building EXE...
-pyinstaller --noconfirm --clean --onedir --console --name AIMS-Backend --add-data "frontend.html;." --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import app --hidden-import app.main --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import uvicorn --hidden-import fastapi --hidden-import sqlalchemy --hidden-import pydantic_settings --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module pytest run_standalone.py
+pyinstaller --noconfirm --clean --workpath .pyi-work --onedir --console --name AIMS-Backend --add-data "frontend.html;." --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import uvicorn --hidden-import fastapi --hidden-import sqlalchemy --hidden-import pydantic_settings --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module pytest run_standalone.py
 
 echo.
 if exist dist\AIMS-Backend\AIMS-Backend.exe (
