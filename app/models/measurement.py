@@ -30,6 +30,8 @@ class Measurement(Base):
     device_id = Column(Integer, ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True, nullable=False)
     component_name = Column(String(100), primary_key=True, nullable=False)
     value = Column(Float, nullable=False)
+    # 质量：good / uncertain / bad / calibrating（标定中）/ maintenance（维护中）/ comm_lost（通讯中断）。
+    # String(20) 容得下最长的 calibrating / maintenance（均为 11 字符），无需放宽列宽。
     quality = Column(String(20), nullable=False, default="good")
     import_id = Column(Integer, ForeignKey("measurement_imports.id"))
 

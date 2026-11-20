@@ -3,7 +3,8 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
+from app.api.deps import enforce_password_change
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -124,7 +125,9 @@ async def lifespan(app: FastAPI):
     try:
         from app.services.external_scheduler import (
             init_all_jobs,
+            schedule_calibration_due,
             schedule_comm_stale_scan,
+            schedule_disk_watch,
             schedule_retention,
         )
         init_all_jobs()
@@ -134,6 +137,10 @@ async def lifespan(app: FastAPI):
         # 审计项 D-1：数据保留清理（每日 03:30 UTC）+ 启动时立即补跑一次，
         # 让长时间不关机的机器也能追上清理进度。
         schedule_retention(hour=3)
+        # 安全报告 M-05：每小时磁盘巡视，剩余空间低于 2 GiB 时立即跑保留清理。
+        schedule_disk_watch()
+        # 1.0.13 P2：标定到期每日扫描（08:00 UTC），到期清单见 GET /calibration/due。
+        schedule_calibration_due(hour=8)
     except Exception as e:
         logger.exception("External data scheduler init failed: %s", e)
     # 审计项 D-2：启动时回收崩溃后停留在 processing 的导入批次。
@@ -155,6 +162,7 @@ app = FastAPI(
     description="Industrial Analyzer Smart O&M Platform — backend API",
     version=APP_VERSION,
     lifespan=lifespan,
+    dependencies=[Depends(enforce_password_change)],   # 默认口令账号先改密码，见 app/api/deps.py
     # API docs are off in production unless ENABLE_DOCS=true
     docs_url="/docs" if settings.docs_enabled else None,
     redoc_url=None,
@@ -230,18 +238,10 @@ if CORES_DIR is not None:
 
 @app.get("/health", tags=["System"])
 def health_check():
-    if settings.is_production:
-        # no environment / filesystem details on an unauthenticated endpoint
-        return {"status": "ok", "version": APP_VERSION}
-    return {
-        "status": "ok",
-        "app": settings.APP_NAME,
-        "version": APP_VERSION,
-        "env": settings.APP_ENV,
-        "database": "sqlite" if settings.is_sqlite else "postgresql",
-        "frontend": str(FRONTEND_PATH) if FRONTEND_PATH else None,
-        "cores": str(CORES_DIR) if CORES_DIR else None,
-    }
+    # 安全报告 L-03：/health 是未鉴权端点，以前在非生产模式返回 env、
+    # database、frontend、cores 的真实路径。探针只需要存活 + 版本，
+    # 所有模式一律只返回这两项（内部调用方只读 status/version）。
+    return {"status": "ok", "version": APP_VERSION}
 
 
 @app.get("/", tags=["System"])

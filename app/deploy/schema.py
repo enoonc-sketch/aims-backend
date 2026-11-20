@@ -181,6 +181,19 @@ def ensure_postgres_extras(engine: Engine) -> dict[str, Any]:
     if engine.dialect.name != "postgresql":
         return report
 
+    # Security report H-03: per-gateway ingest key hash. Same ensure-columns
+    # approach as the SQLite path in app/db/init_db.py (no Alembic migration:
+    # the 001->014 chain is frozen) — old PostgreSQL databases gain the
+    # column on startup instead of failing every Gateway query.
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(
+                "ALTER TABLE gateways ADD COLUMN IF NOT EXISTS "
+                "ingest_secret_hash VARCHAR(128)"
+            ))
+    except Exception as exc:  # noqa: BLE001
+        report["notes"].append(f"gateways.ingest_secret_hash 列补齐失败：{exc}")
+
     with engine.connect() as conn:
         has_timescale = _has_extension(conn, "timescaledb")
         has_vector = _has_extension(conn, "vector")

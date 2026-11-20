@@ -28,6 +28,11 @@ class DiagnosisResult(BaseModel):
     confidence: float
     recommendation: str
     created_at: Optional[datetime] = None
+    # 1.0.13 P3：诊断可追溯——本次诊断所用的模型版本与规则包版本快照
+    # （取不到时为 "unknown"）；evidence 是诊断依据快照（规则/窗口/点数/知识库/SOP）。
+    model_version: Optional[str] = None
+    rule_pack_version: Optional[str] = None
+    evidence: Optional[dict] = None
     # Knowledge-base excerpts relevant to this fault (empty when the KB has nothing on it)
     references: list[KnowledgeRef] = []
 
@@ -171,6 +176,8 @@ class PyPackageOut(BaseModel):
     import_name: str
     installed: bool
     version: Optional[str] = None
+    installable: bool = True    # False = 安装版（冻结 EXE）：不能在线安装
+    bundled: bool = False       # True = 构建时已内置进安装包
 
 
 class PyPackageInstallResult(BaseModel):
@@ -178,6 +185,30 @@ class PyPackageInstallResult(BaseModel):
     installed: bool
     version: Optional[str] = None
     log_tail: str
+
+
+# ---------- Standalone native engine installer (AI Center -> Model Download) ----------
+# Complements /ai/packages (pip installs, refused inside a frozen EXE): these
+# are official prebuilt llama.cpp Windows binaries downloaded from GitHub
+# releases into <MODELS_DIR>/engines/ — installable from the packaged EXE.
+class NativeEngineOut(BaseModel):
+    id: str
+    name: str
+    name_en: str
+    description: str
+    description_en: str
+    requires: str
+    download_size_hint: Optional[int] = None
+    installed: bool = False
+    tag: Optional[str] = None
+    asset: Optional[str] = None
+    sha256: Optional[str] = None
+    size_bytes: Optional[int] = None
+    installed_at: Optional[str] = None
+    server_path: Optional[str] = None
+    verify_ok: Optional[bool] = None
+    verify_error: Optional[str] = None
+    version: Optional[str] = None
 
 
 class CoreDeleteResult(BaseModel):
@@ -204,6 +235,9 @@ class DiagnosisOut(BaseModel):
     recommendation: Optional[str] = None
     source: Optional[str] = None
     evidence: Optional[dict] = None
+    # 1.0.13 P3：版本快照列（字符串，无外键）；1.0.13 之前的旧行为空。
+    model_version: Optional[str] = None
+    rule_pack_version: Optional[str] = None
     created_at: Optional[datetime] = None
 
 

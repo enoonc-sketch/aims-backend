@@ -174,6 +174,9 @@ class LabCompareResult(BaseModel):
     pairs: list[LabPair]
     unmatched: list[LabUnmatched]
     stats: dict[str, Any]
+    # P2 联动结论（见 app/services/lab_analysis.link_calibration）：
+    # instrument_drift | process_change | unknown（无标定记录或无标定后样本时不猜）。
+    calibration_link: Optional[dict[str, Any]] = None
 
 
 class CheckOut(BaseModel):
