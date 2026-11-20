@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, Up
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db, has_permission
+from app.api.deps import get_current_user, get_db
 from app.api.pagination import LimitQuery, SkipQuery
 from app.models.device import Device, DeviceModel
 from app.models.maintenance import MaintenanceRecord, MaintenanceSOP, SparePart, WorkOrder
@@ -79,10 +79,6 @@ def get_work_order(work_order_id: int, db: Session = Depends(get_db)):
 
 @router.post("/work-orders", response_model=WorkOrderOut, status_code=201)
 def create_work_order(payload: WorkOrderCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    # P0（1.0.13）：标定类工单是标定参数的写入口，须有 calibration.write
-    # （maintainer/admin/超管）；维修、检查、更换类工单仍只要求登录，行为不变。
-    if (payload.order_type or "").lower() == "calibration" and not has_permission(db, user, "calibration.write"):
-        raise HTTPException(status_code=403, detail="Permission required: calibration.write")
     if payload.device_id and not db.get(Device, payload.device_id):
         raise HTTPException(status_code=404, detail="Device not found")
     wo = WorkOrder(**payload.model_dump())
@@ -158,10 +154,6 @@ def complete_work_order(
     wo = db.get(WorkOrder, work_order_id)
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
-    # P0（1.0.13）：完成一张标定工单就是写标定结果，与创建标定工单同一权限；
-    # 非标定工单的完成仍只要求登录。
-    if (wo.order_type or "").lower() == "calibration" and not has_permission(db, user, "calibration.write"):
-        raise HTTPException(status_code=403, detail="Permission required: calibration.write")
     if wo.status in ("done", "cancelled", "closed"):
         raise HTTPException(status_code=409, detail=f"Work order already {wo.status}")
 

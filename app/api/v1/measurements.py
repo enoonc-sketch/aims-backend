@@ -4,12 +4,12 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
-from sqlalchemy import delete, func, select
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db, require_permission
+from app.api.deps import get_current_user, get_db
 from app.models.device import Device
 from app.models.external_source import ExternalDatabase
 from app.models.measurement import Measurement, MeasurementImport
@@ -50,7 +50,6 @@ def _chain_summary(out: data_chain.ChainOutcome) -> dict:
         "quality": out.quality,
         "alarms_created": len(out.alarms),
         "data_quality_alarms_created": len(out.dq_alarms),
-        "alarms_suppressed": len(out.suppressed),
         "work_orders_created": len(out.work_orders),
     }
 
@@ -68,15 +67,7 @@ def ingest_measurement(payload: MeasurementIn, db: Session = Depends(get_db), us
         quality=payload.quality,
     )
     # 数据质量评估 -> 写库 -> TAG -> 报警 -> AI诊断 -> 知识库 -> 工单 (row.quality 会被就地定级)
-    # 1.0.14 修复：realtime 按读数的新鲜程度定（与 /communication/ingest 同口径：
-    # 最新读数在 15 分钟"实时窗口"内就是实时数据），不按"有没有带时间戳"定——
-    # 旧代码里带了当前时间戳的实时读数会被当成补传，通讯中断报警永远不自动关闭。
-    from app.core.config import settings as _settings
-
-    _ts = payload.time
-    realtime = _ts is None or _ts >= datetime.now(timezone.utc) - timedelta(
-        minutes=_settings.INGEST_LIVE_WINDOW_MINUTES)
-    data_chain.process_readings(db, device, [row], realtime=realtime)
+    data_chain.process_readings(db, device, [row], realtime=payload.time is None)
     db.commit()
     return row
 
@@ -343,29 +334,6 @@ async def import_measurements_file(
         status="done",
         warnings=warnings,
     )
-
-
-@router.delete("/imports/{import_id}", status_code=204)
-def delete_import_batch(
-    import_id: int,
-    db: Session = Depends(get_db),
-    # P0（1.0.13）：删数据须有 data.delete（仅 admin 角色与超管）。
-    # 1.0.12 里 measurements.py 没有任何删除端点，这是补上的唯一删数据入口。
-    user: User = Depends(require_permission("data.delete")),
-):
-    """删除一个导入批次及其全部测量行（只删这批数据，不动其它批次与设备）。
-
-    云同步来的批次也能删：删的是本地已入库的行，下次同步可能把同一批
-    数据重新导进来。删除操作本身由审计中间件记录（写操作全量审计）。
-    """
-    imp = db.get(MeasurementImport, import_id)
-    if not imp:
-        raise HTTPException(status_code=404, detail="Import batch not found")
-    db.execute(delete(Measurement).where(Measurement.import_id == import_id))
-    db.delete(imp)
-    db.commit()
-    logger.info("Deleted import batch %s (%s) and its measurement rows", import_id, imp.file_name)
-    return Response(status_code=204)
 
 
 @router.get("", response_model=list[MeasurementOut])

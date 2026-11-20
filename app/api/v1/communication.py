@@ -12,8 +12,8 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_current_user, get_db
-from app.core.config import settings
 from app.models.device import Device, DeviceComponent, Gateway
+from app.core.config import settings
 from app.models.maintenance_window import GatewayIngestLog
 from app.models.measurement import Measurement
 from app.models.system import User
@@ -80,9 +80,9 @@ def gateway_ingest(
       该点位上的「通讯中断」报警自动关闭。
     - **断线补传**: 采集端断网期间应在本地缓存读数、恢复后按时间顺序分批重发（见 tools/edge_forwarder.py）。
       服务端按 (点位, 时间) 去重, 所以重发是幂等的。一批读数里最新一条也早于 INGEST_LIVE_WINDOW_MINUTES
-      (或请求里 backfill=true) 就按补传处理: 不做"时间戳过旧"判断(断网超过 24 小时的数据照样可信)、
+      (或请求里 backfill=true) 就按补传处理: 不做\"时间戳过旧\"判断(断网超过 24 小时的数据照样可信)、
       不会因为收到旧数据就关闭通讯中断报警、也不会把离线设备置为在线(它现在可能还是断的)。
-      补传期间的越限读数照常报警, 报警时间取读数自己的时间, 信息里注明"补传"。
+      补传期间的越限读数照常报警, 报警时间取读数自己的时间, 信息里注明\"补传\"。
       每次推送在 gateway_ingest_log 留一行, 见 GET /communication/sync-status。
     """
     from app.models.measurement import Measurement as M

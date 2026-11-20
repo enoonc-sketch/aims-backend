@@ -46,7 +46,7 @@ _TAG_IMPORT_SPEC = {
 def list_devices(
     db: Session = Depends(get_db),
     q: Optional[str] = Query(None, description="Search by device code or name"),
-    status: Optional[str] = Query(None, description="Filter by status: online/offline/warning/fault/calibrating/maintenance"),
+    status: Optional[str] = Query(None, description="Filter by status: online/offline/warning/fault"),
     skip: int = SkipQuery,
     limit: int = LimitQuery(100),
 ):

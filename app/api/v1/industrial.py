@@ -63,17 +63,7 @@ def ingest_event(payload: dict, db: Session=Depends(get_db), user=Depends(get_cu
             row = Measurement(time=ts, device_id=device.id, component_name=tag.name,
                               value=float(x.engineering_value),
                               quality="bad" if q == "bad" else ("good" if q in ("good", "manual") else "uncertain"))
-            # 1.0.14 修复：realtime 按采集时间的"新鲜程度"定（与 /communication/ingest
-            # 同口径），不是恒为 True——旧代码里几个月前的历史采集事件也会被当成
-            # 实时数据，可能把一条正在报的通讯中断报警误关掉。
-            from datetime import timedelta as _td
-
-            from app.core.config import settings as _settings
-
-            _ts_aware = ts if getattr(ts, "tzinfo", None) else ts.replace(tzinfo=timezone.utc)
-            _realtime = _ts_aware >= datetime.now(timezone.utc) - _td(
-                minutes=_settings.INGEST_LIVE_WINDOW_MINUTES)
-            out = data_chain.process_readings(db, device, [row], realtime=_realtime)
+            out = data_chain.process_readings(db, device, [row], realtime=True)
             chain = {"quality": out.quality, "alarms": [a.id for a in out.alarms + out.dq_alarms],
                      "diagnoses": [d.id for d in out.diagnoses], "work_orders": [w.id for w in out.work_orders]}
     record_audit(db,user_id=user.id,action="ACQUISITION_EVENT_INGEST",entity="acquisition_events",entity_id=x.id,

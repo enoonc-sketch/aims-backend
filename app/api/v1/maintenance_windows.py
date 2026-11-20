@@ -1,9 +1,5 @@
 """维护窗口（报警屏蔽）：标定 / 维护期间，该设备（或某个组分）的读数不触发工艺报警、不进入 AI 分析。
 
-合并说明（1.0.14）：API 字段仍用 fix-3 的 start_time / end_time（对外契约不变），
-模型列用 1.0.13 的 starts_at / ends_at。1.0.13 已有的 /alarms/maintenance-windows
-（GET/POST/DELETE，见 alarms.py）继续保留，两套接口并存，见 CHANGES_1_0_14.md。
-
 强制带原因和到期时间（最长 7 天），到期自动失效，可提前结束，创建/结束都写审计。
 窗口只对**之后入库**的读数生效（不回溯改写已入库的数据）。
 """
@@ -19,8 +15,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db
 from app.models.device import Device, DeviceComponent
 from app.models.maintenance import WorkOrder
-from app.models.maintenance_window import MAX_WINDOW_MINUTES  # noqa: F401
-from app.models.alarm import MaintenanceWindow  # 统一模型（1.0.13 位置）
+from app.models.maintenance_window import MAX_WINDOW_MINUTES, MaintenanceWindow
 from app.models.measurement import Measurement
 from app.models.system import User
 from app.schemas.maintenance_window import WindowCreate, WindowOut
@@ -37,7 +32,7 @@ def _out(db: Session, w: MaintenanceWindow, now: datetime) -> WindowOut:
     stmt = select(func.count()).select_from(Measurement).where(
         Measurement.device_id == w.device_id,
         Measurement.quality == "maintenance",
-        Measurement.time >= mw.aware(w.starts_at),
+        Measurement.time >= mw.aware(w.start_time),
         Measurement.time < mw.effective_end(w),
     )
     if w.component_name:
@@ -45,7 +40,7 @@ def _out(db: Session, w: MaintenanceWindow, now: datetime) -> WindowOut:
     return WindowOut(
         id=w.id, device_id=w.device_id, device_code=device.device_code if device else None,
         component_name=w.component_name, kind=w.kind, reason=w.reason,
-        start_time=mw.aware(w.starts_at), end_time=mw.aware(w.ends_at), ended_at=mw.aware(w.ended_at),
+        start_time=mw.aware(w.start_time), end_time=mw.aware(w.end_time), ended_at=mw.aware(w.ended_at),
         status=mw.status_of(w, now), suppressed_breaches=int(w.suppressed_breaches or 0),
         readings_flagged=int(db.scalar(stmt) or 0), work_order_id=w.work_order_id,
         created_by=w.created_by, created_at=mw.aware(w.created_at),
@@ -78,7 +73,7 @@ def create_window(payload: WindowCreate, db: Session = Depends(get_db), user: Us
 
     w = MaintenanceWindow(
         device_id=device.id, component_name=payload.component_name or None, kind=payload.kind,
-        reason=payload.reason.strip(), starts_at=start, ends_at=end,
+        reason=payload.reason.strip(), start_time=start, end_time=end,
         work_order_id=payload.work_order_id, created_by=user.id,
     )
     db.add(w)
@@ -105,13 +100,8 @@ def list_windows(
     if device_id is not None:
         stmt = stmt.where(MaintenanceWindow.device_id == device_id)
     if not include_ended:
-        stmt = stmt.where(func.coalesce(MaintenanceWindow.ended_at, MaintenanceWindow.ends_at) > now)
-        # 1.0.14 修复：已取消的预约窗口（end_window 把 ended_at 置为 starts_at，
-        # 在未来）会被上一条条件放行，但 status_of 已报 ended——默认列表里不应出现。
-        stmt = stmt.where(
-            (MaintenanceWindow.ended_at.is_(None)) | (MaintenanceWindow.ended_at > MaintenanceWindow.starts_at)
-        )
-    rows = db.scalars(stmt.order_by(MaintenanceWindow.starts_at.desc()).limit(limit)).all()
+        stmt = stmt.where(func.coalesce(MaintenanceWindow.ended_at, MaintenanceWindow.end_time) > now)
+    rows = db.scalars(stmt.order_by(MaintenanceWindow.start_time.desc()).limit(limit)).all()
     return [_out(db, w, now) for w in rows]
 
 
@@ -125,7 +115,7 @@ def end_window(window_id: int, db: Session = Depends(get_db), user: User = Depen
     st = mw.status_of(w, now)
     if st in ("expired", "ended"):
         raise HTTPException(status_code=409, detail="该窗口已经结束")
-    w.ended_at = mw.aware(w.starts_at) if st == "scheduled" else now
+    w.ended_at = mw.aware(w.start_time) if st == "scheduled" else now
     record_audit(
         db, user_id=user.id, action="maintenance_window.end", entity="maintenance_window", entity_id=w.id,
         detail={"was": st, "suppressed_breaches": int(w.suppressed_breaches or 0)},
