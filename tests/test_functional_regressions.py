@@ -16,6 +16,30 @@ import types
 from contextlib import contextmanager
 
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+
+from app.api.deps import get_current_user, get_db
+from app.main import app
+
+
+@pytest.fixture()
+def prod_client(db_session, test_user):
+    """和生产一致的会话配置（autoflush=False）。
+
+    conftest 里的 db_session 用的是 sessionmaker 默认值 autoflush=True，会把"待写入对象
+    查不到"这一类缺陷整个掩盖掉——第 1 个缺陷在 618 个测试里一直没被发现就是这个原因。
+    """
+    session = sessionmaker(bind=db_session.get_bind(), autoflush=False, future=True)()
+    app.dependency_overrides[get_db] = lambda: (yield session)
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        app.dependency_overrides.clear()
+        session.close()
+
 
 def _mk_device(client, code="REG-001"):
     r = client.post("/api/v1/devices", json={"device_code": code, "name": "reg"})
@@ -26,12 +50,13 @@ def _mk_device(client, code="REG-001"):
 def _mk_gateway(client, code="GW-REG"):
     r = client.post("/api/v1/gateways", json={"gateway_code": code, "name": "reg gw"})
     assert r.status_code in (200, 201), r.text
-    return code
+    # 安全报告 H-03：建网关一次性返回采集密钥；调用方用它推 ingest。
+    return code, r.json()["ingest_key"]
 
 
 def test_configure_new_tag_with_gateway_does_not_500(prod_client):
     did = _mk_device(prod_client)
-    gw = _mk_gateway(prod_client)
+    gw, _key = _mk_gateway(prod_client)
     r = prod_client.post(
         f"/api/v1/devices/{did}/components",
         json={"component_name": "CO2", "gateway_code": gw, "tag_address": "40001"},
@@ -48,7 +73,7 @@ def test_configure_new_tag_with_gateway_does_not_500(prod_client):
 
 def test_configure_existing_tag_then_bind_gateway(prod_client):
     did = _mk_device(prod_client, "REG-002")
-    gw = _mk_gateway(prod_client, "GW-REG2")
+    gw, _key = _mk_gateway(prod_client, "GW-REG2")
     assert prod_client.post(f"/api/v1/devices/{did}/components", json={"component_name": "H2S"}).status_code == 201
     r = prod_client.post(
         f"/api/v1/devices/{did}/components",
@@ -59,7 +84,7 @@ def test_configure_existing_tag_then_bind_gateway(prod_client):
 
 def test_ingest_after_binding_reaches_measurements(prod_client):
     did = _mk_device(prod_client, "REG-003")
-    gw = _mk_gateway(prod_client, "GW-REG3")
+    gw, key = _mk_gateway(prod_client, "GW-REG3")
     prod_client.post(
         f"/api/v1/devices/{did}/components",
         json={"component_name": "CH4", "gateway_code": gw, "tag_address": "30001", "high_limit": 10},
@@ -67,6 +92,7 @@ def test_ingest_after_binding_reaches_measurements(prod_client):
     r = prod_client.post(
         "/api/v1/communication/ingest",
         json={"gateway_code": gw, "points": [{"tag_address": "30001", "value": 3.5}, {"tag_address": "nope", "value": 1}]},
+        headers={"X-Gateway-Key": key},
     )
     assert r.status_code in (200, 201, 202), r.text
     body = r.json()

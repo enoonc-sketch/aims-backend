@@ -74,3 +74,40 @@ def test_unload_matches_kind_prefix():
     llm_local.unload("llm")
     assert list(llm_local._handles) == ["embedding:b"]
     llm_local._handles.clear()
+
+
+# ------------------------------------------------------------------ M-13
+def test_verify_model_file_accepts_matching_hash(tmp_path, db_session):
+    import hashlib
+
+    from app.models.ai import AICorePack
+
+    content = b"fake-model-bytes"
+    p = tmp_path / "m.gguf"
+    p.write_bytes(content)
+    db_session.add(AICorePack(core_id="test-model-x",
+                              sha256=hashlib.sha256(content).hexdigest()))
+    db_session.commit()
+    llm_local._verify_model_file(db_session, "test-model-x", p)  # no raise
+
+
+def test_verify_model_file_rejects_tampered_file(tmp_path, db_session):
+    import hashlib
+
+    from app.models.ai import AICorePack
+
+    p = tmp_path / "m.gguf"
+    p.write_bytes(b"tampered-bytes")
+    db_session.add(AICorePack(core_id="test-model-y",
+                              sha256=hashlib.sha256(b"original-bytes").hexdigest()))
+    db_session.commit()
+    with pytest.raises(ValueError, match="sha256"):
+        llm_local._verify_model_file(db_session, "test-model-y", p)
+
+
+def test_verify_model_file_prefers_manifest_hash(tmp_path, db_session):
+    # manifest 里登记了该模型的期望哈希：文件内容随便写都与登记值不符 → 拒绝。
+    p = tmp_path / "m.gguf"
+    p.write_bytes(b"anything")
+    with pytest.raises(ValueError, match="sha256"):
+        llm_local._verify_model_file(db_session, "llm-qwen2.5-0.5b-instruct-q4", p)

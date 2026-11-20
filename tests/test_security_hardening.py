@@ -299,17 +299,23 @@ def test_legacy_demo_accounts_in_old_databases_are_disabled(db_session, monkeypa
 
 
 def test_dev_admin_created_on_empty_db_and_can_log_in(db_session, monkeypatch):
+    # H-01：全新安装不再有公开默认口令 admin/admin123；_bootstrap_admin
+    # 生成随机一次性口令并返回它，账号仍须强制改密。
     monkeypatch.setattr(settings, "ALLOW_DEV_ADMIN", True)
     monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_USERNAME", "")
     monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_PASSWORD", "")
     init_mod._seed_roles(db_session)
-    init_mod._bootstrap_admin(db_session)
+    pw = init_mod._bootstrap_admin(db_session)
+    assert pw and len(pw) >= 12
     u = db_session.scalar(select(User).where(User.username == "admin"))
     assert u and u.is_superuser and u.is_active
-    assert security.verify_password("admin", u.hashed_password)        # 默认 admin / admin
+    assert security.verify_password(pw, u.hashed_password)
     assert not security.verify_password("admin123", u.hashed_password)
-    init_mod._bootstrap_admin(db_session)                 # idempotent
+    assert u.must_change_password is True
+    assert init_mod._bootstrap_admin(db_session) is None  # idempotent
     assert len(db_session.scalars(select(User)).all()) == 1
+
+
 
 
 def test_injected_bootstrap_credentials_win_over_dev_admin(db_session, monkeypatch):
@@ -341,9 +347,21 @@ def test_default_admin_admin_is_disabled_when_dev_admin_not_allowed(db_session, 
     assert db_session.scalar(select(User).where(User.username == "admin")).is_active is False
 
 
-def test_old_admin123_account_is_still_disabled_even_when_dev_admin_allowed(db_session, monkeypatch):
-    """默认口令改成了 admin；旧库里 admin/admin123 仍然是已知弱口令，照旧停用（用 reset-password 恢复）。"""
+def test_admin_admin123_and_old_admin_admin_survive_when_dev_admin_allowed(db_session, monkeypatch):
+    """默认口令是 admin123；开发管理员放行时，admin/admin123 和旧版 admin/admin 的老库账号升级后都不能被停用。"""
     monkeypatch.setattr(settings, "ALLOW_DEV_ADMIN", True)
+    db_session.add(User(username="admin", hashed_password=security.hash_password("admin123"), is_superuser=True, is_active=True))
+    db_session.commit()
+    assert init_mod._disable_legacy_demo_accounts(db_session) == 0
+    u = db_session.scalar(select(User).where(User.username == "admin"))
+    u.hashed_password = security.hash_password("admin")
+    db_session.commit()
+    assert init_mod._disable_legacy_demo_accounts(db_session) == 0
+    assert u.is_active is True
+
+
+def test_admin123_account_is_disabled_when_dev_admin_not_allowed(db_session, monkeypatch):
+    monkeypatch.setattr(settings, "ALLOW_DEV_ADMIN", False)
     db_session.add(User(username="admin", hashed_password=security.hash_password("admin123"), is_superuser=True, is_active=True))
     db_session.commit()
     assert init_mod._disable_legacy_demo_accounts(db_session) == 1
@@ -351,11 +369,11 @@ def test_old_admin123_account_is_still_disabled_even_when_dev_admin_allowed(db_s
 
 def test_dev_default_credential_helper(monkeypatch):
     monkeypatch.setattr(settings, "ALLOW_DEV_ADMIN", True)
-    assert security.is_dev_default_credential("admin", "admin") is True
-    assert security.is_dev_default_credential("admin", "admin123") is False
-    assert security.is_dev_default_credential("someone", "admin") is False
-    monkeypatch.setattr(settings, "ALLOW_DEV_ADMIN", False)
+    assert security.is_dev_default_credential("admin", "admin123") is True
     assert security.is_dev_default_credential("admin", "admin") is False
+    assert security.is_dev_default_credential("someone", "admin123") is False
+    monkeypatch.setattr(settings, "ALLOW_DEV_ADMIN", False)
+    assert security.is_dev_default_credential("admin", "admin123") is False
 
 
 def test_api_still_rejects_weak_passwords_even_for_the_default_pair(client):
@@ -383,8 +401,10 @@ def test_frontend_has_no_demo_credentials():
 
     if FRONTEND_PATH:
         html = FRONTEND_PATH.read_text(encoding="utf-8")
-        for needle in ("admin123", "op123", "maint123", "sys123"):
+        for needle in ("op123", "maint123", "sys123"):
             assert needle not in html
+        # 默认账号 admin / admin123 按产品要求写在登录页提示里；除此之外前端不应出现这个口令
+        assert html.count("admin123") == html.count("admin / admin123")
 
 
 def test_user_creation_enforces_password_policy(client):
@@ -530,7 +550,8 @@ def test_login_events_audited_without_secrets(anon_client, db_session):
 
 
 def test_every_mutating_call_is_audited_with_actor(anon_client, db_session):
-    u = _user(db_session)
+    # H-04：写接口要操作级权限；这里测的是审计归属，用超管用户绕过权限门。
+    u = _user(db_session, is_superuser=True)
     tok = _login(anon_client).json()["access_token"]
     h = {"Authorization": f"Bearer {tok}"}
     r = anon_client.post("/api/v1/devices", headers=h, json={"device_code": "AUD-1", "name": "x", "protocol": "Modbus TCP"})
@@ -640,7 +661,8 @@ def test_all_upload_endpoints_use_the_guard(client):
 
 
 def test_upload_is_audited_with_hash_and_sanitised_name(anon_client, db_session):
-    _user(db_session)
+    # H-04：导入接口要操作级权限；这里测的是审计记录，用超管用户绕过权限门。
+    _user(db_session, is_superuser=True)
     tok = _login(anon_client).json()["access_token"]
     r = anon_client.post("/api/v1/devices/import", headers={"Authorization": f"Bearer {tok}"},
                          files={"file": ("../../etc/<b>x</b>.csv", io.BytesIO(b"device_code,name\nAUD-UP,n\n"), "text/csv")})
@@ -651,7 +673,8 @@ def test_upload_is_audited_with_hash_and_sanitised_name(anon_client, db_session)
 
 
 def test_rejected_upload_is_audited(anon_client, db_session):
-    _user(db_session)
+    # H-04：无权限会在上传守卫前就 403，测不到 400 的拒绝审计；用超管用户。
+    _user(db_session, is_superuser=True)
     tok = _login(anon_client).json()["access_token"]
     anon_client.post("/api/v1/devices/import", headers={"Authorization": f"Bearer {tok}"},
                      files={"file": ("x.exe", io.BytesIO(b"MZ"), "application/octet-stream")})
@@ -739,8 +762,10 @@ def test_concurrent_refresh_race_within_grace_keeps_family_alive(anon_client, db
 
     _racing_db(db_session, row, monkeypatch)
 
-    req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"),
-                          headers={"user-agent": "grace-test"})
+    # L-02：宽容分支只认同一客户端的真并发——伪造请求必须带登录时记下的
+    # 指纹（TestClient 的 host 与 UA 都是 "testclient"），否则按盗用处理。
+    req = SimpleNamespace(client=SimpleNamespace(host="testclient"),
+                          headers={"user-agent": "testclient"})
     resp = refresh(RefreshRequest(refresh_token=t1["refresh_token"]), request=req, db=db_session)
     assert resp.access_token, "竞态输家必须拿到新令牌，而不是被登出"
     # 新 access token 真的可用（同族签发、用户有效）
@@ -763,8 +788,10 @@ def test_concurrent_refresh_grace_can_be_disabled(anon_client, db_session, monke
         select(RefreshToken).where(RefreshToken.token_hash == security.hash_refresh_token(t1["refresh_token"])))
     _racing_db(db_session, row, monkeypatch)
 
-    req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"),
-                          headers={"user-agent": "grace-test"})
+    # L-02：宽容分支只认同一客户端的真并发——伪造请求必须带登录时记下的
+    # 指纹（TestClient 的 host 与 UA 都是 "testclient"），否则按盗用处理。
+    req = SimpleNamespace(client=SimpleNamespace(host="testclient"),
+                          headers={"user-agent": "testclient"})
     with pytest.raises(HTTPException) as ei:
         refresh(RefreshRequest(refresh_token=t1["refresh_token"]), request=req, db=db_session)
     assert ei.value.status_code == 401

@@ -42,9 +42,8 @@ def test_migrations_form_one_linear_chain():
         cur = children[cur][0]
         order.append(cur)
     assert len(order) == len(edges), "unreachable revision"
-    # 007/008/009 必须仍按顺序连续出现（以后再追加新迁移不应让这条断言失败）
-    i = order.index("007_industrial_core")
-    assert order[i:i + 3] == ["007_industrial_core", "008_chain_feedback_loop", "009_security_hardening"]
+    assert order[-5:] == ["010_must_change_password", "011_quality_alarm_suppression", "012_calibration_flow",
+                         "013_ai_traceability", "014_maint_windows_ingest_log"]  # 1.0.14：fix-3 维护窗口/补传迁移接在链尾
 
 
 def test_acquisition_event_feeds_the_alarm_diagnosis_workorder_chain(client, db_session):
@@ -106,7 +105,7 @@ def test_engineer_verdict_is_carried_through(client, db_session):
 def test_new_write_endpoints_require_auth_and_are_audited(anon_client, db_session):
     """chain's new writers (gateway ingest, stale scan, work-order completion, diagnosis rating)
     must be behind the hardened auth, and every denied attempt lands in the audit trail."""
-    calls = [("post", f"{API}/communication/ingest", {"gateway_code": "X", "points": []}),
+    calls = [("post", f"{API}/communication/ingest", {"gateway_code": "X", "points": [{"tag_address": "1", "value": 1}]}),
              ("post", f"{API}/communication/scan-stale", {}),
              ("post", f"{API}/maintenance/work-orders/1/complete", {"outcome": "fixed"}),
              ("post", f"{API}/ai/diagnoses/1/feedback", {"verdict": "correct"}),

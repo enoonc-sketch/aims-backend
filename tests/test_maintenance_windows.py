@@ -124,11 +124,14 @@ def test_future_window_does_not_apply_yet(prod_client):
 
 
 def test_instrument_reported_calibration_state_is_treated_as_maintenance(prod_client):
+    # 1.0.14 改编：fix-3 原版断言 quality == "maintenance"；合并版沿用 1.0.13 更细的标签，
+    # 设备自报 calibration（名词拼法）定级为 "calibrating"。处理结果相同：不报警、不进入 AI 证据
+    #（都在 EXCLUDED_FROM_ALARMS 里），只是标签不同。见 CHANGES_1_0_14.md 对照表。
     did = _dev(prod_client)
     r = prod_client.post(f"{API}/measurements", json={"device_id": did, "component_name": "O2", "value": 50.0, "quality": "calibration"})
     assert r.status_code in (200, 201), r.text
     assert _alarms(prod_client, did) == []
-    assert _quality(prod_client, did, "O2") == ["maintenance"]
+    assert _quality(prod_client, did, "O2") == ["calibrating"]
 
 
 def test_maintenance_readings_are_excluded_from_ai_evidence(prod_client, db_session):

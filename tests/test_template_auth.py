@@ -120,6 +120,31 @@ def test_non_owner_cannot_modify_or_delete_custom_template(anon_client, db_sessi
     assert r.status_code == 204
 
 
+def test_set_default_requires_owner_or_admin(anon_client, db_session):
+    """H-04 回归：设为默认是改模板（且会动同分类其它模板的标记），只限
+    创建者或管理员——以前任何登录用户都能把别人的模板设为默认。"""
+    owner, owner_pw = _make_user(db_session, username="tpl-owner3", password="t0p-secret")
+    _make_user(db_session, username="tpl-other3", password="t0p-secret")
+    _make_user(db_session, username="tpl-admin3", password="t0p-secret", is_superuser=True)
+    db_session.commit()
+    owner_token = _login(anon_client, "tpl-owner3", owner_pw)
+    other_token = _login(anon_client, "tpl-other3", "t0p-secret")
+    admin_token = _login(anon_client, "tpl-admin3", "t0p-secret")
+
+    resp = anon_client.post("/api/v1/templates", headers=_auth(owner_token),
+                            json={"name": "默认模板候选", "category": "维护管理", "content": {"k": 1}})
+    assert resp.status_code == 201, resp.text
+    tpl_id = resp.json()["id"]
+
+    r = anon_client.post(f"/api/v1/templates/{tpl_id}/default", headers=_auth(other_token))
+    assert r.status_code == 403
+    r = anon_client.post(f"/api/v1/templates/{tpl_id}/default", headers=_auth(owner_token))
+    assert r.status_code == 200
+    assert r.json()["is_default"] is True
+    r = anon_client.post(f"/api/v1/templates/{tpl_id}/default", headers=_auth(admin_token))
+    assert r.status_code == 200
+
+
 def test_system_template_isolation(anon_client, db_session):
     """系统内置模板：普通用户不能改不能删；管理员可改次要字段但不可改名/删除。"""
     _make_user(db_session, username="tpl-normal", password="Normal-pw-1!")
