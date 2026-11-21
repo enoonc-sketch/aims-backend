@@ -202,6 +202,42 @@ def run_retention(db: Session, *, now: datetime | None = None) -> dict[str, int]
     return result
 
 
+def _targets():
+    """(结果键, 模型, 时间列, 保留天数键) —— 与 run_retention 的清理范围一一对应。"""
+    return [
+        ("data_retention_days", Measurement, Measurement.time, "data_retention_days"),
+        ("data_quality_events", DataQualityEvent, DataQualityEvent.measurement_time, "data_retention_days"),
+        ("acquisition_event_retention_days", AcquisitionEvent, AcquisitionEvent.event_time,
+         "acquisition_event_retention_days"),
+        ("audit_log_retention_days", AuditLog, AuditLog.created_at, "audit_log_retention_days"),
+        ("snapshot_retention_days", DashboardSnapshot, DashboardSnapshot.snapshot_at, "snapshot_retention_days"),
+        ("sync_log_retention_days", ExternalSyncLog, ExternalSyncLog.started_at, "sync_log_retention_days"),
+        ("login_failure_retention_days", LoginFailure, LoginFailure.created_at, "login_failure_retention_days"),
+        ("ingest_log_retention_days", GatewayIngestLog, GatewayIngestLog.received_at, "ingest_log_retention_days"),
+        ("maintenance_window_retention_days", MaintenanceWindow, MaintenanceWindow.ends_at,
+         "maintenance_window_retention_days"),
+    ]
+
+
+def preview_retention(db: Session, *, now: datetime | None = None,
+                      overrides: dict[str, int] | None = None) -> list[dict]:
+    """只统计、不删除：按当前（或 overrides 里拟改成的）保留天数，各表会被清理多少行。
+    高级设置页"预览清理"用；让管理员在把保留期改短之前先看到后果。"""
+    from sqlalchemy import func as _f
+
+    now = now or datetime.now(timezone.utc)
+    overrides = overrides or {}
+    out = []
+    for name, model, col, key in _targets():
+        days = int(overrides.get(key) or get_retention_days(db, key))
+        cut = now - timedelta(days=days)
+        n = db.scalar(select(_f.count()).select_from(model).where(col < cut)) or 0
+        total = db.scalar(select(_f.count()).select_from(model)) or 0
+        out.append({"target": name, "table": model.__tablename__, "setting": key, "days": days,
+                    "cutoff": cut.isoformat(), "rows_to_delete": int(n), "rows_total": int(total)})
+    return out
+
+
 def recover_orphan_imports(db: Session, *, stale_minutes: int = 60) -> int:
     """把停留在 processing 超过 stale_minutes 的导入批次标记为 failed。
 

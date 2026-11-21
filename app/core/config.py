@@ -136,6 +136,11 @@ class Settings(BaseSettings):
     DEV_ADMIN_PASSWORD: str = "admin123"
     # Demo devices/alarms are never seeded in production; opt-in elsewhere.
     SEED_DEMO_DATA: bool = False
+    # 补丁 1.0.14-p1：测试环境默认账号。true 时启动确保存在 admin / admin（超级管理员），
+    # 且该账号不被强制改密——页面“功能测试”默认账号即可直接登录。
+    # 只允许：APP_ENV 非 production 且 HOST 为本机回环（127.0.0.1 / localhost / ::1），否则拒绝启动。
+    # 登录锁定、限流、其他账号的口令策略都不变。
+    TEST_ADMIN_DEFAULT: bool = False
 
     # Default to local SQLite for standalone / EXE mode.
     DATABASE_URL: str = "sqlite:///./aims_data/aims.db"
@@ -255,8 +260,20 @@ class Settings(BaseSettings):
         import sys as _sys
         return not getattr(_sys, "frozen", False)
 
+    @property
+    def test_admin_active(self) -> bool:
+        """测试默认账号 admin/admin 是否生效（补丁 1.0.14-p1）。"""
+        return bool(self.TEST_ADMIN_DEFAULT) and not self.is_production \
+            and (self.HOST or "").strip().lower() in ("127.0.0.1", "localhost", "::1")
+
     @model_validator(mode="after")
     def validate_security(self):
+        # --- 测试默认账号 admin/admin（补丁 1.0.14-p1）---
+        if self.TEST_ADMIN_DEFAULT:
+            if self.is_production:
+                raise ValueError("TEST_ADMIN_DEFAULT must not be enabled in production")
+            if (self.HOST or "").strip().lower() not in ("127.0.0.1", "localhost", "::1"):
+                raise ValueError("TEST_ADMIN_DEFAULT only allowed when HOST is loopback (127.0.0.1/localhost/::1)")
         # --- SECRET_KEY ---
         key = (self.SECRET_KEY or "").strip()
         weak = key.lower() in _WEAK_SECRETS or len(key) < _MIN_SECRET_LEN

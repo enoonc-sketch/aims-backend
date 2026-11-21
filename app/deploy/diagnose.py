@@ -13,6 +13,7 @@
 * **只用标准库 + 现有 deploy 模块**：能在崩溃环境下运行，不依赖 pandas 之类。
 """
 from __future__ import annotations
+import logging
 
 import json
 import os
@@ -207,7 +208,7 @@ def collect(base: Path | None = None, *, reason: str | None = None) -> dict[str,
             "argv": sys.argv,
         }
     except Exception:
-        pass
+        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
 
     try:
         paths = layout.describe()
@@ -223,7 +224,7 @@ def collect(base: Path | None = None, *, reason: str | None = None) -> dict[str,
     try:
         report["env"] = env_snapshot()
     except Exception:
-        pass
+        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
 
     try:
         report["database"] = _database_section(layout)
@@ -259,7 +260,7 @@ def collect(base: Path | None = None, *, reason: str | None = None) -> dict[str,
         report["runtime"]["api_port"] = port
         report["runtime"]["api_port_state"] = _port_state("127.0.0.1", port)
     except Exception:
-        pass
+        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
     return report
 
 

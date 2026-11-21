@@ -217,6 +217,7 @@ def list_engines(models_root: Path | None = None) -> list[dict[str, Any]]:
             "installed_at": rec.get("installed_at"),
             "server_path": str(_server_exe(engine_dir)) if installed else None,
             "verify_ok": rec.get("verify_ok"),
+            "source": rec.get("source") or ("download" if installed else None),
             "verify_error": rec.get("verify_error"),
             "download_size_hint": entry["download_size_hint"],
         })
@@ -501,6 +502,94 @@ def install_engine(engine_id: str, *, models_root: Path | None = None,
     row = get_engine(engine_id, models_root)
     assert row is not None
     return row
+
+
+# --------------------------------------------------------------------------- #
+# 内置引擎（补丁 1.0.14-p1）
+# --------------------------------------------------------------------------- #
+# 构建时加 -BundleEngine，build_common.ps1 把 llama.cpp CPU 版放进
+#   <程序目录>/engines/bundled/<engine-id>/      （只读，随程序升级/卸载）
+# 并写 engines/bundled/bundle.json：{"id","tag","asset","sha256","files":{相对路径: sha256}}。
+# 安装时 provision 之后调用 install_bundled_engine：逐文件校验哈希后复制到可写的
+# Models/engines/<id>/，登记为 source=bundled。离线机器装完即有可运行的引擎，
+# 不用再联网下载；已有在线安装的同名引擎不覆盖（除非 force）。
+BUNDLE_DIRNAME = Path("engines") / "bundled"
+
+
+def _bundle_root(program_root: Path) -> Path:
+    return Path(program_root) / BUNDLE_DIRNAME
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def bundled_engine_info(program_root: Path) -> Optional[dict[str, Any]]:
+    """安装包里有没有内置引擎；有则返回清单 + 逐文件校验结果。没有返回 None。"""
+    root = _bundle_root(program_root)
+    manifest = root / "bundle.json"
+    if not manifest.is_file():
+        return None
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise EngineInstallError(f"内置引擎清单损坏：{exc}") from None
+    engine_id = data.get("id")
+    if engine_id not in _BY_ID:
+        raise EngineInstallError(f"内置引擎清单里的 id 未知：{engine_id}")
+    src_dir = root / engine_id
+    files = data.get("files") or {}
+    bad = []
+    for rel, digest in files.items():
+        p = (src_dir / rel)
+        if ".." in Path(rel).parts or Path(rel).is_absolute() or not p.is_file() or _file_sha256(p) != digest:
+            bad.append(rel)
+    hash_ok = bool(files) and not bad and _server_exe(src_dir).is_file()
+    return {"id": engine_id, "tag": data.get("tag"), "asset": data.get("asset"), "sha256": data.get("sha256"),
+            "dir": str(src_dir), "file_count": len(files), "hash_ok": hash_ok, "bad_files": bad[:20]}
+
+
+def install_bundled_engine(program_root: Path, *, models_root: Path | None = None,
+                           force: bool = False) -> Optional[dict[str, Any]]:
+    """把内置引擎部署到 Models/engines/<id>。没有内置引擎返回 None；校验失败抛错。"""
+    info = bundled_engine_info(program_root)
+    if info is None:
+        return None
+    if not info["hash_ok"]:
+        raise EngineInstallError("内置引擎文件校验失败：" + (", ".join(info["bad_files"]) or "缺少 llama-server.exe"))
+    engine_id = info["id"]
+    state = _read_state(models_root)
+    root = _engines_root(models_root)
+    engine_dir = root / engine_id
+    rec = state.get(engine_id) or {}
+    if _server_exe(engine_dir).is_file() and not force:
+        if rec.get("source") != "bundled" or rec.get("tag") == info["tag"]:
+            # 用户在线装过（可能更新），或同一版本已部署：不动
+            return get_engine(engine_id, models_root)
+    tmp_dir = root / f".tmp-bundled-{engine_id}"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    try:
+        shutil.copytree(info["dir"], tmp_dir)
+        verify_ok, verify_info = _verify_server_exe(_server_exe(tmp_dir))
+        if engine_dir.exists():
+            shutil.rmtree(engine_dir, ignore_errors=True)
+        tmp_dir.replace(engine_dir)
+    except Exception as exc:  # noqa: BLE001
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise EngineInstallError(f"部署内置引擎失败：{exc}") from None
+    state[engine_id] = {
+        "tag": info["tag"], "asset": info["asset"], "sha256": info["sha256"], "source": "bundled",
+        "installed_at": datetime.now(timezone.utc).isoformat(),
+        "verify_ok": verify_ok, "verify_error": None if verify_ok else verify_info,
+        "version": verify_info if verify_ok else None,
+    }
+    _write_state(state, models_root)
+    logger.info("bundled engine deployed: %s %s (verify_ok=%s)", engine_id, info["tag"], verify_ok)
+    return get_engine(engine_id, models_root)
 
 
 def uninstall_engine(engine_id: str, *, models_root: Path | None = None) -> dict[str, Any]:

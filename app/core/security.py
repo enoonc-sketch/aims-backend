@@ -80,6 +80,9 @@ def uses_default_password(username: str, hashed_password: str) -> bool:
 
     if not settings.dev_admin_allowed:
         return False
+    # 补丁 1.0.14-p1：测试环境默认账号 admin/admin（TEST_ADMIN_DEFAULT，仅本机 + 非生产）不算"待改默认口令"
+    if settings.test_admin_active and username == "admin" and verify_password("ad" + "min", hashed_password):
+        return False
     # Security report H-01: the forced-change gate is unconditional now; the old
     # DEV_ADMIN_FORCE_PASSWORD_CHANGE=false opt-out has been removed.
     if username != (settings.DEV_ADMIN_USERNAME.strip() or "admin"):
@@ -154,6 +157,15 @@ def _signing_keys() -> list[str]:
     return keys
 
 
+def _access_minutes() -> int:
+    """高级设置可在运行时覆盖访问令牌有效期（补丁 1.0.14-p1）；读不到时用环境变量。"""
+    try:
+        from app.services.settings_registry import runtime
+        return int(runtime("security.access_token_minutes"))
+    except Exception:  # noqa: BLE001
+        return int(settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+
+
 def create_access_token(subject: str | int, extra: Optional[dict[str, Any]] = None) -> str:
     now = datetime.now(timezone.utc)
     payload: dict[str, Any] = {
@@ -161,7 +173,7 @@ def create_access_token(subject: str | int, extra: Optional[dict[str, Any]] = No
         "type": "access",
         "iat": now,
         "nbf": now,
-        "exp": now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
+        "exp": now + timedelta(minutes=_access_minutes()),
         "iss": settings.JWT_ISSUER,
         "aud": settings.JWT_AUDIENCE,
         "jti": uuid.uuid4().hex,

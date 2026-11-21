@@ -40,6 +40,17 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
+
+def _urlopen_no_proxy_for_local(req, timeout):
+    """本机地址（127.0.0.1 / localhost / ::1）不走系统代理；其他地址照常（补丁 1.0.14-p1）。"""
+    from urllib.parse import urlparse
+
+    url = req.full_url if hasattr(req, "full_url") else str(req)
+    host = (urlparse(url).hostname or "").lower()
+    if host in ("127.0.0.1", "localhost", "::1"):
+        return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
+
 # --------------------------------------------------------------------------- #
 # 寄存器配置解析
 # --------------------------------------------------------------------------- #
@@ -255,7 +266,7 @@ def _post_json(url: str, payload: dict, headers: dict | None = None, timeout: fl
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _urlopen_no_proxy_for_local(req, timeout) as resp:
             return resp.status, resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")

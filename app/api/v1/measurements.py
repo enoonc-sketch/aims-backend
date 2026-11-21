@@ -75,7 +75,7 @@ def ingest_measurement(payload: MeasurementIn, db: Session = Depends(get_db), us
 
     _ts = payload.time
     realtime = _ts is None or _ts >= datetime.now(timezone.utc) - timedelta(
-        minutes=_settings.INGEST_LIVE_WINDOW_MINUTES)
+        minutes=__import__("app.services.settings_registry", fromlist=["runtime"]).runtime("ingest.live_window_minutes"))
     data_chain.process_readings(db, device, [row], realtime=realtime)
     db.commit()
     return row

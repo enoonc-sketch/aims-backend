@@ -337,6 +337,59 @@ function Install-PgVector {
 }
 
 # --------------------------------------------------------------------------- #
+function Get-VendorEngine {
+    <#
+      补丁 1.0.14-p1：内置模型引擎（-BundleEngine 时调用）。
+      下载 ggml-org/llama.cpp 官方 Windows CPU 版（llama-bNNNN-bin-win-cpu-x64.zip），
+      先与 vendor.lock.json 里固定的 SHA-256 比对（与 PostgreSQL 同一套校验），解压到
+        vendor\engines\bundled\llama-cpu\
+      并写 bundle.json（逐文件 SHA-256）。安装时 deploy engine install-bundled 按它校验后部署。
+      -Tag 固定构建号（如 b4500）；企业内网可把 zip 预先放进 vendor\_cache\ 跳过下载。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Tag,
+        [switch]$UpdateLock
+    )
+    $engineId = 'llama-cpu'
+    $root = Join-Path $script:VendorDir 'engines\bundled'
+    $target = Join-Path $root $engineId
+    $zipName = "llama-$Tag-bin-win-cpu-x64.zip"
+    $cache = Join-Path $script:VendorDir '_cache'
+    New-Item -ItemType Directory -Path $cache -Force | Out-Null
+    $zip = Join-Path $cache $zipName
+    if (-not (Test-Path -LiteralPath $zip)) {
+        $url = "https://github.com/ggml-org/llama.cpp/releases/download/$Tag/$zipName"
+        Write-Host "  下载 $url" -ForegroundColor DarkGray
+        Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 1800
+    }
+    $zipHash = Assert-FileHash -Path $zip -Key "llama-cpu-$Tag" -Update:$UpdateLock
+
+    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+    New-Item -ItemType Directory -Path $target -Force | Out-Null
+    Expand-Archive -LiteralPath $zip -DestinationPath $target -Force
+    # 有的发行包多套一层目录：把 llama-server.exe 所在目录提上来
+    $server = Get-ChildItem -LiteralPath $target -Recurse -Filter 'llama-server.exe' | Select-Object -First 1
+    if (-not $server) { throw "引擎包里没有 llama-server.exe：$zipName" }
+    if ($server.DirectoryName -ne $target) {
+        $inner = $server.DirectoryName
+        Get-ChildItem -LiteralPath $inner -Force | Move-Item -Destination $target -Force
+    }
+
+    $files = [ordered]@{}
+    Get-ChildItem -LiteralPath $target -Recurse -File | Sort-Object FullName | ForEach-Object {
+        $rel = $_.FullName.Substring($target.Length + 1).Replace('\', '/')
+        $files[$rel] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    $manifest = [ordered]@{
+        id = $engineId; tag = $Tag; asset = $zipName
+        sha256 = ("$zipHash").ToLowerInvariant(); files = $files
+        built_at = (Get-Date).ToString('s')
+    }
+    $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $root 'bundle.json') -Encoding UTF8
+    Write-Host "  内置引擎：$engineId $Tag（$($files.Count) 个文件）" -ForegroundColor Green
+    return $target
+}
+
 function Build-Launcher {
     <# AIMS.exe：托盘启动器（onedir，启动快，便于替换单个 DLL） #>
     param([string]$Python, [string]$OutDir, [string]$Version)

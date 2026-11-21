@@ -54,6 +54,8 @@ PUBLIC_PATHS = {
     "/api/v1/auth/logout": "登出（无需身份，按令牌自身判断）",
     "/api/v1/system/version": "版本信息（只读，不含敏感数据）",
 }
+#: 补丁 1.0.14-p1：启动器口令鉴权的托盘确认报警
+#: （与 ui-state 同一口令，handler 内校验）
 #: 不走用户登录、但有别的鉴权方式的写接口（安全报告 H-03/H-04）：
 #: - /communication/ingest 只认网关密钥（X-Gateway-Key），见 H-03；
 #:   它在路由表里没有任何用户依赖，所以既不算“无认证”，也不用操作权限。
@@ -62,6 +64,7 @@ KEY_AUTH_PATHS = {
     # ui-state：GET 要启动器口令（X-Aims-Launcher 对 AIMS_LAUNCHER_TOKEN，
     # handler 内校验）；POST 只按令牌自身上报登录状态，不写任何业务数据。
     "/api/v1/auth/ui-state": "启动器口令/令牌自身，handler 内鉴权",
+    "/api/v1/auth/ui-state/alarms/ack": "启动器口令 + 界面当前登录用户的 alarm.ack 权限，handler 内鉴权（补丁 1.0.14-p1）",
 }
 #: 写操作只有登录校验、没有操作级权限，但属于用户自己的数据（H-04 豁免）：
 #: 改密/自己的资料/自己的界面状态/自己的收藏标记——不是共享业务数据。
@@ -342,7 +345,7 @@ def dynamic_checks(api: str, admin: str, admin_password: str, timeout: float = 2
         try:
             env_name = str(client.get("/health").json().get("env") or "")
         except Exception:  # noqa: BLE001
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
         r = client.get("/openapi.json")
         if r.status_code == 200 and env_name.lower() in ("production", "prod"):
             findings.append(Finding("high", "openapi-exposed", "生产模式下 /openapi.json 仍可匿名访问",

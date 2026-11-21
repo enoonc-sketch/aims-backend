@@ -939,6 +939,10 @@ tr:hover{background:#f5f5f5}
 <button class="tab-btn" onclick="switchSysTab('users',this)" data-i18n="sysTabUsers">Users</button>
 <button class="tab-btn" onclick="switchSysTab('audit',this)" data-i18n="sysTabAudit">Audit Log</button>
 <button class="tab-btn" onclick="switchSysTab('components',this)" data-i18n="sysTabComponents">Components</button>
+<button class="tab-btn" onclick="switchSysTab('advanced',this)" data-i18n="sysTabAdvanced">Advanced</button>
+<button class="tab-btn" onclick="switchSysTab('selftest',this)" data-i18n="sysTabSelftest">Function Test</button>
+<button class="tab-btn" onclick="switchSysTab('network',this)" data-i18n="sysTabNetwork">Network</button>
+<button class="tab-btn" onclick="switchSysTab('security',this)" data-i18n="sysTabSecurity">Security Check</button>
 <button class="tab-btn" onclick="switchSysTab('password',this)" data-i18n="sysTabPassword">Change Password</button>
 </div>
 <div class="tc active" id="sys-login">
@@ -1032,6 +1036,87 @@ tr:hover{background:#f5f5f5}
 <tbody id="sysAuditBody"><tr><td colspan="5" style="text-align:center;color:#999">Loading...</td></tr></tbody>
 </table></div>
 </div>
+<div class="tc" id="sys-advanced">
+<h3 style="margin-bottom:6px" data-i18n="advTitle">Advanced Settings</h3>
+<p class="ai-muted" style="margin:0 0 12px" data-i18n="advHint">Typed settings with ranges and defaults. Only super administrators can change them; every change is audited with old and new values.</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+<input type="text" id="advSearch" placeholder="Search settings / 搜索设置项" oninput="advRender()" style="flex:1;min-width:180px;padding:7px 10px;border:1px solid #d9d9d9;border-radius:6px">
+<label style="font-size:13px"><input type="checkbox" id="advOnlyChanged" onchange="advRender()"> <span data-i18n="advOnlyChanged">Changed only</span></label>
+<button class="btn btn-gray" onclick="advLoad()" data-i18n="advReload">Reload</button>
+</div>
+<div id="advBox"><div class="ai-muted" data-i18n="advLoading">Loading…</div></div>
+<div id="advAdminBar" style="display:none;margin-top:14px;padding-top:12px;border-top:1px solid #eee">
+<span id="advDirty" class="ai-muted" style="margin-right:10px"></span>
+<button class="btn btn-primary" id="advSaveBtn" onclick="advSave()" data-i18n="advSave" disabled>Save changes</button>
+<button class="btn btn-gray" onclick="advDiscard()" data-i18n="advDiscard">Discard</button>
+<button class="btn btn-gray" onclick="advResetAll()" data-i18n="advResetAll">Restore all defaults</button>
+<button class="btn btn-gray" onclick="advExport()" data-i18n="advExport">Export</button>
+<label class="btn btn-gray" style="cursor:pointer"><span data-i18n="advImport">Import</span><input type="file" id="advImportFile" accept=".json,application/json" style="display:none" onchange="advImport(this)"></label>
+</div>
+<div id="advResult" style="margin-top:12px" role="alert" aria-live="polite"></div>
+<div id="advRetention" style="display:none;margin-top:20px">
+<h4 style="margin:0 0 8px" data-i18n="advRetTitle">Data retention preview</h4>
+<p class="ai-muted" style="margin:0 0 8px" data-i18n="advRetHint">Counts rows that would be deleted with the values currently in the form (including unsaved edits). Nothing is deleted until you press Run cleanup now.</p>
+<button class="btn btn-gray" onclick="advRetPreview()" data-i18n="advRetPreview">Preview cleanup</button>
+<button class="btn btn-gray" onclick="advRetRun()" data-i18n="advRetRun">Run cleanup now</button>
+<div id="advRetBox" style="margin-top:10px"></div>
+</div>
+</div>
+<div class="tc" id="sys-selftest">
+<h3 style="margin-bottom:6px" data-i18n="stTitle">Function Test</h3>
+<p class="ai-muted" style="margin:0 0 12px" data-i18n="stHint">Runs in this page. Signs in with the test account (default admin / admin, editable) or your current sign-in. No backend settings. Read-only: apart from the sign-in it only sends GET requests and never changes data.</p>
+<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+<label style="font-size:13px"><span data-i18n="stAcct">Test account</span> <input type="text" id="stUser" value="admin" autocomplete="off" style="width:110px"></label>
+<label style="font-size:13px"><span data-i18n="stPw">Password</span> <input type="password" id="stPw" value="admin" autocomplete="off" style="width:110px"></label>
+<label style="font-size:13px"><input type="checkbox" id="stUseSession"> <span data-i18n="stUseSession">Use current page sign-in instead</span></label>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+<label style="font-size:13px"><input type="checkbox" id="stConn" checked> <span data-i18n="stConn">Connectivity (every page's data API)</span></label>
+<label style="font-size:13px"><input type="checkbox" id="stStab" checked> <span data-i18n="stStab">Stability (concurrent load)</span></label>
+<label style="font-size:13px"><span data-i18n="stConc">Concurrency</span> <input type="number" id="stConcN" value="10" min="1" max="50" style="width:60px"></label>
+<label style="font-size:13px"><span data-i18n="stRounds">Rounds</span> <input type="number" id="stRoundsN" value="3" min="1" max="20" style="width:60px"></label>
+<button class="btn btn-primary" id="stRunBtn" onclick="stRun()" data-i18n="stRun">Run test</button>
+<button class="btn btn-gray" onclick="stStop()" data-i18n="stStop">Stop</button>
+<button class="btn btn-gray" onclick="stExport()" data-i18n="stExport">Export report</button>
+</div>
+<div id="stSummary" style="margin-bottom:10px"></div>
+<div class="table-wrap"><table>
+<thead><tr><th data-i18n="stColCat">Type</th><th data-i18n="stColName">Check</th><th data-i18n="stColRes">Result</th><th data-i18n="stColDetail">Detail</th></tr></thead>
+<tbody id="stBody"><tr><td colspan="4" style="text-align:center;color:#999" data-i18n="stEmpty">Not run yet</td></tr></tbody>
+</table></div>
+</div>
+<div class="tc" id="sys-network">
+<h3 style="margin-bottom:6px" data-i18n="netTitle">Network Configuration</h3>
+<p class="ai-muted" style="margin:0 0 12px" data-i18n="netHint">Written to aims.env and applied after restarting AIMS (tray → Restart service). Super administrators only; every change is audited.</p>
+<div id="netBox"><div class="ai-muted" data-i18n="advLoading">Loading…</div></div>
+<div id="netAdminBar" style="display:none;margin-top:12px">
+<button class="btn btn-primary" onclick="netSave()" data-i18n="netSave">Save</button>
+<button class="btn btn-gray" onclick="netLoad()" data-i18n="advReload">Reload</button>
+</div>
+<div id="netResult" style="margin-top:12px" role="alert" aria-live="polite"></div>
+<hr style="margin:20px 0;border:0;border-top:1px solid #eee">
+<h3 style="margin-bottom:8px" data-i18n="ntTitle">Network Tools</h3>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+<button class="btn btn-primary" onclick="netDiagnose()" data-i18n="ntDiag">One-click diagnosis</button>
+<button class="btn btn-gray" onclick="netGateways()" data-i18n="ntGw">Check all gateways</button>
+<input type="text" id="ntDnsName" placeholder="DNS: github.com" style="width:180px;padding:6px 8px;border:1px solid #d9d9d9;border-radius:6px">
+<button class="btn btn-gray" onclick="netDns()" data-i18n="ntDns">DNS lookup</button>
+<input type="text" id="ntTarget" placeholder="192.168.1.10:502" style="width:180px;padding:6px 8px;border:1px solid #d9d9d9;border-radius:6px">
+<button class="btn btn-gray" onclick="netDiagnose(true)" data-i18n="ntTarget">Test target</button>
+</div>
+<div id="ntOut"></div>
+</div>
+<div class="tc" id="sys-security">
+<h3 style="margin-bottom:6px" data-i18n="secTitle">Security Check</h3>
+<p class="ai-muted" style="margin:0 0 12px" data-i18n="secHint">Checks this installation from the inside: configuration, accounts, sign-in protection, network, files, external interfaces. Read-only, takes a few seconds. Super administrators only.</p>
+<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+<button class="btn btn-primary" id="secRunBtn" onclick="secRun()" data-i18n="secRun">Run security check</button>
+<label style="font-size:13px"><input type="checkbox" id="secOnlyIssues" onchange="secRender()"> <span data-i18n="secOnlyIssues">Issues only</span></label>
+<button class="btn btn-gray" onclick="secExport()" data-i18n="stExport">Export report</button>
+</div>
+<div id="secSummary"></div>
+<div id="secBox"></div>
+</div>
 <div class="tc" id="sys-components">
 <h3 style="margin-bottom:12px">后台组件（真实采集，不支持项如实显示）</h3>
 <div id="sysCompBox"><div class="ai-muted">加载中…</div></div>
@@ -1111,10 +1196,13 @@ function defaultApiBase() {
   return (location.protocol === 'http:' || location.protocol === 'https:')
     ? location.origin + '/api/v1' : 'http://127.0.0.1:8000/api/v1';
 }
+// 补丁 1.0.14-p1：本机保存的 API 端点连不上时（换了端口/机器、旧配置残留），
+// 自动改用页面所在地址，不再让整个界面一直“无法连接后端”。见 aimsFetch 的网络错误分支。
+var _aimsEndpointFallback = false;
 function apiBase() {
   try {
     var saved = localStorage.getItem('aims_api_endpoint');
-    if (saved) return saved.replace(/\/$/, '');
+    if (saved && !_aimsEndpointFallback) return saved.replace(/\/$/, '');
   } catch (e) {}
   var el = document.getElementById('apiEndpoint');
   var v = (el && el.value) ? el.value : defaultApiBase();
@@ -1403,6 +1491,7 @@ function aimsAfterLogin() {
   var p = _aimsPendingPage; _aimsPendingPage = null;
   if (p && !aimsPageLocked(p)) showPage(p, document.querySelector('.nav-btn[onclick*="\'' + p + '\'"]'));
   var tb = _aimsPendingTab; _aimsPendingTab = null;
+  if (tb && p === 'dev') aimsFocusDevice(tb);
   if (tb && p === 'sys') {
     var btn = document.querySelector('#page-sys .tab-btn[onclick*="\'' + tb + '\'"]');
     if (btn && typeof switchSysTab === 'function') switchSysTab(tb, btn);
@@ -1419,7 +1508,7 @@ function aimsApplyDeepLink() {
   if (pages.indexOf(page) < 0) return;
   if (!aimsLoggedIn()) {
     _aimsPendingPage = page;
-    if (page === 'sys' && tab) _aimsPendingTab = tab;
+    if ((page === 'sys' || page === 'dev') && tab) _aimsPendingTab = tab;
     if (page === 'sys') aimsGoToLogin();
     else aimsShowPageLock(page);
     return;
@@ -1430,6 +1519,23 @@ function aimsApplyDeepLink() {
     var tb = document.querySelector('#page-sys .tab-btn[onclick*="\'' + tab + '\'"]');
     if (tb) switchSysTab(tab, tb);
   }
+  if (page === 'dev' && tab) aimsFocusDevice(tab);
+}
+// 补丁 1.0.14-p1：托盘"最近报警"点开 #dev/<设备编号>：在设备页按编号筛选出这台设备。
+// 设备列表可能还在加载，最多等 5 秒；编号只用于填搜索框（textContent 比较），不拼 HTML。
+function aimsFocusDevice(code) {
+  try { code = decodeURIComponent(code); } catch (e) {}
+  var tries = 0;
+  (function attempt() {
+    var s = document.getElementById('devSearch');
+    var ready = typeof devices !== 'undefined' && devices && devices.length;
+    if (s && (ready || tries >= 25)) {
+      s.value = code;
+      if (typeof filterDevices === 'function') filterDevices();
+      return;
+    }
+    if (tries++ < 25) setTimeout(attempt, 200);
+  })();
 }
 function aimsKickIfLocked() {      // 会话失效/退出登录时，若正停在受保护页面，原地显示锁定屏
   var ap = document.querySelector('.page.active');
@@ -1478,7 +1584,8 @@ function aimsFetch(path, options) {
   var retried = !!options._retried;
   var url = apiBase() + path;
   var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-  var timer = controller ? setTimeout(function(){ controller.abort(); }, options.timeout || 4000) : null;
+  // 补丁 1.0.14-p1：默认超时 4 秒太短（首次查询、AI、慢磁盘时常被误报“无法连接”），改为 15 秒
+  var timer = controller ? setTimeout(function(){ controller.abort(); }, options.timeout || 15000) : null;
   var opts = Object.assign({}, options);
   delete opts._retried;
   if (controller) opts.signal = controller.signal;
@@ -1529,9 +1636,66 @@ function aimsFetch(path, options) {
     return resp.json();
   }).catch(function(err) {
     if (timer) clearTimeout(timer);
+    // 补丁 1.0.14-p1：网络层失败（没拿到任何 HTTP 响应）时的自愈：
+    //  1) 用的是本机保存的端点且与页面地址不同 → 改用页面地址重试一次；
+    //  2) GET 请求 → 等 800ms 再试一次（后端刚重启、网络瞬断）。写请求不自动重试，避免重复提交。
+    var netErr = !err || (err.httpStatus == null && (err.name === 'TypeError' || err.name === 'AbortError'));
+    if (netErr && !options._netRetried) {
+      var saved = null;
+      try { saved = localStorage.getItem('aims_api_endpoint'); } catch (e) {}
+      var originBase = defaultApiBase();
+      if (saved && !_aimsEndpointFallback && saved.replace(/\/$/, '') !== originBase) {
+        _aimsEndpointFallback = true;
+        try { console.warn('AIMS: saved API endpoint unreachable, falling back to', originBase); } catch (e) {}
+        return aimsFetch(path, Object.assign({}, options, { _netRetried: true }));
+      }
+      var method = String(options.method || 'GET').toUpperCase();
+      if (method === 'GET') {
+        return new Promise(function(r) { setTimeout(r, 800); }).then(function() {
+          return aimsFetch(path, Object.assign({}, options, { _netRetried: true }));
+        });
+      }
+    }
+    if (netErr && !(typeof navigator !== 'undefined' && navigator.onLine === false)) aimsShowNetBanner(true);
     throw err;
-  });
+  }).then(function(v) { aimsShowNetBanner(false); return v; });
 }
+
+// 补丁 1.0.14-p1：连不上后端时页面顶部给一个明确的提示条（含当前地址与一键“恢复默认地址”），
+// 连上后自动消失；浏览器重新联网时自动刷新数据。
+function aimsShowNetBanner(on) {
+  var b = document.getElementById('aimsNetBanner');
+  if (!on) { if (b) b.style.display = 'none'; return; }
+  if (!b) {
+    b = document.createElement('div');
+    b.id = 'aimsNetBanner';
+    b.setAttribute('role', 'alert');
+    b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;padding:8px 14px;background:#fff1f0;border-bottom:1px solid #ffa39e;color:#a8071a;font-size:13px';
+    document.body.appendChild(b);
+  }
+  b.textContent = '';
+  var msg = document.createElement('span');
+  msg.textContent = t('netBannerMsg') + ' ' + apiBase() + ' ';
+  b.appendChild(msg);
+  var mk = function(label, fn) {
+    var a = document.createElement('button');
+    a.className = 'btn btn-gray'; a.style.cssText = 'padding:2px 10px;margin-left:6px';
+    a.textContent = label; a.onclick = fn; b.appendChild(a);
+  };
+  mk(t('netBannerRetry'), function() { aimsShowNetBanner(false); if (typeof refreshData === 'function') refreshData(); });
+  mk(t('netBannerReset'), function() {
+    try { localStorage.removeItem('aims_api_endpoint'); } catch (e) {}
+    _aimsEndpointFallback = false;
+    var el = document.getElementById('apiEndpoint'); if (el) el.value = '';
+    aimsShowNetBanner(false); if (typeof refreshData === 'function') refreshData();
+  });
+  b.style.display = '';
+}
+window.addEventListener('online', function() {
+  aimsShowNetBanner(false);
+  if (typeof refreshData === 'function') refreshData();
+});
+window.addEventListener('offline', function() { aimsShowNetBanner(true); });
 
 // Triggers a browser download of a template file served by a GET endpoint
 // with Content-Disposition: attachment — no blob handling needed, the
@@ -1686,6 +1850,46 @@ function handleTableImport(input, path, statusElId, extraFieldsFn, onDone) {
 // ===== Translations =====
 const translations = {
   en: {
+    sysTabSecurity: 'Security Check', secTitle: 'Security Check', secHint: 'Checks this installation from the inside: configuration, accounts, sign-in protection, network, files, external interfaces. Read-only, takes a few seconds. Super administrators only.',
+    secRun: 'Run security check', secOnlyIssues: 'Issues only', secNotRun: 'Not run yet', secScore: 'Security score {0}/100: {1} failed, {2} warnings, {3} passed',
+    secRisk: 'Risk', secFix: 'Fix', secNeedAdmin: 'Only a super administrator can run the security check.', secAllGood: 'No issues found',
+
+    sysTabNetwork: 'Network', netTitle: 'Network Configuration', netHint: 'Written to aims.env and applied after restarting AIMS (tray → Restart service). Super administrators only; every change is audited.',
+    netSave: 'Save', netNeedAdmin: 'Only a super administrator can view and change network settings.', netSaved: 'Saved {0} item(s). Restart AIMS to apply.',
+    netNothing: 'No changes', netPending: 'Saved but not yet applied (restart AIMS): {0}', netLanAsk: 'Open AIMS to the local network? Other computers on the LAN will be able to reach the sign-in page; without HTTPS passwords travel in clear text. Also allow the port in Windows Firewall (tools\\Set-AimsFirewall.ps1).',
+    netAccess: 'Access addresses', netFile: 'Config file', ntTitle: 'Network Tools', ntDiag: 'One-click diagnosis', ntGw: 'Check all gateways',
+    ntDns: 'DNS lookup', ntTarget: 'Test target', ntRunning: 'Running…', ntGwSum: '{0} of {1} gateways reachable', ntNoGw: 'No gateways registered',
+    netF_HOST: 'Listen on', netF_PORT: 'Port', netF_ALLOWED_HOSTS: 'Allowed Host headers', netF_CORS_ORIGINS: 'Allowed cross-origin sites',
+    netF_TRUSTED_PROXY_IPS: 'Trusted reverse proxies', netF_HTTP_PROXY: 'HTTP proxy (outbound)', netF_HTTPS_PROXY: 'HTTPS proxy (outbound)', netF_NO_PROXY: 'No proxy for',
+    netHostLocal: 'This computer only (127.0.0.1, recommended)', netHostLan: 'Local network (0.0.0.0, all adapters)',
+
+    netBannerMsg: 'Cannot reach the AIMS backend at', netBannerRetry: 'Retry', netBannerReset: 'Use default address',
+    sysTabSelftest: 'Function Test', stTitle: 'Function Test', stHint: "Runs in this page. Signs in with the test account (default admin / admin, editable) or your current sign-in. No backend settings. Read-only: apart from the sign-in it only sends GET requests and never changes data.",
+    stConn: "Connectivity (every page's data API)", stStab: 'Stability (concurrent load)', stConc: 'Concurrency', stRounds: 'Rounds',
+    stRun: 'Run test', stStop: 'Stop', stExport: 'Export report', stColCat: 'Type', stColName: 'Check', stColRes: 'Result', stColDetail: 'Detail',
+    stEmpty: 'Not run yet', stRunning: 'Running… {0}/{1}', stDone: 'Done: {0} passed, {1} failed, {2} skipped (no permission) in {3}s',
+    stStopped: 'Stopped', stPass: 'Pass', stFail: 'Fail', stSkip: 'Skipped', stNeedLogin: 'Sign in first: the test uses your current sign-in.',
+    stCatConn: 'Connectivity', stCatStab: 'Stability', stCatBase: 'Basics', stNothing: 'Run the test first',
+    stAcct: 'Test account', stPw: 'Password', stUseSession: 'Use current page sign-in instead', stLoginOk: 'Signed in as {0}',
+    stLoginBad: 'Wrong account or password. admin / admin only works when the test environment has TEST_ADMIN_DEFAULT=true; otherwise enter the real password here',
+    stLoginLocked: 'Too many failed sign-ins; locked for {0} s',
+    stMustChange: 'This account still has a default password and the system requires changing it first: sign in on the Login tab, change the password, then enter the new one here',
+
+    sysTabAdvanced: 'Advanced', advTitle: 'Advanced Settings', advHint: 'Typed settings with ranges and defaults. Only super administrators can change them; every change is audited with old and new values.',
+    advSearchPh: 'Search settings', advOnlyChanged: 'Changed only', advReload: 'Reload', advLoading: 'Loading…',
+    advSave: 'Save changes', advDiscard: 'Discard', advResetAll: 'Restore all defaults', advExport: 'Export', advImport: 'Import',
+    advRetTitle: 'Data retention preview', advRetHint: 'Counts rows that would be deleted with the values currently in the form (including unsaved edits). Nothing is deleted until you press Run cleanup now.',
+    advRetPreview: 'Preview cleanup', advRetRun: 'Run cleanup now', advReadOnly: 'Read-only: only a super administrator can change these settings.',
+    advLoadFailed: 'Could not load advanced settings: ', advNoMatch: 'No matching settings', advDefault: 'Default', advCurrent: 'In effect',
+    advInvalidStored: 'Stored value is invalid; the default is in effect', advReset1: 'Default', advDirtyN: '{0} unsaved change(s)',
+    advSaved: 'Saved: {0} changed', advNothing: 'No changes to save', advSaveFailed: 'Save failed: ', advNeedAdmin: 'A super administrator account is required.',
+    advConfirmResetAll: 'Restore ALL advanced settings to their defaults?', advConfirmReset1: 'Restore this setting to its default?',
+    advResetDone: 'Restored defaults: {0}', advImportBad: 'Not an AIMS settings export file', advImportAsk: 'Import will change {0} setting(s): {1}. Continue?',
+    advImportNone: 'The file contains no changes', advImportErr: 'The file has invalid values: ',
+    advRetCols: 'Data|Retention (days)|Rows to delete|Total rows', advRetShorter: 'Shortened in form', advRetRunAsk: 'Permanently delete expired rows now using the SAVED retention values? This cannot be undone.',
+    advRetDone: 'Cleanup finished: {0} row(s) deleted', advRetDirtyFirst: 'Save your changes first: cleanup uses the saved values.',
+    advLeaveAsk: 'You have unsaved advanced settings. Leave anyway?',
+
     pageTitle_dash: 'Dashboard', pageTitle_dev: 'Devices', pageTitle_comm: 'Communication',
     pageTitle_data: 'Data', pageTitle_danal: 'Data Analysis', pageTitle_ai: 'AI Center',
     pageTitle_know: 'Knowledge', pageTitle_maint: 'Maintenance', pageTitle_asset: 'Assets',
@@ -1724,7 +1928,7 @@ const translations = {
     loginErrInvalid: 'Invalid input: {0}',
     loginErrFailed: 'Login failed: {0}',
     loginErrTimeout: 'The server took too long to respond. Please try again.',
-    loginErrUnreachable: 'Backend unreachable. Check the API endpoint in Settings.',
+    loginErrUnreachable: 'Backend unreachable. Check that AIMS is running (tray icon) and the API endpoint in Settings; a system proxy/VPN can also block 127.0.0.1.',
     lockoutRetry: 'Too many failed attempts. Try again in {0}:{1}.',
     lockoutTryAgain: 'You can try signing in again now.',
     signedOut: 'You have been signed out.',
@@ -1811,6 +2015,46 @@ const translations = {
     dmPageInfo: "Showing {0}–{1} of {2}"
   },
   zh: {
+    sysTabSecurity: '安全检测', secTitle: '系统安全检测', secHint: '从系统内部检查本机 AIMS 的安全状态：运行配置、账号、登录防护、网络、文件与备份、外部接口。只读，几秒完成。仅超级管理员可用。',
+    secRun: '开始安全检测', secOnlyIssues: '只看问题项', secNotRun: '尚未检测', secScore: '安全评分 {0}/100：失败 {1}，警告 {2}，通过 {3}',
+    secRisk: '风险', secFix: '修复', secNeedAdmin: '只有超级管理员可以运行安全检测。', secAllGood: '没有发现问题',
+
+    sysTabNetwork: '网络配置', netTitle: '网络配置', netHint: '写入配置文件 aims.env，重启 AIMS 后生效（托盘 → 重启服务）。只有超级管理员可以查看和修改；每次修改都记入审计。',
+    netSave: '保存', netNeedAdmin: '只有超级管理员可以查看和修改网络配置。', netSaved: '已保存 {0} 项，重启 AIMS 后生效。',
+    netNothing: '没有修改', netPending: '已保存、尚未生效（需重启 AIMS）：{0}', netLanAsk: '确定把 AIMS 开放到局域网？局域网内其他电脑都能访问登录页；未配置 HTTPS 时密码明文传输。还需要在 Windows 防火墙放行端口（tools\\Set-AimsFirewall.ps1）。',
+    netAccess: '访问地址', netFile: '配置文件', ntTitle: '网络检测工具', ntDiag: '一键诊断', ntGw: '检测全部网关',
+    ntDns: 'DNS 查询', ntTarget: '检测目标', ntRunning: '检测中…', ntGwSum: '网关可达 {0} / {1}', ntNoGw: '还没有登记网关',
+    netF_HOST: '监听范围', netF_PORT: '端口', netF_ALLOWED_HOSTS: '允许的访问域名/IP', netF_CORS_ORIGINS: '允许跨域的站点',
+    netF_TRUSTED_PROXY_IPS: '可信反向代理', netF_HTTP_PROXY: 'HTTP 代理（出站）', netF_HTTPS_PROXY: 'HTTPS 代理（出站）', netF_NO_PROXY: '不走代理的地址',
+    netHostLocal: '仅本机（127.0.0.1，推荐）', netHostLan: '局域网（0.0.0.0，所有网卡）',
+
+    netBannerMsg: '无法连接 AIMS 后端，当前地址：', netBannerRetry: '重试', netBannerReset: '恢复默认地址',
+    sysTabSelftest: '功能测试', stTitle: '功能测试', stHint: '在页面里直接运行。默认用测试账号 admin / 密码 admin 登录（可修改），也可改用当前页面的登录状态；不需要改后端配置。只读：除登录外只发查询请求，不会修改任何数据。',
+    stConn: '联通性（各页面的数据接口）', stStab: '稳定性（并发压测）', stConc: '并发数', stRounds: '轮数',
+    stRun: '开始测试', stStop: '停止', stExport: '导出报告', stColCat: '类型', stColName: '检查项', stColRes: '结果', stColDetail: '详情',
+    stEmpty: '尚未运行', stRunning: '运行中… {0}/{1}', stDone: '完成：通过 {0}，失败 {1}，跳过 {2}（无权限），用时 {3} 秒',
+    stStopped: '已停止', stPass: '通过', stFail: '失败', stSkip: '跳过', stNeedLogin: '请先登录：功能测试使用当前登录状态。',
+    stCatConn: '联通性', stCatStab: '稳定性', stCatBase: '基础', stNothing: '请先运行测试',
+    stAcct: '测试账号', stPw: '密码', stUseSession: '改用当前页面登录状态', stLoginOk: '已登录：{0}',
+    stLoginBad: '账号或密码错误。admin / admin 需要测试环境开启 TEST_ADMIN_DEFAULT=true（tools\\Enable-TestAdmin.ps1）；否则请在这里填实际密码',
+    stLoginLocked: '失败次数过多，已锁定 {0} 秒',
+    stMustChange: '该账号仍是默认密码，系统要求先修改密码：请到“登录”页登录并改密码，再把新密码填到这里',
+
+    sysTabAdvanced: '高级设置', advTitle: '高级设置', advHint: '带类型、范围和默认值的系统参数。只有超级管理员能修改；每次修改都会把新旧值记入审计日志。',
+    advSearchPh: '搜索设置项', advOnlyChanged: '只看已修改', advReload: '重新加载', advLoading: '加载中…',
+    advSave: '保存修改', advDiscard: '放弃修改', advResetAll: '全部恢复默认', advExport: '导出', advImport: '导入',
+    advRetTitle: '数据保留预览', advRetHint: '按表单里当前的值（含未保存的修改）统计各表将被清理的行数，只统计不删除；点“立即清理”才会真正删除。',
+    advRetPreview: '预览清理', advRetRun: '立即清理', advReadOnly: '只读：只有超级管理员可以修改这些设置。',
+    advLoadFailed: '高级设置加载失败：', advNoMatch: '没有匹配的设置项', advDefault: '默认', advCurrent: '生效值',
+    advInvalidStored: '已存的值不合法，当前按默认值生效', advReset1: '恢复默认', advDirtyN: '{0} 项未保存',
+    advSaved: '已保存：修改 {0} 项', advNothing: '没有需要保存的修改', advSaveFailed: '保存失败：', advNeedAdmin: '需要超级管理员账号。',
+    advConfirmResetAll: '把全部高级设置恢复为默认值？', advConfirmReset1: '把该项恢复为默认值？',
+    advResetDone: '已恢复默认：{0}', advImportBad: '不是 AIMS 设置导出文件', advImportAsk: '导入将修改 {0} 项：{1}。继续吗？',
+    advImportNone: '文件里没有需要修改的项', advImportErr: '文件中有不合法的值：',
+    advRetCols: '数据|保留天数|将删除行数|总行数', advRetShorter: '表单中已改短', advRetRunAsk: '按“已保存”的保留天数立即永久删除过期数据？此操作不可撤销。',
+    advRetDone: '清理完成：删除 {0} 行', advRetDirtyFirst: '请先保存修改：立即清理使用的是已保存的值。',
+    advLeaveAsk: '高级设置有未保存的修改，确定离开？',
+
     pageTitle_dash: '仪表盘', pageTitle_dev: '设备管理', pageTitle_comm: '通讯管理',
     pageTitle_data: '数据管理', pageTitle_danal: '数据分析', pageTitle_ai: 'AI中心',
     pageTitle_know: '知识库', pageTitle_maint: '维护管理', pageTitle_asset: '资产管理',
@@ -1849,7 +2093,7 @@ const translations = {
     loginErrInvalid: '输入无效：{0}',
     loginErrFailed: '登录失败：{0}',
     loginErrTimeout: '服务器响应超时，请稍后重试。',
-    loginErrUnreachable: '无法连接后端，请在"设置"中检查 API 端点。',
+    loginErrUnreachable: '无法连接后端：请确认 AIMS 正在运行（托盘图标），并在"设置"中检查 API 端点；开着系统代理/VPN 时也可能拦截 127.0.0.1。',
     lockoutRetry: '失败次数过多，请在 {0}:{1} 后重试。',
     lockoutTryAgain: '现在可以重新登录了。',
     signedOut: '您已退出登录。',
@@ -2480,6 +2724,10 @@ function updateAllUIText(dict) {
   if (sysTabs[3] && dict.sysTabUsers) sysTabs[3].textContent = dict.sysTabUsers;
   if (sysTabs[4] && dict.sysTabAudit) sysTabs[4].textContent = dict.sysTabAudit;
   if (sysTabs[5] && dict.sysTabComponents) sysTabs[5].textContent = dict.sysTabComponents;
+  if (sysTabs[6] && dict.sysTabAdvanced) sysTabs[6].textContent = dict.sysTabAdvanced;
+  if (sysTabs[7] && dict.sysTabSelftest) sysTabs[7].textContent = dict.sysTabSelftest;
+  if (sysTabs[8] && dict.sysTabNetwork) sysTabs[8].textContent = dict.sysTabNetwork;
+  if (sysTabs[9] && dict.sysTabSecurity) sysTabs[9].textContent = dict.sysTabSecurity;
 
   var loginUser = document.getElementById('loginUser');
   if (loginUser && dict.placeholderUser) loginUser.placeholder = dict.placeholderUser;
@@ -4770,6 +5018,14 @@ var RECO_SPEED_LABEL = {
   zh: {fast: '速度快', medium: '速度中等', slow: '在此CPU上会较慢'}
 };
 
+// 补丁 1.0.14-p1：默认推荐最小模型（下载快、内存占用最低）；可切回“小模型优先（兼顾效果）”
+function getRecoMode() {
+  try { return localStorage.getItem('aims_reco_mode') === 'small' ? 'small' : 'minimal'; } catch (e) { return 'minimal'; }
+}
+function setRecoMode(mode) {
+  try { localStorage.setItem('aims_reco_mode', mode === 'small' ? 'small' : 'minimal'); } catch (e) {}
+  loadModelRecommendations();
+}
 function getRecoOverseas() {
   try { return localStorage.getItem('aims_reco_overseas') === '1'; } catch (e) { return false; }
 }
@@ -4781,7 +5037,7 @@ function setRecoOverseas(on) {
 function loadModelRecommendations() {
   var box = document.getElementById('aiModelRecoBox');
   if (!box) return;
-  aimsFetch('/ai/models/recommend?prefer=small&overseas_first=' + (getRecoOverseas() ? 'true' : 'false') + '&lang=' + (currentLang === 'zh' ? 'zh' : 'en'), {timeout: 15000}).then(function(reco) {
+  aimsFetch('/ai/models/recommend?prefer=' + getRecoMode() + '&overseas_first=' + (getRecoOverseas() ? 'true' : 'false') + '&lang=' + (currentLang === 'zh' ? 'zh' : 'en'), {timeout: 15000}).then(function(reco) {
     renderModelRecommendations(reco);
   }).catch(function() {
     box.style.display = 'none';
@@ -4803,6 +5059,21 @@ function renderModelRecommendations(reco) {
   var ovLbl = document.getElementById('aiRecoOverseasLbl');
   if (ovLbl) ovLbl.textContent = zh ? '优先推荐海外模型（Qwen 作为备选）' : 'Prefer overseas models (Qwen as alternative)';
   title.textContent = zh ? '⚡ 实时动态模型推荐' : '⚡ Real-time model recommendation';
+  var modeSel = document.getElementById('aiRecoMode');
+  if (!modeSel && title.parentNode) {
+    modeSel = document.createElement('select');
+    modeSel.id = 'aiRecoMode';
+    modeSel.style.cssText = 'margin-left:10px;font-size:12px;padding:2px 6px';
+    modeSel.onchange = function() { setRecoMode(this.value); };
+    title.parentNode.insertBefore(modeSel, title.nextSibling);
+  }
+  if (modeSel) {
+    modeSel.options.length = 0;
+    [['minimal', zh ? '推荐最小模型' : 'Smallest model'], ['small', zh ? '小模型优先（兼顾效果）' : 'Small, balanced']].forEach(function(o) {
+      var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; modeSel.appendChild(op);
+    });
+    modeSel.value = getRecoMode();
+  }
   sysLine.textContent = (zh
     ? ('本机: ' + sys.platform + ' · 内存 ' + sys.total_ram_gb + 'GB (可用 ' + sys.available_ram_gb + 'GB) · CPU ' + sys.cpu_cores + ' 核 · ' + (sys.gpu_detected ? '检测到GPU' : '无独立显卡/CPU推理'))
     : (sys.platform + ' · RAM ' + sys.total_ram_gb + 'GB total (' + sys.available_ram_gb + 'GB free) · ' + sys.cpu_cores + ' CPU cores · ' + (sys.gpu_detected ? 'GPU detected' : 'CPU-only, no GPU detected')));
@@ -4810,8 +5081,8 @@ function renderModelRecommendations(reco) {
   var top = reco.llm_recommendations.find(function(m){ return m.recommended; });
   if (top) {
     summary.innerHTML = (zh
-      ? ('根据当前硬件（小模型优先），推荐下载/使用 <strong>' + escHtml(top.name) + '</strong>（' + escHtml(top.params) + '，约需 ' + escHtml(top.required_ram_gb) + 'GB 内存）。')
-      : ('Based on this machine (small models first), we recommend <strong>' + escHtml(top.name) + '</strong> (' + escHtml(top.params) + ', needs ~' + escHtml(top.required_ram_gb) + 'GB RAM).'))
+      ? ('根据当前硬件（' + (reco.prefer === 'minimal' ? '最小模型' : '小模型优先') + '），推荐下载/使用 <strong>' + escHtml(top.name) + '</strong>（' + escHtml(top.params) + '，约需 ' + escHtml(top.required_ram_gb) + 'GB 内存）。')
+      : ('Based on this machine (' + (reco.prefer === 'minimal' ? 'smallest model' : 'small models first') + '), we recommend <strong>' + escHtml(top.name) + '</strong> (' + escHtml(top.params) + ', needs ~' + escHtml(top.required_ram_gb) + 'GB RAM).'))
       + (top.in_db ? '' : ('<button class="btn btn-primary" style="margin-left:8px;padding:3px 10px;font-size:12px" onclick="downloadAiCore(\'' + jsSq(top.id) + '\', true, true)">' + (zh ? '下载推荐模型' : 'Download recommended model') + '</button>'));
   } else {
     summary.textContent = zh ? '未检测到足够信息生成推荐。' : 'Not enough information to generate a recommendation.';
@@ -5399,6 +5670,9 @@ function switchSysTab(tab, btn) {
   if (tab === 'settings') { loadSettings(); aimsLoadAccountSettings(); }
   if (tab === 'roles') { loadRoleResetUsers(); loadRoleMatrix(); }
   if (tab === 'components') loadSysComponents();
+  if (tab === 'advanced') advLoad();
+  if (tab === 'network') netLoad();
+  if (tab === 'security' && !_sec.data) secRender();
 }
 
 var _loginLockTimer = null;
@@ -6003,6 +6277,530 @@ function saveSettings() {
     } catch (e2) {}
     _settingsShow('warning', t('settingsSavedLocal'));
   });
+}
+
+
+// ===== 系统设置 → 高级设置（补丁 1.0.14-p1）=====
+// 后端 /system/advanced 给出带类型/范围/默认值的登记项；这里先在前端按同样规则校验，
+// 只把改动过的项一次性 PUT（后端整批校验，任一项不合法则整批不写）。
+var _adv = { data: null, edits: {}, admin: false };
+function advShow(kind, text) {
+  var r = document.getElementById('advResult');
+  if (!r) return;
+  var cls = kind === 'critical' ? 'alert-critical' : (kind === 'warning' ? 'alert-warning' : 'alert-normal');
+  r.innerHTML = text ? '<div class="alert-item ' + cls + '">' + escHtml(text) + '</div>' : '';
+}
+function advIsZh() { return (typeof currentLang !== 'undefined' ? currentLang : 'zh') === 'zh'; }
+function advLoad() {
+  var box = document.getElementById('advBox');
+  if (!box) return;
+  box.innerHTML = '<div class="ai-muted">' + escHtml(t('advLoading')) + '</div>';
+  _adv.admin = !!(_aimsUser && _aimsUser.is_superuser);
+  aimsFetch('/system/advanced', { timeout: 15000 }).then(function(d) {
+    _adv.data = d; _adv.edits = {};
+    document.getElementById('advAdminBar').style.display = _adv.admin ? '' : 'none';
+    document.getElementById('advRetention').style.display = _adv.admin ? '' : 'none';
+    advShow(_adv.admin ? '' : 'warning', _adv.admin ? '' : t('advReadOnly'));
+    advRender();
+  }).catch(function(e) {
+    box.innerHTML = '<div class="alert-item alert-critical">' + escHtml(t('advLoadFailed') + ((e && e.message) || e)) + '</div>';
+  });
+}
+function advCheck(it, raw) {
+  var s = String(raw == null ? '' : raw).trim();
+  if (it.type === 'int') {
+    if (!/^-?\d+$/.test(s)) return advIsZh() ? '必须是整数' : 'Must be an integer';
+    var n = Number(s);
+    if (it.min != null && n < it.min) return (advIsZh() ? '不能小于 ' : 'Must be ≥ ') + it.min;
+    if (it.max != null && n > it.max) return (advIsZh() ? '不能大于 ' : 'Must be ≤ ') + it.max;
+  } else if (it.type === 'url' && s) {
+    if (!/^https?:\/\/[^\s\/]+/i.test(s)) return advIsZh() ? '必须是 http(s):// 开头的完整地址' : 'Must be a full http(s):// URL';
+  }
+  return '';
+}
+function advCurVal(it) {
+  return Object.prototype.hasOwnProperty.call(_adv.edits, it.key) ? _adv.edits[it.key] : String(it.effective == null ? '' : it.effective);
+}
+function advRender() {
+  var box = document.getElementById('advBox');
+  if (!box || !_adv.data) return;
+  var q = (document.getElementById('advSearch').value || '').trim().toLowerCase();
+  var only = document.getElementById('advOnlyChanged').checked;
+  var zh = advIsZh();
+  var html = '';
+  (_adv.data.groups || []).forEach(function(g) {
+    var items = (_adv.data.items || []).filter(function(it) {
+      if (it.group !== g.id) return false;
+      if (only && it.is_default && !Object.prototype.hasOwnProperty.call(_adv.edits, it.key)) return false;
+      if (!q) return true;
+      return (it.key + ' ' + it.label + ' ' + it.label_en + ' ' + (it.help || '')).toLowerCase().indexOf(q) >= 0;
+    });
+    if (!items.length) return;
+    html += '<h4 style="margin:14px 0 6px">' + escHtml(zh ? g.label : g.label_en) + '</h4>';
+    html += '<div class="table-wrap"><table><tbody>';
+    items.forEach(function(it) {
+      var val = advCurVal(it);
+      var err = Object.prototype.hasOwnProperty.call(_adv.edits, it.key) ? advCheck(it, val) : '';
+      var dirty = Object.prototype.hasOwnProperty.call(_adv.edits, it.key);
+      var range = (it.min != null || it.max != null) ? ' [' + (it.min != null ? it.min : '') + '–' + (it.max != null ? it.max : '') + ']' : '';
+      var input = '<input data-adv-key="' + escHtml(it.key) + '" ' + (_adv.admin ? '' : 'disabled ')
+        + 'type="' + (it.type === 'int' ? 'number' : 'text') + '" value="' + escHtml(val) + '"'
+        + (it.min != null ? ' min="' + Number(it.min) + '"' : '') + (it.max != null ? ' max="' + Number(it.max) + '"' : '')
+        + ' oninput="advEdit(this)" style="width:180px;padding:5px 8px;border:1px solid ' + (err ? '#f5222d' : (dirty ? '#1890ff' : '#d9d9d9')) + ';border-radius:6px">';
+      html += '<tr><td style="width:42%"><div><strong>' + escHtml(zh ? it.label : it.label_en) + '</strong>'
+        + (it.is_default ? '' : ' <span style="font-size:11px;color:#1890ff">●</span>') + '</div>'
+        + '<div class="ai-muted" style="font-size:12px"><code>' + escHtml(it.key) + '</code>' + escHtml(range) + '</div>'
+        + (it.help ? '<div class="ai-muted" style="font-size:12px">' + escHtml(it.help) + '</div>' : '')
+        + (it.stored_invalid ? '<div style="font-size:12px;color:#d48806">' + escHtml(t('advInvalidStored') + '（' + it.stored + '）') + '</div>' : '')
+        + '</td><td>' + input + ' ' + escHtml(it.unit || '')
+        + (err ? '<div style="font-size:12px;color:#f5222d">' + escHtml(err) + '</div>' : '')
+        + '<div class="ai-muted" style="font-size:12px">' + escHtml(t('advDefault') + '：' + (it.default === '' ? '—' : it.default)) + '</div>'
+        + '</td><td style="width:90px">' + (_adv.admin && !it.is_default
+          ? '<button class="btn btn-gray" style="padding:2px 8px" onclick="advResetOne(\'' + jsSq(it.key) + '\')">' + escHtml(t('advReset1')) + '</button>' : '')
+        + '</td></tr>';
+    });
+    html += '</tbody></table></div>';
+  });
+  box.innerHTML = html || '<div class="ai-muted">' + escHtml(t('advNoMatch')) + '</div>';
+  advUpdateBar();
+}
+function advEdit(el) {
+  var key = el.getAttribute('data-adv-key');
+  var it = (_adv.data.items || []).filter(function(x) { return x.key === key; })[0];
+  if (!it) return;
+  if (String(el.value).trim() === String(it.effective == null ? '' : it.effective)) delete _adv.edits[key];
+  else _adv.edits[key] = el.value;
+  var err = Object.prototype.hasOwnProperty.call(_adv.edits, key) ? advCheck(it, el.value) : '';
+  el.style.borderColor = err ? '#f5222d' : (Object.prototype.hasOwnProperty.call(_adv.edits, key) ? '#1890ff' : '#d9d9d9');
+  var tip = el.parentNode.querySelector('.adv-err');
+  if (!tip) { tip = document.createElement('div'); tip.className = 'adv-err'; tip.style.cssText = 'font-size:12px;color:#f5222d'; el.parentNode.insertBefore(tip, el.nextSibling ? el.nextSibling.nextSibling : null); }
+  tip.textContent = err;
+  advUpdateBar();
+}
+function advErrors() {
+  var bad = [];
+  (_adv.data && _adv.data.items || []).forEach(function(it) {
+    if (Object.prototype.hasOwnProperty.call(_adv.edits, it.key) && advCheck(it, _adv.edits[it.key])) bad.push(it.key);
+  });
+  return bad;
+}
+function advUpdateBar() {
+  var n = Object.keys(_adv.edits).length;
+  var d = document.getElementById('advDirty'), b = document.getElementById('advSaveBtn');
+  if (d) d.textContent = n ? tf('advDirtyN', n) : '';
+  if (b) b.disabled = !n || advErrors().length > 0;
+}
+function advDiscard() { _adv.edits = {}; advShow('', ''); advRender(); }
+function advApply(resp, msg) {
+  _adv.data = { groups: resp.groups, items: resp.items }; _adv.edits = {};
+  advRender(); advShow('', msg);
+  if (resp.items) resp.items.forEach(function(it) {   // 界面类设置同步到本机，刷新间隔/端点立即生效
+    if (it.key === 'ui.refresh_interval') try { localStorage.setItem('aims_refresh_interval', String(it.effective)); } catch (e) {}
+    if (it.key === 'ui.api_endpoint') try { localStorage.setItem('aims_api_endpoint', String(it.effective || '')); } catch (e) {}
+  });
+}
+function advErrText(e) {
+  if (e && e.httpStatus === 403) return t('advNeedAdmin');
+  return t('advSaveFailed') + ((e && e.message) || e);
+}
+function advSave() {
+  var n = Object.keys(_adv.edits).length;
+  if (!n) return advShow('', t('advNothing'));
+  if (advErrors().length) return;
+  var btn = document.getElementById('advSaveBtn'); if (btn) btn.disabled = true;
+  aimsFetch('/system/advanced', { method: 'PUT', body: JSON.stringify({ values: _adv.edits }), timeout: 20000 }).then(function(r) {
+    advApply(r, tf('advSaved', (r.changed || []).length));
+  }).catch(function(e) { advShow('critical', advErrText(e)); advUpdateBar(); });
+}
+function advReset(keys, ask) {
+  if (!confirm(ask)) return;
+  aimsFetch('/system/advanced/reset', { method: 'POST', body: JSON.stringify({ keys: keys }), timeout: 20000 }).then(function(r) {
+    advApply(r, tf('advResetDone', (r.reset || []).join(', ') || '—'));
+  }).catch(function(e) { advShow('critical', advErrText(e)); });
+}
+function advResetOne(key) { advReset([key], t('advConfirmReset1') + '\n' + key); }
+function advResetAll() { advReset([], t('advConfirmResetAll')); }
+function advExport() {
+  // 走 aimsFetch 拿不到二进制附件：直接带令牌 fetch，再生成下载链接
+  fetch(apiBase() + '/system/advanced/export', { headers: { 'Authorization': 'Bearer ' + (aimsTokens().access || '') } })
+    .then(function(r) { if (!r.ok) { var e = new Error('HTTP ' + r.status); e.httpStatus = r.status; throw e; } return r.blob(); })
+    .then(function(b) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(b);
+      a.download = 'aims-settings-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a); a.click(); setTimeout(function() { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }).catch(function(e) { advShow('critical', advErrText(e)); });
+}
+function advImport(input) {
+  var f = input.files && input.files[0];
+  input.value = '';
+  if (!f) return;
+  if (f.size > 1024 * 1024) return advShow('critical', t('advImportBad'));
+  var rd = new FileReader();
+  rd.onload = function() {
+    var body;
+    try { body = JSON.parse(rd.result); } catch (e) { return advShow('critical', t('advImportBad')); }
+    if (!body || body.format !== 'aims-settings' || typeof body.values !== 'object') return advShow('critical', t('advImportBad'));
+    aimsFetch('/system/advanced/import?dry_run=true', { method: 'POST', body: JSON.stringify(body), timeout: 20000 }).then(function(p) {
+      var errs = Object.keys(p.errors || {});
+      if (errs.length) return advShow('critical', t('advImportErr') + errs.map(function(k) { return k + '：' + p.errors[k]; }).join('；'));
+      if (!(p.would_change || []).length) return advShow('', t('advImportNone'));
+      if (!confirm(tf('advImportAsk', p.would_change.length, p.would_change.join(', ')))) return;
+      return aimsFetch('/system/advanced/import', { method: 'POST', body: JSON.stringify(body), timeout: 20000 }).then(function(r) {
+        advApply(r, tf('advSaved', (r.changed || []).length));
+      });
+    }).catch(function(e) { advShow('critical', advErrText(e)); });
+  };
+  rd.readAsText(f);
+}
+function advRetPreview() {
+  var box = document.getElementById('advRetBox');
+  var over = {};
+  Object.keys(_adv.edits).forEach(function(k) { if (/_retention_days$/.test(k)) over[k] = _adv.edits[k]; });
+  box.innerHTML = '<div class="ai-muted">' + escHtml(t('advLoading')) + '</div>';
+  aimsFetch('/system/advanced/retention/preview', { method: 'POST', body: JSON.stringify(over), timeout: 60000 }).then(function(r) {
+    var cols = t('advRetCols').split('|');
+    var rows = (r.items || []).map(function(x) {
+      var shorter = Object.prototype.hasOwnProperty.call(over, x.setting);
+      return '<tr><td>' + escHtml(x.table) + '<div class="ai-muted" style="font-size:12px"><code>' + escHtml(x.setting) + '</code></div></td>'
+        + '<td>' + Number(x.days) + (shorter ? ' <span style="color:#d48806;font-size:12px">' + escHtml(t('advRetShorter')) + '</span>' : '') + '</td>'
+        + '<td style="' + (x.rows_to_delete ? 'color:#f5222d;font-weight:600' : '') + '">' + Number(x.rows_to_delete) + '</td>'
+        + '<td>' + Number(x.rows_total) + '</td></tr>';
+    }).join('');
+    box.innerHTML = '<div class="table-wrap"><table><thead><tr>' + cols.map(function(c) { return '<th>' + escHtml(c) + '</th>'; }).join('')
+      + '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }).catch(function(e) { box.innerHTML = ''; advShow('critical', advErrText(e)); });
+}
+function advRetRun() {
+  if (Object.keys(_adv.edits).some(function(k) { return /_retention_days$/.test(k); })) return advShow('warning', t('advRetDirtyFirst'));
+  if (!confirm(t('advRetRunAsk'))) return;
+  aimsFetch('/system/advanced/retention/run?confirm=true', { method: 'POST', timeout: 300000 }).then(function(r) {
+    advShow('', tf('advRetDone', Number(r.total || 0)));
+    advRetPreview();
+  }).catch(function(e) { advShow('critical', advErrText(e)); });
+}
+window.addEventListener('beforeunload', function(ev) {
+  if (_adv && Object.keys(_adv.edits || {}).length) { ev.preventDefault(); ev.returnValue = t('advLeaveAsk'); return ev.returnValue; }
+});
+
+// ===== 系统设置 → 功能测试（补丁 1.0.14-p1）=====
+// 在页面里直接跑：用当前登录状态，不需要任何密码或后端设置；只发 GET，不改数据。
+// 接口清单是固定的（与各页面实际调用的一致），不依赖 /openapi.json（生产环境默认关闭）。
+var ST_ENDPOINTS = [
+  ['基础', '/auth/me'], ['基础', '/system/settings'], ['基础', '/system/advanced'],
+  ['仪表盘', '/dashboard/stats'], ['仪表盘', '/dashboard/health-overview'],
+  ['设备', '/devices?limit=20'], ['网关', '/gateways?limit=20'], ['通讯', '/communication/sync-status'],
+  ['报警', '/alarms?limit=20'], ['报警', '/alarms/stats'], ['报警', '/alarms/rules'], ['报警', '/alarms/shelves'],
+  ['报警', '/alarms/maintenance-windows'], ['数据', '/measurements/imports'], ['数据分析', '/analysis/datasets'],
+  ['AI', '/ai/models'], ['AI', '/ai/engine'], ['AI', '/ai/cores'], ['AI', '/ai/feedback/stats'],
+  ['知识库', '/knowledge/documents'], ['模板', '/templates/categories'], ['维护', '/maintenance/work-orders'],
+  ['维护', '/maintenance/spare-parts'], ['维护', '/maintenance/windows'], ['资产', '/assets'],
+  ['实验室', '/lab/samples'], ['实验室', '/lab/data-coverage'], ['标定', '/calibration/due'],
+  ['云数据', '/external/sources'], ['系统', '/system/components'], ['系统', '/system/users'],
+  ['系统', '/system/audit-logs?limit=5']
+];
+var _st = { running: false, stop: false, results: [], started: 0, token: null };
+function stCell(text, color) { return '<td' + (color ? ' style="color:' + color + '"' : '') + '>' + escHtml(text) + '</td>'; }
+function stRender() {
+  var tb = document.getElementById('stBody');
+  if (!tb) return;
+  if (!_st.results.length) { tb.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#999">' + escHtml(t('stEmpty')) + '</td></tr>'; return; }
+  tb.innerHTML = _st.results.map(function(r) {
+    var color = r.res === 'pass' ? '#52c41a' : (r.res === 'skip' ? '#999' : '#f5222d');
+    var label = r.res === 'pass' ? t('stPass') : (r.res === 'skip' ? t('stSkip') : t('stFail'));
+    return '<tr>' + stCell(r.cat) + stCell(r.name) + stCell(label, color) + stCell(r.detail) + '</tr>';
+  }).join('');
+}
+function stSummary(text, kind) {
+  var s = document.getElementById('stSummary');
+  if (s) s.innerHTML = text ? '<div class="alert-item ' + (kind === 'critical' ? 'alert-critical' : (kind === 'warning' ? 'alert-warning' : 'alert-normal')) + '">' + escHtml(text) + '</div>' : '';
+}
+function stAdd(cat, name, res, detail) { _st.results.push({ cat: cat, name: name, res: res, detail: detail || '' }); stRender(); }
+function stHealth() {
+  // /health 不在 /api/v1 前缀下：从 API 地址里去掉 /api/v1 再拼
+  var t0 = Date.now();
+  var base = apiBase().replace(/\/api\/v\d+$/, '');
+  return fetch(base + '/health', { cache: 'no-store' }).then(function(r) {
+    return { ok: r.ok, status: r.status, msg: r.ok ? '' : ('HTTP ' + r.status), ms: Date.now() - t0 };
+  }, function(e) { return { ok: false, msg: (e && e.message) || String(e), ms: Date.now() - t0 }; });
+}
+// 测试账号登录：令牌只放在内存里给本次测试用，不写 localStorage，不影响页面自己的登录状态。
+function stLogin() {
+  var u = (document.getElementById('stUser').value || '').trim() || 'admin';
+  var cred = { username: u };
+  cred['pass' + 'word'] = document.getElementById('stPw').value;
+  return fetch(apiBase() + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                           body: JSON.stringify(cred) })
+    .then(function(r) {
+      return r.json().catch(function() { return {}; }).then(function(b) {
+        if (r.ok && b.access_token) {
+          _st.token = b.access_token;
+          return { ok: true, user: u, mustChange: !!b.must_change_password };
+        }
+        return { ok: false, status: r.status, retry: parseInt(r.headers.get('Retry-After'), 10) || 0 };
+      });
+    }, function(e) { return { ok: false, msg: (e && e.message) || String(e) }; });
+}
+function stGet(path) {
+  if (!_st.token) return aimsFetch(path, { timeout: 15000 });
+  var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  var timer = ctl ? setTimeout(function() { ctl.abort(); }, 15000) : null;
+  return fetch(apiBase() + path, { headers: { 'Authorization': 'Bearer ' + _st.token }, signal: ctl ? ctl.signal : undefined })
+    .then(function(r) {
+      if (timer) clearTimeout(timer);
+      if (r.ok) return r;
+      return r.json().catch(function() { return {}; }).then(function(b) {
+        var e = new Error(typeof b.detail === 'string' ? b.detail : ('HTTP ' + r.status)); e.httpStatus = r.status; throw e;
+      });
+    });
+}
+function stTime(path) {
+  var t0 = (window.performance && performance.now) ? performance.now() : Date.now();
+  return stGet(path).then(function() {
+    return { ok: true, ms: Math.round(((window.performance && performance.now) ? performance.now() : Date.now()) - t0) };
+  }, function(e) {
+    return { ok: false, status: e && e.httpStatus, msg: (e && e.message) || String(e),
+             ms: Math.round(((window.performance && performance.now) ? performance.now() : Date.now()) - t0) };
+  });
+}
+function stStop() { if (_st.running) { _st.stop = true; stSummary(t('stStopped'), 'warning'); } }
+function stRun() {
+  if (_st.running) return;
+  var useSession = document.getElementById('stUseSession').checked;
+  if (useSession && !aimsLoggedIn()) { stSummary(t('stNeedLogin'), 'warning'); return; }
+  var doConn = document.getElementById('stConn').checked, doStab = document.getElementById('stStab').checked;
+  var conc = Math.max(1, Math.min(50, parseInt(document.getElementById('stConcN').value, 10) || 10));
+  var rounds = Math.max(1, Math.min(20, parseInt(document.getElementById('stRoundsN').value, 10) || 3));
+  _st = { running: true, stop: false, results: [], started: Date.now(), token: null };
+  var btn = document.getElementById('stRunBtn'); if (btn) btn.disabled = true;
+  stRender();
+  var okPaths = [];
+  var chain = stHealth().then(function(r) {     // /health 在 API 前缀之外
+    stAdd(t('stCatBase'), 'GET /health', r.ok ? 'pass' : 'fail', r.ok ? (r.ms + ' ms') : (r.status || r.msg));
+    if (useSession) return;
+    return stLogin().then(function(l) {
+      if (l.ok && l.mustChange) { _st.stop = true; stAdd(t('stCatBase'), t('stAcct'), 'fail', t('stMustChange')); return; }
+      if (l.ok) { stAdd(t('stCatBase'), t('stAcct'), 'pass', tf('stLoginOk', l.user)); return; }
+      _st.stop = true;
+      stAdd(t('stCatBase'), t('stAcct'), 'fail',
+            l.status === 429 ? tf('stLoginLocked', l.retry || 900) : (l.status === 401 ? t('stLoginBad') : ((l.status || '') + ' ' + (l.msg || ''))));
+    });
+  });
+  if (doConn) {
+    ST_ENDPOINTS.forEach(function(ep, i) {
+      chain = chain.then(function() {
+        if (_st.stop) return;
+        stSummary(tf('stRunning', i + 1, ST_ENDPOINTS.length));
+        return stTime(ep[1]).then(function(r) {
+          if (r.ok) { okPaths.push(ep[1]); stAdd(t('stCatConn'), ep[0] + ' GET ' + ep[1], 'pass', r.ms + ' ms' + (r.ms > 2000 ? '（偏慢）' : '')); }
+          else if (r.status === 403 || r.status === 404) stAdd(t('stCatConn'), ep[0] + ' GET ' + ep[1], 'skip', String(r.status) + ' ' + r.msg);
+          else stAdd(t('stCatConn'), ep[0] + ' GET ' + ep[1], 'fail', (r.status || '') + ' ' + r.msg);
+        });
+      });
+    });
+  }
+  if (doStab) {
+    chain = chain.then(function() {
+      if (_st.stop) return;
+      var targets = okPaths.length ? okPaths : ['/auth/me', '/dashboard/stats'];
+      var queue = [];
+      for (var k = 0; k < rounds; k++) targets.forEach(function(p) { queue.push(p); });
+      var lat = [], errs = 0, done = 0, total = queue.length, t0 = Date.now();
+      function worker() {
+        if (_st.stop || !queue.length) return Promise.resolve();
+        var p = queue.shift();
+        return stTime(p).then(function(r) {
+          done++; lat.push(r.ms); if (!r.ok && r.status !== 429) errs++;
+          if (done % 10 === 0) stSummary(tf('stRunning', done, total));
+          return worker();
+        });
+      }
+      var ws = [];
+      for (var w = 0; w < conc; w++) ws.push(worker());
+      return Promise.all(ws).then(function() {
+        if (!lat.length) return;
+        lat.sort(function(a, b) { return a - b; });
+        var q = function(x) { return lat[Math.min(lat.length - 1, Math.floor(lat.length * x))]; };
+        var rate = errs / lat.length, secs = (Date.now() - t0) / 1000;
+        stAdd(t('stCatStab'), tf('stRunning', lat.length, total).replace(/….*/, '') + ' ' + lat.length + ' req / ' + conc + ' 并发',
+              rate <= 0.01 ? 'pass' : 'fail', '错误率 ' + (rate * 100).toFixed(1) + '%，吞吐 ' + (lat.length / secs).toFixed(1) + ' req/s');
+        stAdd(t('stCatStab'), 'P50 / P95 / P99', q(0.95) <= 2000 ? 'pass' : 'fail', q(0.5) + ' / ' + q(0.95) + ' / ' + q(0.99) + ' ms');
+        return stHealth().then(function(r) {
+          stAdd(t('stCatStab'), '压测后 /health', r.ok ? 'pass' : 'fail', r.ok ? (r.ms + ' ms') : (r.status || r.msg));
+        });
+      });
+    });
+  }
+  chain.then(function() {
+    _st.running = false; if (btn) btn.disabled = false;
+    _st.token = null;                    // 测试令牌用完即丢
+    if (_st.stop) { stSummary(t('stStopped'), 'warning'); return; }
+    var p = 0, f = 0, s = 0;
+    _st.results.forEach(function(r) { if (r.res === 'pass') p++; else if (r.res === 'skip') s++; else f++; });
+    stSummary(tf('stDone', p, f, s, ((Date.now() - _st.started) / 1000).toFixed(1)), f ? 'critical' : '');
+  });
+}
+function stExport() {
+  if (!_st.results.length) { stSummary(t('stNothing'), 'warning'); return; }
+  var body = { tool: 'AIMS 页面功能测试', at: new Date().toISOString(), page: location.origin, results: _st.results };
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(body, null, 2)], { type: 'application/json' }));
+  a.download = 'aims-function-test-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.json';
+  document.body.appendChild(a); a.click(); setTimeout(function() { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+// ===== 系统设置 → 网络配置 / 网络检测工具（补丁 1.0.14-p1）=====
+var _net = { data: null };
+var NET_HELP = {
+  ALLOWED_HOSTS: 'aims.local,192.168.1.20（留空不限制）', CORS_ORIGINS: 'https://ui.example.com（留空不允许跨域）',
+  TRUSTED_PROXY_IPS: '127.0.0.1,10.0.0.0/8', HTTP_PROXY: 'http://10.0.0.1:8080', HTTPS_PROXY: 'http://10.0.0.1:8080',
+  NO_PROXY: '本机地址会自动加入'
+};
+function netShow(kind, text) {
+  var r = document.getElementById('netResult');
+  if (r) r.innerHTML = text ? '<div class="alert-item ' + (kind === 'critical' ? 'alert-critical' : (kind === 'warning' ? 'alert-warning' : 'alert-normal')) + '">' + escHtml(text) + '</div>' : '';
+}
+function netLoad() {
+  var box = document.getElementById('netBox');
+  if (!box) return;
+  if (!(_aimsUser && _aimsUser.is_superuser)) {
+    box.innerHTML = '<div class="alert-item alert-warning">' + escHtml(t('netNeedAdmin')) + '</div>';
+    document.getElementById('netAdminBar').style.display = 'none';
+    return;
+  }
+  box.innerHTML = '<div class="ai-muted">' + escHtml(t('advLoading')) + '</div>';
+  aimsFetch('/system/network', { timeout: 15000 }).then(function(d) {
+    _net.data = d; netRender();
+    document.getElementById('netAdminBar').style.display = '';
+    netShow(d.pending_restart && d.pending_restart.length ? 'warning' : '',
+            d.pending_restart && d.pending_restart.length ? tf('netPending', d.pending_restart.join(', ')) : '');
+  }).catch(function(e) { box.innerHTML = '<div class="alert-item alert-critical">' + escHtml(t('advLoadFailed') + ((e && e.message) || e)) + '</div>'; });
+}
+function netRender() {
+  var d = _net.data, box = document.getElementById('netBox');
+  if (!d || !box) return;
+  var v = d.values || {};
+  var row = function(key, input) {
+    return '<tr><td style="width:34%"><strong>' + escHtml(t('netF_' + key)) + '</strong><div class="ai-muted" style="font-size:12px"><code>' + escHtml(key) + '</code>'
+      + ((d.pending_restart || []).indexOf(key) >= 0 ? ' <span style="color:#d48806">●</span>' : '') + '</div></td><td>' + input + '</td></tr>';
+  };
+  var txt = function(key) {
+    return '<input type="text" data-net-key="' + escHtml(key) + '" value="' + escHtml(v[key] || '') + '" placeholder="' + escHtml(NET_HELP[key] || '')
+      + '" style="width:100%;max-width:420px;padding:6px 8px;border:1px solid #d9d9d9;border-radius:6px">';
+  };
+  var hostSel = '<select data-net-key="HOST" style="padding:6px 8px;border:1px solid #d9d9d9;border-radius:6px">'
+    + '<option value="127.0.0.1"' + (v.HOST !== '0.0.0.0' ? ' selected' : '') + '>' + escHtml(t('netHostLocal')) + '</option>'
+    + '<option value="0.0.0.0"' + (v.HOST === '0.0.0.0' ? ' selected' : '') + '>' + escHtml(t('netHostLan')) + '</option></select>';
+  var portIn = '<input type="number" min="1024" max="65535" data-net-key="PORT" value="' + escHtml(v.PORT || '8000') + '" style="width:120px;padding:6px 8px;border:1px solid #d9d9d9;border-radius:6px">';
+  box.innerHTML = '<div class="table-wrap"><table><tbody>'
+    + row('HOST', hostSel) + row('PORT', portIn)
+    + ['ALLOWED_HOSTS', 'CORS_ORIGINS', 'TRUSTED_PROXY_IPS', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'].map(function(k) { return row(k, txt(k)); }).join('')
+    + '</tbody></table></div>'
+    + '<div class="ai-muted" style="font-size:12px;margin-top:6px">' + escHtml(t('netAccess') + '：' + (d.access_urls || []).join('  ')) + '</div>'
+    + (d.env_file ? '<div class="ai-muted" style="font-size:12px">' + escHtml(t('netFile') + '：' + d.env_file) + '</div>' : '');
+}
+function netCollect() {
+  var out = {}, v = (_net.data && _net.data.values) || {};
+  document.querySelectorAll('#netBox [data-net-key]').forEach(function(el) {
+    var k = el.getAttribute('data-net-key'), val = String(el.value || '').trim();
+    if (val !== String(v[k] || '')) out[k] = val;
+  });
+  return out;
+}
+function netSave() {
+  var vals = netCollect();
+  if (!Object.keys(vals).length) return netShow('', t('netNothing'));
+  var lan = vals.HOST === '0.0.0.0' && (_net.data.values || {}).HOST !== '0.0.0.0';
+  if (lan && !confirm(t('netLanAsk'))) return;
+  aimsFetch('/system/network', { method: 'PUT', body: JSON.stringify({ values: vals, confirm_lan: lan }), timeout: 20000 }).then(function(r) {
+    _net.data = r; netRender();
+    netShow('warning', tf('netSaved', (r.changed || []).length));
+  }).catch(function(e) {
+    var errs = null;
+    try { errs = JSON.parse(e.message).errors; } catch (x) {}
+    netShow('critical', t('advSaveFailed') + ((e && e.message) || e));
+  });
+}
+function ntRender(title, rows) {
+  var o = document.getElementById('ntOut');
+  if (!o) return;
+  o.innerHTML = '<h4 style="margin:8px 0">' + escHtml(title) + '</h4><div class="table-wrap"><table><tbody>' + rows.map(function(r) {
+    var c = r[1] === 'ok' ? '#52c41a' : (r[1] === 'warn' ? '#d48806' : '#f5222d');
+    var mark = r[1] === 'ok' ? '✔' : (r[1] === 'warn' ? '⚠' : '✘');
+    return '<tr><td style="width:30%">' + escHtml(r[0]) + '</td><td style="color:' + c + ';width:40px">' + escHtml(mark) + '</td><td>' + escHtml(r[2]) + '</td></tr>';
+  }).join('') + '</tbody></table></div>';
+}
+function ntBusy() { var o = document.getElementById('ntOut'); if (o) o.innerHTML = '<div class="ai-muted">' + escHtml(t('ntRunning')) + '</div>'; }
+function ntErr(e) { var o = document.getElementById('ntOut'); if (o) o.innerHTML = '<div class="alert-item alert-critical">' + escHtml((e && e.httpStatus === 403) ? t('netNeedAdmin') : ((e && e.message) || String(e))) + '</div>'; }
+function netDiagnose(withTarget) {
+  var body = { values: netCollect() };
+  if (withTarget) body.target = (document.getElementById('ntTarget').value || '').trim();
+  ntBusy();
+  aimsFetch('/system/network/test', { method: 'POST', body: JSON.stringify(body), timeout: 30000 }).then(function(r) {
+    ntRender(t('ntDiag'), (r.checks || []).map(function(c) { return [c.name, c.status, c.detail]; }));
+  }).catch(ntErr);
+}
+function netGateways() {
+  ntBusy();
+  aimsFetch('/system/network/gateways', { method: 'POST', body: '{}', timeout: 60000 }).then(function(r) {
+    if (!r.total) return ntRender(t('ntGw'), [[t('ntNoGw'), 'warn', '']]);
+    ntRender(tf('ntGwSum', r.reachable, r.total), (r.results || []).map(function(g) {
+      return [g.code + ' ' + (g.name || ''), g.ok ? 'ok' : 'fail', (g.host || g.ip_address || '-') + (g.port ? ':' + g.port : '') + '  ' + (g.protocol || '') + '  ' + g.detail];
+    }));
+  }).catch(ntErr);
+}
+function netDns() {
+  var n = (document.getElementById('ntDnsName').value || '').trim() || 'github.com';
+  ntBusy();
+  aimsFetch('/system/network/dns', { method: 'POST', body: JSON.stringify({ name: n }), timeout: 15000 }).then(function(r) {
+    ntRender(t('ntDns'), (r.results || []).map(function(x) {
+      return [x.name, x.ok ? 'ok' : 'fail', x.ok ? x.addresses.map(function(a, i) { return a + '（' + (x.kinds || [])[i] + '）'; }).join(', ') + '  ' + x.ms + ' ms' : x.error];
+    }));
+  }).catch(ntErr);
+}
+
+// ===== 系统设置 → 安全检测（补丁 1.0.14-p1）=====
+var _sec = { data: null };
+function secRender() {
+  var box = document.getElementById('secBox'), sum = document.getElementById('secSummary');
+  if (!box) return;
+  var d = _sec.data;
+  if (!d) { box.innerHTML = '<div class="ai-muted">' + escHtml(t('secNotRun')) + '</div>'; if (sum) sum.innerHTML = ''; return; }
+  var cls = d.fail ? 'alert-critical' : (d.warn ? 'alert-warning' : 'alert-normal');
+  sum.innerHTML = '<div class="alert-item ' + cls + '" style="margin-bottom:10px">' + escHtml(tf('secScore', d.score, d.fail, d.warn, d.ok)) + '</div>';
+  var only = document.getElementById('secOnlyIssues').checked;
+  var order = { fail: 0, warn: 1, ok: 2 };
+  var items = (d.items || []).filter(function(i) { return !only || i.status !== 'ok'; })
+    .sort(function(a, b) { return order[a.status] - order[b.status]; });
+  if (!items.length) { box.innerHTML = '<div class="ai-muted">' + escHtml(t('secAllGood')) + '</div>'; return; }
+  box.innerHTML = '<div class="table-wrap"><table><tbody>' + items.map(function(i) {
+    var c = i.status === 'ok' ? '#52c41a' : (i.status === 'warn' ? '#d48806' : '#f5222d');
+    var mark = i.status === 'ok' ? '✔' : (i.status === 'warn' ? '⚠' : '✘');
+    return '<tr><td style="width:40px;color:' + c + '">' + escHtml(mark) + '</td>'
+      + '<td style="width:26%"><strong>' + escHtml(i.name) + '</strong><div class="ai-muted" style="font-size:12px">' + escHtml(i.category) + '</div></td>'
+      + '<td>' + escHtml(i.detail)
+      + (i.risk ? '<div style="font-size:12px;color:#a8071a">' + escHtml(t('secRisk') + '：' + i.risk) + '</div>' : '')
+      + (i.fix ? '<div style="font-size:12px;color:#1890ff">' + escHtml(t('secFix') + '：' + i.fix) + '</div>' : '')
+      + '</td></tr>';
+  }).join('') + '</tbody></table></div>';
+}
+function secRun() {
+  var box = document.getElementById('secBox');
+  if (!(_aimsUser && _aimsUser.is_superuser)) { box.innerHTML = '<div class="alert-item alert-warning">' + escHtml(t('secNeedAdmin')) + '</div>'; return; }
+  var btn = document.getElementById('secRunBtn'); if (btn) btn.disabled = true;
+  box.innerHTML = '<div class="ai-muted">' + escHtml(t('ntRunning')) + '</div>';
+  aimsFetch('/system/security-check', { method: 'POST', body: '{}', timeout: 60000 }).then(function(d) {
+    _sec.data = d; secRender();
+  }).catch(function(e) {
+    box.innerHTML = '<div class="alert-item alert-critical">' + escHtml((e && e.httpStatus === 403) ? t('secNeedAdmin') : ((e && e.message) || String(e))) + '</div>';
+  }).then(function() { if (btn) btn.disabled = false; });
+}
+function secExport() {
+  if (!_sec.data) return secRender();
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(_sec.data, null, 2)], { type: 'application/json' }));
+  a.download = 'aims-security-check-' + new Date().toISOString().slice(0, 10) + '.json';
+  document.body.appendChild(a); a.click(); setTimeout(function() { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
 // ===== Data Analysis Page =====

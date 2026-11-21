@@ -377,4 +377,4 @@ def _write_report(layout: Layout, report: dict) -> None:
         path = layout.logs_dir / "provision.json"
         path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     except Exception:  # noqa: BLE001
-        pass
+        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)

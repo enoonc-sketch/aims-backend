@@ -515,7 +515,7 @@ def models_status(db: Session = Depends(get_db)):
 
 @router.get("/models/recommend", response_model=ModelRecommendResponse)
 def models_recommend(
-    prefer: str = Query("small", pattern="^(small|quality)$"),
+    prefer: str = Query("small", pattern="^(small|quality|minimal)$"),
     lang: str = Query("zh", pattern="^(zh|en)$"),
     max_params_b: float = Query(4.0, gt=0, le=70),
     diversify: bool = Query(True),

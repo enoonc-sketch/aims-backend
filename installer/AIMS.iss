@@ -116,6 +116,8 @@ Source: "..\cores\*"; DestDir: "{app}\cores"; Flags: ignoreversion recursesubdir
 Source: "..\cores\models\*.gguf"; DestDir: "{app}\cores\models"; Flags: ignoreversion skipifsourcedoesntexist
 ; ---- 内置 PostgreSQL（含 pgvector / pg_trgm 扩展）----
 Source: "..\vendor\pgsql\*"; DestDir: "{app}\pgsql"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+; ---- 内置模型引擎（补丁 1.0.14-p1；构建时 -BundleEngine 才有，没有就跳过）----
+Source: "..\vendor\engines\bundled\*"; DestDir: "{app}\engines\bundled"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 ; ---- 运维脚本与文档 ----
 Source: "..\tools\*.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 ; 无窗口包装器（VBS）：快捷方式经它启动 PowerShell，避免控制台闪窗
@@ -143,8 +145,13 @@ Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\AIMS"; Filename: "
 [Run]
 ; 1) 停止可能残留的旧进程（覆盖升级场景），避免"文件正在使用"
 Filename: "{app}\tools\Stop-Aims.ps1"; Parameters: "-Quiet"; Flags: runhidden waituntilterminated skipifdoesntexist; StatusMsg: "正在停止正在运行的 AIMS……"
+; 1.5) 安装前环境检查（补丁 1.0.14-p1）：只读，结果在 CurStepChanged 里裁决
+Filename: "{app}\{#BackendExe}"; Parameters: "deploy --root ""{app}"" precheck --api-port {code:GetApiPort} --json ""{commonappdata}\AIMS\Logs\precheck.json"""; Flags: runhidden waituntilterminated; StatusMsg: "正在检查安装环境……"
 ; 2) 初始化/升级本地部署（数据库、表结构、扩展、模型、首次备份）
 Filename: "{app}\{#BackendExe}"; Parameters: "deploy --root ""{app}"" provision --mode {code:GetPgMode} --json ""{commonappdata}\AIMS\Logs\install-report.json"""; Flags: runhidden waituntilterminated; StatusMsg: "正在初始化本地数据库与 AI 引擎（约 1-3 分钟）……"
+; 2.5) 部署内置模型引擎（补丁 1.0.14-p1）：逐文件校验后复制到数据目录 Models\engines；
+;      安装包没内置引擎时命令直接返回 0，不影响安装
+Filename: "{app}\{#BackendExe}"; Parameters: "deploy --root ""{app}"" engine install-bundled"; Flags: runhidden waituntilterminated; StatusMsg: "正在部署内置模型引擎……"
 ; 3) 安装后健康检查：不通过就不许"完成"
 Filename: "{app}\{#BackendExe}"; Parameters: "deploy --root ""{app}"" doctor --api-port {code:GetApiPort} --json ""{commonappdata}\AIMS\Logs\post-install-doctor.json"""; Flags: runhidden waituntilterminated; StatusMsg: "正在执行安装后健康检查……"
 ; 4) 启动（以登录用户身份，避免数据文件变成管理员所有）
@@ -163,6 +170,7 @@ Type: filesandordirs; Name: "{app}\AIMS-Backend"
 Type: filesandordirs; Name: "{app}\cores"
 Type: filesandordirs; Name: "{app}\pgsql"
 Type: filesandordirs; Name: "{app}\rollback"
+Type: filesandordirs; Name: "{app}\engines"
 Type: files; Name: "{app}\frontend.html"
 Type: filesandordirs; Name: "{app}\__pycache__"
 
@@ -449,12 +457,21 @@ var
   Code: Integer;
   Report: String;
   Msg: String;
+  PrecheckJson: AnsiString;
 begin
   if CurStep = ssPostInstall then
   begin
     { provision / doctor 已在 [Run] 里跑过；这里只读结果做最终裁决。
       Inno 的 [Run] 不因非 0 退出码中断安装，所以必须自己判断——这正是
       "不允许用假成功状态代替真实健康检查"的落点。 }
+    { 补丁 1.0.14-p1：安装前检查有 fail 项时明确告诉用户是哪一项 }
+    if LoadStringFromFile(ExpandConstant('{commonappdata}\AIMS\Logs\precheck.json'), PrecheckJson) then
+    begin
+      if Pos('"ok": false', PrecheckJson) > 0 then
+        MsgBox('安装前检查发现问题，系统可能无法正常运行。' + #13#10 +
+               '详见：' + ExpandConstant('{commonappdata}\AIMS\Logs\precheck.json') + #13#10#13#10 +
+               '常见原因：磁盘空间不足、端口被其他程序占用、数据目录不可写。', mbError, MB_OK);
+    end;
     Report := ExpandConstant('{commonappdata}\AIMS\Logs\post-install-doctor.json');
     if not FileExists(Report) then
     begin
@@ -509,10 +526,11 @@ begin
   end;
   { 默认"保留"：这是数据安全的默认值，删除是不可逆操作 }
   if MsgBox('是否同时删除本机保存的业务数据？' + #13#10#13#10 +
-            '数据目录：' + DataRoot + #13#10 +
+            '数据目录：' + ExpandConstant(DataRoot) + #13#10 +
             '（数据库、模型、配置、日志、上传文件、备份）' + #13#10#13#10 +
             '点击"否"= 保留数据（下次安装可直接继续使用，推荐）' + #13#10 +
-            '点击"是"= 彻底删除全部数据（不可恢复，请先自行备份）',
+            '点击"是"= 彻底删除全部数据（删除前会自动做一份最终备份到' + #13#10 +
+            '          公用文档\AIMS-卸载备份，备份失败则不删除）',
             mbConfirmation, MB_YESNO) = IDYES then
   begin
     if MsgBox('最后一次确认：删除后无法恢复。' + #13#10 + '确定要删除全部数据吗？',
@@ -534,8 +552,17 @@ begin
     if PurgeData then Params := Params + ' --purge --yes';
     Code := RunLogged(ExpandConstant('{app}\{#BackendExe}'), Params, ExpandConstant('{app}'));
     Log('deploy uninstall exit=' + IntToStr(Code));
+    { 补丁 1.0.14-p1：删数据前的最终备份失败时 deploy 返回 4 并且不删数据——此时不能再 DelTree }
+    if PurgeData and (Code <> 0) then
+    begin
+      PurgeData := False;
+      MsgBox('删除数据前的最终备份失败，为安全起见本次没有删除数据。' + #13#10 +
+             '程序仍会被卸载，数据保留在：' + ExpandConstant(DataRoot) + #13#10 +
+             '详情见该目录下 Logs\provision.log。', mbError, MB_OK);
+    end;
     { 计划任务与开机启动项一律清掉（属于"程序"范畴，不是用户数据） }
     RunLogged('schtasks.exe', '/Delete /TN "AIMS Backup" /F', '');
+    RunLogged('schtasks.exe', '/Delete /TN "AIMS Autostart" /F', '');
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'AIMS');
     RegDeleteKeyIfEmpty(HKLM, 'Software\AIMS');
   end;
@@ -543,11 +570,12 @@ begin
   begin
     if PurgeData then
     begin
-      DelTree(DataRoot, True, True, True);
-      MsgBox('已删除全部数据。', mbInformation, MB_OK);
+      DelTree(ExpandConstant(DataRoot), True, True, True);
+      MsgBox('已删除全部数据。' + #13#10 + '最终备份保存在：' + ExpandConstant('{commondocs}\AIMS-卸载备份'),
+             mbInformation, MB_OK);
     end
-    else if DirExists(DataRoot) then
-      MsgBox('程序已卸载，数据已保留：' + #13#10 + DataRoot + #13#10#13#10 +
+    else if DirExists(ExpandConstant(DataRoot)) then
+      MsgBox('程序已卸载，数据已保留：' + #13#10 + ExpandConstant(DataRoot) + #13#10#13#10 +
              '如需彻底清理，请手动删除该目录。', mbInformation, MB_OK);
   end;
 end;

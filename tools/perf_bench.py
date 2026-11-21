@@ -171,7 +171,7 @@ def import_bench(client: httpx.Client, headers: dict[str, str], rows: int,
     try:
         body = r.json()
     except Exception:  # noqa: BLE001
-        pass
+        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
     # 宽表 1 行 CSV 会展开成 N 条读数（每个测点一条），吞吐必须按"读数"算，
     # 否则会把 6 万条读数说成 2 万行，凭空少算 3 倍。
     inserted = body.get("rows_inserted") or body.get("imported") or body.get("inserted")

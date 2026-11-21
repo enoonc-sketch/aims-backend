@@ -269,7 +269,7 @@ def warmup(layout: Layout | None = None, *, kind: str = "embedding") -> dict[str
     try:
         active = json.loads(registry_path(layout).read_text(encoding="utf-8"))
     except Exception:
-        pass
+        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
     core_id = active.get(f"active_{kind}")
     entry = next((m for m in bundled_models(layout) if m["id"] == core_id), None)
     if entry is None:

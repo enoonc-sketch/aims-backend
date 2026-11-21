@@ -122,6 +122,12 @@ async def lifespan(app: FastAPI):
             raise  # security-relevant startup failure (e.g. weak bootstrap password): do not run
         except Exception as e:
             logger.exception("Database auto-init failed: %s", e)
+    if settings.test_admin_active:      # 补丁 1.0.14-p1：测试环境默认账号 admin / admin
+        try:
+            from app.services.test_admin import ensure_test_admin
+            ensure_test_admin()
+        except Exception:  # noqa: BLE001
+            logger.exception("could not ensure test admin account")
     try:
         from app.services.external_scheduler import (
             init_all_jobs,

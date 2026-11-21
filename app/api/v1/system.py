@@ -308,6 +308,14 @@ def upsert_setting(
     db: Session = Depends(get_db),
     actor: User = Depends(get_current_superuser),
 ):
+    # 补丁 1.0.14-p1：已登记的设置项按类型/范围校验并规范化，不再把非法值存进去
+    from app.services import settings_registry as _reg
+
+    if payload.value is not None:
+        try:
+            payload.value = _reg.validate(key, payload.value)
+        except _reg.SettingError as e:
+            raise HTTPException(status_code=422, detail=f"设置值不合法：{e.msg}")
     row = db.scalar(select(SystemSetting).where(SystemSetting.key == key))
     if row is None:
         row = SystemSetting(key=key, value=payload.value, description=payload.description)
@@ -321,8 +329,325 @@ def upsert_setting(
                  detail={"key": key},  # values are not logged: settings may hold sensitive data
                  ip_address=request.client.host if request.client else None)
     db.commit()
+    _reg.invalidate()
     db.refresh(row)
     return row
+
+
+# ---------- Advanced settings（补丁 1.0.14-p1）----------
+# 带类型/范围/默认值的设置项（见 app/services/settings_registry.py）。读：所有登录用户；
+# 写、导入、恢复默认、执行清理：超级管理员。批量写在一个事务里，任一项不合法则整批不写。
+def _adv_snapshot(db: Session) -> dict:
+    from app.services import settings_registry as _reg
+
+    rows = {r.key: r for r in db.scalars(select(SystemSetting).where(
+        SystemSetting.key.in_(list(_reg.REGISTRY)))).all()}
+    items = []
+    for d in _reg.REGISTRY.values():
+        r = rows.get(d.key)
+        stored = r.value if r else None
+        eff = d.effective(stored)
+        invalid = stored not in (None, "") and _safe_invalid(d, stored)
+        items.append({
+            "key": d.key, "group": d.group, "label": d.label, "label_en": d.label_en,
+            "type": d.type, "default": d.default, "min": d.min, "max": d.max, "unit": d.unit,
+            "help": d.help, "consumer": d.consumer, "restart_required": d.restart_required,
+            "stored": stored, "effective": eff, "is_default": r is None or stored in (None, ""),
+            "stored_invalid": bool(invalid),
+            "updated_at": r.updated_at.isoformat() if r is not None and r.updated_at else None,
+        })
+    return {"groups": [{"id": k, "label": v[0], "label_en": v[1]} for k, v in _reg.GROUPS.items()],
+            "items": items}
+
+
+def _safe_invalid(d, stored) -> bool:
+    from app.services import settings_registry as _reg
+    try:
+        d.parse(stored)
+        return False
+    except _reg.SettingError:
+        return True
+
+
+def _adv_apply(db: Session, values: dict, actor: User, request: Request, action: str) -> dict:
+    from app.services import settings_registry as _reg
+
+    ok, errors, ignored = _reg.validate_many(values)
+    if errors:
+        raise HTTPException(status_code=422, detail={"message": "存在不合法的设置值，整批未保存", "errors": errors})
+    existing = {r.key: r for r in db.scalars(select(SystemSetting).where(SystemSetting.key.in_(list(ok)))).all()}
+    changes = {}
+    now = datetime.now(timezone.utc)
+    for k, v in ok.items():
+        r = existing.get(k)
+        old = r.value if r else None
+        if old == v:
+            continue
+        if r is None:
+            db.add(SystemSetting(key=k, value=v, description=_reg.REGISTRY[k].label))
+        else:
+            r.value = v
+            r.updated_at = now
+        changes[k] = {"old": old, "new": v}
+    if changes:
+        # 登记项都不含敏感内容，审计里记新旧值，方便追溯"谁把保留期改短了"
+        record_audit(db, user_id=actor.id, action=action, entity="system_settings",
+                     entity_id=",".join(sorted(changes))[:50], detail={"changes": changes},
+                     ip_address=request.client.host if request.client else None)
+    db.commit()
+    return {"changed": sorted(changes), "unchanged": sorted(set(ok) - set(changes)),
+            "ignored": sorted(ignored), **_after_write(db)}
+
+
+def _after_write(db: Session) -> dict:
+    from app.services import settings_registry as _reg
+    _reg.invalidate()   # 运行时参数立即生效（本进程）
+    return _adv_snapshot(db)
+
+
+@router.get("/advanced")
+def get_advanced_settings(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    return _adv_snapshot(db)
+
+
+@router.put("/advanced")
+def put_advanced_settings(payload: dict, request: Request, db: Session = Depends(get_db),
+                          actor: User = Depends(get_current_superuser)):
+    values = payload.get("values") if isinstance(payload.get("values"), dict) else payload
+    if not isinstance(values, dict) or len(values) > 200:
+        raise HTTPException(status_code=422, detail="请求体应为 {key: value} 或 {values: {key: value}}")
+    return _adv_apply(db, values, actor, request, "SETTINGS_ADVANCED_UPDATE")
+
+
+@router.post("/advanced/reset")
+def reset_advanced_settings(payload: dict, request: Request, db: Session = Depends(get_db),
+                            actor: User = Depends(get_current_superuser)):
+    """恢复默认值：删除对应行（消费方读不到行即用默认值）。keys 为空 = 全部登记项。"""
+    from app.services import settings_registry as _reg
+
+    keys = payload.get("keys") or list(_reg.REGISTRY)
+    unknown = [k for k in keys if k not in _reg.REGISTRY]
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"未登记的设置项：{unknown}")
+    rows = db.scalars(select(SystemSetting).where(SystemSetting.key.in_(keys))).all()
+    removed = {r.key: r.value for r in rows}
+    for r in rows:
+        db.delete(r)
+    if removed:
+        record_audit(db, user_id=actor.id, action="SETTINGS_ADVANCED_RESET", entity="system_settings",
+                     entity_id=",".join(sorted(removed))[:50], detail={"removed": removed},
+                     ip_address=request.client.host if request.client else None)
+    db.commit()
+    return {"reset": sorted(removed), **_after_write(db)}
+
+
+@router.get("/advanced/export")
+def export_advanced_settings(db: Session = Depends(get_db), _: User = Depends(get_current_superuser)):
+    """导出全部登记项的生效值（含默认值），可在另一台 AIMS 上导入。"""
+    from app.services import settings_registry as _reg
+    import json as _json
+
+    from app.deploy import APP_VERSION
+
+    snap = _adv_snapshot(db)
+    body = {"format": "aims-settings", "version": 1, "app_version": APP_VERSION,
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "values": {i["key"]: i["effective"] for i in snap["items"]}}
+    return Response(content=_json.dumps(body, ensure_ascii=False, indent=2),
+                    media_type="application/json",
+                    headers={"Content-Disposition": 'attachment; filename="aims-settings.json"'})
+
+
+@router.post("/advanced/import")
+def import_advanced_settings(payload: dict, request: Request, db: Session = Depends(get_db),
+                             actor: User = Depends(get_current_superuser),
+                             dry_run: bool = Query(False)):
+    if payload.get("format") != "aims-settings" or not isinstance(payload.get("values"), dict):
+        raise HTTPException(status_code=422, detail="不是 AIMS 设置导出文件（format 应为 aims-settings）")
+    if dry_run:
+        from app.services import settings_registry as _reg
+        ok, errors, ignored = _reg.validate_many(payload["values"])
+        cur = {i["key"]: i["stored"] for i in _adv_snapshot(db)["items"]}
+        return {"dry_run": True, "errors": errors, "ignored": ignored,
+                "would_change": sorted(k for k, v in ok.items() if cur.get(k) != v)}
+    return _adv_apply(db, payload["values"], actor, request, "SETTINGS_ADVANCED_IMPORT")
+
+
+@router.post("/advanced/retention/preview")
+def retention_preview(payload: dict | None = None, db: Session = Depends(get_db),
+                      _: User = Depends(get_current_superuser)):
+    """只统计不删除。payload 可带拟修改的保留天数 {key: days}，预览改短后的后果。"""
+    from app.services import settings_registry as _reg
+    from app.services.retention import preview_retention  # noqa: F401
+
+    overrides = {}
+    if payload:
+        ok, errors, _ign = _reg.validate_many({k: v for k, v in payload.items() if k.endswith("_retention_days")})
+        if errors:
+            raise HTTPException(status_code=422, detail={"errors": errors})
+        overrides = {k: int(v) for k, v in ok.items()}
+    return {"items": preview_retention(db, overrides=overrides)}
+
+
+@router.post("/advanced/retention/run")
+def retention_run(request: Request, confirm: bool = Query(False), db: Session = Depends(get_db),
+                  actor: User = Depends(get_current_superuser)):
+    """立即按当前保留天数执行一次清理（与每日任务相同）。必须带 ?confirm=true。"""
+    if not confirm:
+        raise HTTPException(status_code=400, detail="立即清理会永久删除数据：请带 ?confirm=true 重新请求")
+    from app.services.retention import run_retention
+
+    result = run_retention(db)
+    record_audit(db, user_id=actor.id, action="RETENTION_RUN_MANUAL", entity="system_settings",
+                 detail={"deleted": result}, ip_address=request.client.host if request.client else None)
+    db.commit()
+    return {"deleted": result, "total": sum(result.values())}
+
+
+# ---------- 系统安全检测（补丁 1.0.14-p1）----------
+@router.post("/security-check")
+def run_security_check(request: Request, db: Session = Depends(get_db),
+                       actor: User = Depends(get_current_superuser)):
+    """在服务内部检查当前安全状态（只读）。仅超管；每次检测记审计（只记分数与失败项名称）。"""
+    from app.services import security_check
+
+    result = security_check.run(db)
+    record_audit(db, user_id=actor.id, action="SECURITY_CHECK", entity="system",
+                 detail={"score": result["score"], "fail": [i["name"] for i in result["items"] if i["status"] == "fail"]},
+                 ip_address=request.client.host if request.client else None)
+    db.commit()
+    return result
+
+
+# ---------- 网络配置（补丁 1.0.14-p1）----------
+# 写在 aims.env、重启后生效；读写都只给超级管理员（含监听地址、代理等部署信息）。
+def _net_running() -> dict:
+    import os as _os
+    from app.core.config import settings as _s
+
+    return {"HOST": _os.environ.get("HOST", "127.0.0.1"), "PORT": _os.environ.get("PORT", "8000"),
+            "ALLOWED_HOSTS": _s.ALLOWED_HOSTS or "", "CORS_ORIGINS": _s.CORS_ORIGINS or "",
+            "TRUSTED_PROXY_IPS": _s.TRUSTED_PROXY_IPS or "",
+            "HTTP_PROXY": _os.environ.get("HTTP_PROXY", _os.environ.get("http_proxy", "")),
+            "HTTPS_PROXY": _os.environ.get("HTTPS_PROXY", _os.environ.get("https_proxy", "")),
+            "NO_PROXY": _os.environ.get("NO_PROXY", _os.environ.get("no_proxy", ""))}
+
+
+@router.get("/network")
+def get_network_config(_: User = Depends(get_current_superuser)):
+    from app.services import network_config as nc
+
+    return nc.snapshot(_net_running())
+
+
+@router.put("/network")
+def put_network_config(payload: dict, request: Request, db: Session = Depends(get_db),
+                       actor: User = Depends(get_current_superuser)):
+    from app.services import network_config as nc
+
+    values = payload.get("values") if isinstance(payload.get("values"), dict) else None
+    if not values:
+        raise HTTPException(status_code=422, detail="请求体应为 {values: {...}, confirm_lan: bool}")
+    try:
+        current = nc.read_file_values()
+    except Exception:  # noqa: BLE001
+        current = {}
+    try:
+        clean = nc.normalize(values, current={**nc.DEFAULTS, **current},
+                             test_admin=bool(getattr(settings_mod(), "TEST_ADMIN_DEFAULT", False)),
+                             confirm_lan=bool(payload.get("confirm_lan")))
+    except nc.NetworkConfigError as e:
+        raise HTTPException(status_code=422, detail={"message": "网络配置不合法，未保存", "errors": e.errors})
+    changes = {k: {"old": current.get(k, nc.DEFAULTS[k]), "new": v} for k, v in clean.items()
+               if str(current.get(k, nc.DEFAULTS[k])) != v}
+    if changes:
+        try:
+            nc.write_values({k: c["new"] for k, c in changes.items()})
+        except PermissionError:
+            raise HTTPException(status_code=500, detail="没有权限写配置文件 aims.env：请以管理员身份运行 tools\\Edit-AimsConfig.ps1，"
+                                                       "或让后端以执行安装的同一账号运行")
+        record_audit(db, user_id=actor.id, action="NETWORK_CONFIG_UPDATE", entity="aims.env",
+                     entity_id=",".join(sorted(changes))[:50], detail={"changes": changes},
+                     ip_address=request.client.host if request.client else None)
+        db.commit()
+    snap = nc.snapshot(_net_running())
+    return {"changed": sorted(changes), "restart_required": bool(snap["pending_restart"]), **snap}
+
+
+@router.post("/network/test")
+def test_network(payload: dict | None = None, request: Request = None, db: Session = Depends(get_db),
+                 actor: User = Depends(get_current_superuser)):
+    """网络诊断：本机端口、网卡、DNS、代理可达；可选 target=主机:端口（只做 TCP 握手）。
+    target 走与通讯测试同一套校验：已登记的网关/TAG 地址、本机、公网地址才允许，防止被当成内网端口扫描器。"""
+    from app.services import network_config as nc
+    from app.services.ssrf_guard import SSRFError, check_probe_target
+
+    payload = payload or {}
+    vals = {**nc.DEFAULTS, **_safe_file_values(nc)}
+    vals.update({k: v for k, v in (payload.get("values") or {}).items() if k in nc.KEYS and isinstance(v, str)})
+    proxies = {urlparse_host(vals.get("HTTP_PROXY")), urlparse_host(vals.get("HTTPS_PROXY"))} - {None}
+
+    def allowed(host: str, port: int) -> str:
+        if host in proxies:
+            return host
+        try:
+            return check_probe_target(db, host, port)
+        except SSRFError as e:
+            raise ValueError(str(e))
+    checks = nc.diagnose(vals, target=payload.get("target"), target_allowed=allowed)
+    record_audit(db, user_id=actor.id, action="NETWORK_TEST", entity="network",
+                 detail={"target": payload.get("target")},
+                 ip_address=request.client.host if request and request.client else None)
+    db.commit()
+    return {"checks": checks, "ok": not any(c["status"] == "fail" for c in checks)}
+
+
+@router.post("/network/dns")
+def network_dns(payload: dict, _: User = Depends(get_current_superuser)):
+    """网络检测工具：DNS 查询（只解析，不连接）。"""
+    from app.services import network_config as nc
+
+    names = payload.get("names") if isinstance(payload.get("names"), list) else [payload.get("name")]
+    names = [str(n) for n in names if n][:10]
+    if not names:
+        raise HTTPException(status_code=422, detail="请提供 name 或 names（最多 10 个）")
+    return {"results": [nc.dns_lookup(n) for n in names]}
+
+
+@router.post("/network/gateways")
+def network_check_gateways(request: Request, db: Session = Depends(get_db),
+                           actor: User = Depends(get_current_superuser)):
+    """网络检测工具：并发检测全部已登记网关的连通性（TCP 握手，每个最多 2 秒，最多 200 个）。
+    目标只来自网关表，不接受任意地址，不构成端口扫描面。"""
+    from app.models.device import Gateway
+    from app.services import network_config as nc
+
+    rows = db.scalars(select(Gateway).order_by(Gateway.id).limit(200)).all()
+    gws = [{"id": g.id, "code": g.gateway_code, "name": g.name, "ip_address": g.ip_address,
+            "port": g.port, "protocol": g.protocol, "status": g.status} for g in rows]
+    results = nc.check_gateways(gws)
+    record_audit(db, user_id=actor.id, action="NETWORK_GATEWAY_CHECK", entity="gateways",
+                 detail={"count": len(results), "unreachable": [r["code"] for r in results if not r["ok"]][:50]},
+                 ip_address=request.client.host if request.client else None)
+    db.commit()
+    return {"results": results, "total": len(results), "reachable": sum(1 for r in results if r["ok"])}
+
+
+def _safe_file_values(nc) -> dict:
+    try:
+        return nc.read_file_values()
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def urlparse_host(v):
+    from urllib.parse import urlparse as _u
+    return _u(v).hostname if v else None
+
+
+def settings_mod():
+    from app.core.config import settings as _s
+    return _s
 
 
 # ---------- Audit logs (read-only) ----------

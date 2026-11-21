@@ -14,6 +14,7 @@
 .EXAMPLE
     .\build_x64.ps1
     .\build_x64.ps1 -SkipVendor -PgVersion 16.4-1 -UpdateLock
+    .\build_x64.ps1 -BundleEngine -EngineTag b4500 -UpdateLock   # 内置模型引擎
 #>
 [CmdletBinding()]
 param(
@@ -22,7 +23,9 @@ param(
     [switch]$SkipVendor,        # 复用已有 vendor\pgsql
     [switch]$SkipAi,            # 不装 llama-cpp-python（AI 降级为规则引擎）
     [switch]$UpdateLock,        # 首次构建：记录下载文件 SHA-256
-    [switch]$AllowPgVectorBuild # 允许从源码编译 pgvector（需要 VS C++ 工具链）
+    [switch]$AllowPgVectorBuild, # 允许从源码编译 pgvector（需要 VS C++ 工具链）
+    [switch]$BundleEngine,      # 补丁 1.0.14-p1：把 llama.cpp CPU 版内置进安装包（离线机器装完即可推理）
+    [string]$EngineTag = 'b4500' # 内置引擎的 llama.cpp 构建号；首次用新构建号需 -UpdateLock 记录哈希
 )
 
 . (Join-Path $PSScriptRoot 'build_common.ps1')
@@ -66,6 +69,15 @@ if (-not (Test-Path -LiteralPath (Join-Path $pgHome 'bin\pg_ctl.exe'))) {
 }
 $hasVector = Install-PgVector -PgHome $pgHome -AllowBuild:$AllowPgVectorBuild
 $env:AIMS_BUILD_PGVECTOR = if ($hasVector) { '1' } else { '0' }
+# 补丁 1.0.14-p1：内置模型引擎（可选）
+$bundled = Join-Path $script:VendorDir 'engines\bundled'
+if ($BundleEngine) {
+    Get-VendorEngine -Tag $EngineTag -UpdateLock:$UpdateLock | Out-Null
+} elseif (Test-Path -LiteralPath $bundled) {
+    # 上次构建留下的内置引擎：这次没要求就别带进安装包
+    Remove-Item -LiteralPath $bundled -Recurse -Force
+    Write-Host "  本次未加 -BundleEngine，已清除上次的 vendor\engines\bundled"
+}
 Write-Host ("  pgvector：" + $(if ($hasVector) { '已内置' } else { '未内置（EMBEDDING_STORAGE=json 回退，功能不缺失）' }))
 
 # --------------------------------------------------------------------------- #

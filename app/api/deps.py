@@ -44,6 +44,16 @@ def get_current_user(request: Request, user: Optional[User] = Depends(get_curren
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PASSWORD_CHANGE_REQUIRED)
     return user
 
+TEST_ADMIN_USERNAME = "admin"
+TEST_ADMIN_PASSWORD = TEST_ADMIN_USERNAME   # 测试默认口令与用户名相同：admin / admin
+
+
+def is_test_admin(user: User) -> bool:
+    """测试环境默认账号（TEST_ADMIN_DEFAULT，仅本机 + 非生产）：用户名 admin 且口令确实是 admin。"""
+    return (settings.test_admin_active and user is not None and user.username == TEST_ADMIN_USERNAME
+            and verify_password(TEST_ADMIN_PASSWORD, user.hashed_password))
+
+
 def user_must_change_password(user: User) -> bool:
     """这个账号是否必须先改密码才能用其他功能（登录 / 刷新 / /auth/me 与服务端拦截共用同一判定）。
 
@@ -54,6 +64,8 @@ def user_must_change_password(user: User) -> bool:
         的情况——1.0.6 及更早的库没有这一列，管理员又一直没改过默认口令时，
         迁移只会补列（默认 False），没有这一条就漏拦了。
     生产环境下默认账号本就不放行，也不触发。"""
+    if is_test_admin(user):            # 补丁 1.0.14-p1：测试环境 admin/admin 不强制改密
+        return False
     if getattr(user, "must_change_password", False):
         return True
     if not settings.dev_admin_allowed:

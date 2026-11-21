@@ -205,6 +205,17 @@ def _rank_small(
     return []
 
 
+def _pick_smallest(evaluated: list[dict[str, Any]]) -> Optional[str]:
+    """最小的可用模型（补丁 1.0.14-p1）：先在“内存够、引擎能加载”的里挑参数最少的，
+    同参数挑文件更小的、已下载的；都不满足时退到引擎能加载的最小模型。"""
+    def _key(e):
+        return (_params_to_billions(e.get("params")), e.get("size_bytes") or 0, not e["in_db"])
+    sized = [e for e in evaluated if _params_to_billions(e.get("params")) > 0]
+    fits = [e for e in sized if e["engine_ok"] is not False and e["ram_fit"] in ("comfortable", "tight", "unknown")]
+    pool = fits or [e for e in sized if e["engine_ok"] is not False] or sized
+    return min(pool, key=_key)["id"] if pool else None
+
+
 def recommend_models(
     db,
     prefer: str = "small",
@@ -230,7 +241,10 @@ def recommend_models(
         (llm_eval if kind == "llm" else emb_eval).append(item)
 
     small_ids = _rank_small(llm_eval, max_small_params_b, diversify, overseas_first)
-    if prefer == "quality":
+    smallest = _pick_smallest(llm_eval)
+    if prefer == "minimal":          # 补丁 1.0.14-p1：直接推荐最小的可用模型
+        recommended_llm = smallest
+    elif prefer == "quality":
         recommended_llm = _pick_best(llm_eval)
     else:
         recommended_llm = small_ids[0] if small_ids else _pick_best(llm_eval)
@@ -250,5 +264,6 @@ def recommend_models(
         "recommended_embedding_id": recommended_embedding,
         "prefer": prefer,
         "small_llm_ids": small_ids,
+        "smallest_llm_id": smallest,
         "llama_cpp_version": installed_llama_cpp,
     }

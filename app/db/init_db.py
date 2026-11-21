@@ -3,6 +3,7 @@
 Works for both PostgreSQL (Docker) and SQLite (standalone EXE).
 """
 from __future__ import annotations
+import re
 
 import logging
 from datetime import datetime, timedelta, timezone
@@ -135,15 +136,22 @@ _SQLITE_CHAIN_COLUMNS: dict[str, dict[str, str]] = {
 }
 
 
+_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,62}")
+_DDL_RE = re.compile(r"[A-Za-z0-9_ (),']{1,120}")
+
+
 def _ensure_sqlite_chain_columns(engine) -> None:
     for table, cols in _SQLITE_CHAIN_COLUMNS.items():
         try:
             with engine.begin() as conn:
+                # 表名/列名/DDL 都来自本模块常量；断言防止以后被改成拼接外部输入
+                assert _IDENT_RE.fullmatch(table), table
                 have = {r[1] for r in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
                 if not have:
                     continue
                 for name, ddl in cols.items():
                     if name not in have:
+                        assert _IDENT_RE.fullmatch(name) and _DDL_RE.fullmatch(ddl), (name, ddl)
                         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
         except Exception:
             logger.warning("Could not add chain columns to %s.", table, exc_info=True)

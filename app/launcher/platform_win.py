@@ -67,13 +67,13 @@ class SingleInstance:
                 ctypes.windll.kernel32.ReleaseMutex(self._handle)
                 ctypes.windll.kernel32.CloseHandle(self._handle)
             except Exception:  # noqa: BLE001
-                pass
+                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
             self._handle = None
         elif self._lock_file:
             try:
                 self._lock_file.close()
             except Exception:  # noqa: BLE001
-                pass
+                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
             self._lock_file = None
 
 
@@ -88,7 +88,7 @@ def message_box(title: str, text: str, *, error: bool = False) -> None:
             ctypes.windll.user32.MessageBoxW(None, text, title, flags)
             return
         except Exception:  # noqa: BLE001
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
     print(f"[{title}] {text}", file=sys.stderr if error else sys.stdout)
 
 
@@ -98,7 +98,7 @@ def ask_yes_no(title: str, text: str) -> bool:
             # MB_YESNO | MB_ICONQUESTION，IDYES == 6
             return ctypes.windll.user32.MessageBoxW(None, text, title, 0x04 | 0x20) == 6
         except Exception:  # noqa: BLE001
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
     return False
 
 
@@ -112,7 +112,7 @@ def set_dpi_aware() -> None:
         try:
             ctypes.windll.user32.SetProcessDPIAware()
         except Exception:  # noqa: BLE001
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -252,7 +252,7 @@ def notify(icon, title: str, text: str) -> None:
         if icon is not None:
             icon.notify(text, title)
     except Exception:  # noqa: BLE001
-        pass
+        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -399,7 +399,7 @@ class HotkeyListener:
             try:
                 ctypes.windll.user32.PostMessageW(self._hwnd, 0x0012, 0, 0)  # WM_QUIT
             except Exception:  # noqa: BLE001
-                pass
+                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
         if self._thread is not None:
             # 等线程退干净（它会先 UnregisterHotKey）：换新热键时立即重注册才不会撞上旧的。
             self._thread.join(timeout=1.0)
@@ -448,5 +448,5 @@ class HotkeyListener:
                     user32.UnregisterHotKey(self._hwnd, 1)
                     user32.DestroyWindow(self._hwnd)
             except Exception:  # noqa: BLE001
-                pass
+                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
             self._hwnd = None

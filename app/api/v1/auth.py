@@ -26,6 +26,7 @@ Security behaviour
 * Every security-relevant event is written to `audit_logs`: login success/failure/
   blocked, refresh (+ invalid/expired/reuse), logout, password change.
 """
+import logging
 import hmac
 import os
 from datetime import datetime, timedelta, timezone
@@ -64,6 +65,8 @@ from app.schemas.auth import (
 )
 from app.services.audit import record_audit
 from app.services.auth_sessions import revoke_all_for_user, revoke_family
+
+from app.services.settings_registry import runtime as _rt  # 补丁 1.0.14-p1：高级设置运行时覆盖
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -127,7 +130,7 @@ def _lock_status(db: Session, username_key: str, ip: Optional[str], now: datetim
       * (ip, username) pair  -> LOGIN_MAX_FAILURES   (locks only that pair)
       * ip alone             -> LOGIN_MAX_FAILURES_PER_IP (username-spraying ceiling)
     A failure from another address never counts against this address's pair."""
-    window = timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
+    window = timedelta(minutes=_rt("security.login_lockout_minutes"))
     since = now - window
     retry_candidates: list[datetime] = []
 
@@ -141,9 +144,9 @@ def _lock_status(db: Session, username_key: str, ip: Optional[str], now: datetim
             # the lock lifts when enough old failures have aged out of the window
             retry_candidates.append(_aware(stamps[len(stamps) - limit]) + window)
 
-    _check([LoginFailure.username == username_key, _ip_clause(ip)], settings.LOGIN_MAX_FAILURES)
+    _check([LoginFailure.username == username_key, _ip_clause(ip)], _rt("security.login_max_failures"))
     if ip:
-        _check([LoginFailure.ip_address == ip], settings.LOGIN_MAX_FAILURES_PER_IP)
+        _check([LoginFailure.ip_address == ip], _rt("security.login_max_failures_per_ip"))
     if not retry_candidates:
         return None
     return max(1, int((max(retry_candidates) - now).total_seconds()) + 1)
@@ -174,7 +177,7 @@ def _issue_tokens(db: Session, user: User, family_id: str, request: Request, now
             user_id=user.id,
             token_hash=hash_refresh_token(refresh_plain),
             family_id=family_id,
-            expires_at=now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+            expires_at=now + timedelta(days=_rt("security.refresh_token_days")),
             ip_address=_client_ip(request),
             user_agent=_user_agent(request),
         )
@@ -189,9 +192,9 @@ def _issue_tokens(db: Session, user: User, family_id: str, request: Request, now
     return TokenResponse(
         access_token=create_access_token(user.id, extra=extra),
         token_type="bearer",
-        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        expires_in=_rt("security.access_token_minutes") * 60,
         refresh_token=refresh_plain,
-        refresh_expires_in=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+        refresh_expires_in=_rt("security.refresh_token_days") * 86400,
         must_change_password=bool(must_change_password or pwd_default),
     )
 
@@ -299,7 +302,7 @@ def refresh(payload: RefreshRequest, request: Request, db: Session = Depends(get
         try:
             db.refresh(row)
         except Exception:  # pragma: no cover - 行被并发删除的极端情况
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
         if not _revoked_within_grace(row.revoked_at, now):
             revoke_family(db, row.family_id, now)
             record_audit(db, user_id=row.user_id, action="AUTH_REFRESH_REUSE_DETECTED", entity="auth",
@@ -417,7 +420,7 @@ def change_password(
 
         first_login_credentials_path().unlink(missing_ok=True)
     except Exception:
-        pass
+        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
     return tokens
 
 
@@ -476,6 +479,64 @@ def report_ui_state(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+def _tray_ack_user(db: Session) -> Optional[User]:
+    """托盘确认报警以"界面当前登录的人"的身份执行：必须登录未过期、账号启用、不需要先改密码、
+    且有 alarm.ack 权限——与界面上点"确认"完全同一口径，托盘不会比界面多出权限。"""
+    from app.api.deps import has_permission
+
+    uid = access.current_user_id()
+    if uid is None:
+        return None
+    user = db.get(User, uid)
+    if user is None or not user.is_active or user_must_change_password(user):
+        return None
+    return user if has_permission(db, user, "alarm.ack") else None
+
+
+def _check_launcher(x_aims_launcher: Optional[str]) -> None:
+    expected = os.environ.get("AIMS_LAUNCHER_TOKEN", "")
+    if not expected or not x_aims_launcher or not hmac.compare_digest(expected, x_aims_launcher):
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+@router.post("/ui-state/alarms/ack")
+def tray_ack_alarms(
+    payload: dict,
+    request: Request,
+    x_aims_launcher: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    """托盘一键确认报警（补丁 1.0.14-p1）。
+
+    - 只认启动器口令（与 GET /ui-state 相同，只在本机托盘可用），身份取界面当前登录用户；
+      没人登录 / 无权限返回 409，托盘据此提示先登录。
+    - 只确认请求里列出的、仍为 active 的报警：托盘菜单显示之后新来的报警不会被顺带确认。
+    - 每条写 acknowledged_by / acknowledged_at，并记一条审计 ALARM_ACK_TRAY（含 id 列表）。
+    """
+    from app.models.alarm import Alarm
+
+    _check_launcher(x_aims_launcher)
+    ids = payload.get("ids") if isinstance(payload, dict) else None
+    if not isinstance(ids, list) or not ids or len(ids) > 50 or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise HTTPException(status_code=422, detail="ids 必须是 1–50 个整数")
+    user = _tray_ack_user(db)
+    if user is None:
+        raise HTTPException(status_code=409, detail="界面未登录，或当前登录账号没有确认报警的权限")
+    rows = db.scalars(select(Alarm).where(Alarm.id.in_(ids), Alarm.status == "active")).all()
+    now = datetime.now(timezone.utc)
+    for al in rows:
+        al.status = "acknowledged"
+        al.acknowledged_by = user.id
+        al.acknowledged_at = now
+    done = sorted(al.id for al in rows)
+    if done:
+        record_audit(db, user_id=user.id, action="ALARM_ACK_TRAY", entity="alarms",
+                     entity_id=",".join(map(str, done))[:50], detail={"ids": done, "via": "tray"},
+                     ip_address=request.client.host if request.client else None)
+    db.commit()
+    return {"acknowledged": done, "skipped": sorted(set(ids) - set(done)), "by": user.username}
+
+
 @router.get("/ui-state")
 def read_ui_state(
     alarms: bool = False,
@@ -491,6 +552,8 @@ def read_ui_state(
     if not expected or not x_aims_launcher or not hmac.compare_digest(expected, x_aims_launcher):
         raise HTTPException(status_code=404, detail="Not found")
     snap = access.snapshot()
+    # 补丁 1.0.14-p1：托盘据此决定显不显示"确认报警"（服务端确认时还会再查一遍）
+    snap["can_ack_alarms"] = _tray_ack_user(db) is not None
     if alarms:
         try:
             snap["alarms"] = tray_summary.alarm_summary(db)

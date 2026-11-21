@@ -52,6 +52,17 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
+
+def _urlopen_no_proxy_for_local(req, timeout):
+    """本机地址（127.0.0.1 / localhost / ::1）不走系统代理；其他地址照常（补丁 1.0.14-p1）。"""
+    from urllib.parse import urlparse
+
+    url = req.full_url if hasattr(req, "full_url") else str(req)
+    host = (urlparse(url).hostname or "").lower()
+    if host in ("127.0.0.1", "localhost", "::1"):
+        return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
+
 __all__ = ["Forwarder", "AuthError"]
 
 
@@ -179,7 +190,7 @@ class Forwarder:
             # 安全报告 H-03：每网关采集密钥，不再用用户 Bearer 令牌。
             req.add_header("X-Gateway-Key", self.gateway_key)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with _urlopen_no_proxy_for_local(req, self.timeout) as resp:
                 return resp.status, dict(resp.headers), resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:                       # 4xx / 5xx 也是正常的 HTTP 响应
             return e.code, dict(e.headers or {}), e.read().decode("utf-8", "replace")

@@ -9,6 +9,7 @@ Also mirrored into the `system_settings` table (see provision.py) so the running
 application — and the System page — can show the same information.
 """
 from __future__ import annotations
+import logging
 
 import json
 import os
@@ -63,7 +64,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
             path.with_suffix(path.suffix + ".corrupt").write_text(
                 path.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
         return None
 
 

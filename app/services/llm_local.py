@@ -253,7 +253,8 @@ def chat_local(db, prompt: str, system: Optional[str] = None) -> Optional[str]:
     if handle is None:
         return None
 
-    max_new = int(settings.AI_LOCAL_LLM_MAX_TOKENS)
+    from app.services.settings_registry import runtime as _rt
+    max_new = int(_rt("ai.local_max_tokens"))  # 补丁 1.0.14-p1：高级设置可运行时调整
     try:
         n_ctx = int(handle.n_ctx())
     except Exception:

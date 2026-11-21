@@ -148,9 +148,12 @@ def test_menu_items_have_settings_shortcuts_quit_and_keep_existing(tmp_path):
     # 这条断言一直失败（菜单显示"版本 1.0.14"是正确行为）。
     from app.deploy import APP_VERSION
 
-    assert texts == ["当前报警：未获取", "SEPARATOR", "打开 AIMS 主界面", "设置", "用户快捷键",
-                     "立即备份数据库", "打开数据目录", "打开日志目录", "生成诊断报告", "重启服务",
-                     "开机自动启动", "新报警弹出气泡通知", "SEPARATOR", f"版本 {APP_VERSION}", "退出程序"]
+    # 补丁 1.0.14-p1：新增服务状态、高级设置、打开备份目录、快速自检与三项通知控制
+    assert texts == ["当前报警：未获取", "服务状态：运行正常", "SEPARATOR", "打开 AIMS 主界面", "设置", "高级设置",
+                     "用户快捷键", "立即备份数据库", "打开备份目录", "打开数据目录", "打开日志目录",
+                     "快速自检", "生成诊断报告", "重启服务", "开机自动启动", "新报警弹出气泡通知",
+                     "只通知严重报警", "暂停报警通知 1 小时", "服务异常时提醒",
+                     "SEPARATOR", f"版本 {APP_VERSION}", "退出程序"]
     assert "退出" not in texts  # 老的“退出”已改名“退出程序”，不要两个退出入口
 
 

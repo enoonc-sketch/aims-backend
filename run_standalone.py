@@ -9,6 +9,7 @@ Fixes for EXE flash-exit:
   - Force SQLite + data dir next to the executable
 """
 from __future__ import annotations
+import logging
 
 import os
 import sys
@@ -186,7 +187,7 @@ def _attach_debug_console() -> None:
         os.dup2(sys.stdout.fileno(), 1)
         os.dup2(sys.stderr.fileno(), 2)
     except Exception:
-        pass
+        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
 
 
 def _pause(msg: str = "Press Enter to exit...") -> None:
@@ -215,10 +216,10 @@ def _pause(msg: str = "Press Enter to exit...") -> None:
                 try:
                     os.startfile(str(_LAST_DIAGNOSE.parent))  # noqa: S606 (Windows only)
                 except Exception:
-                    pass
+                    logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
             return
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
     try:
         if sys.stdin and sys.stdin.isatty():
             input(msg)
@@ -230,7 +231,7 @@ def _pause(msg: str = "Press Enter to exit...") -> None:
             import time
             time.sleep(30)
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
 
 
 # 启动输出捕获（见 _pause / _capture_output）
@@ -259,7 +260,7 @@ class _Tee:
             try:
                 st.write(s)
             except Exception:
-                pass
+                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
         return len(s)
 
     def flush(self):
@@ -267,7 +268,7 @@ class _Tee:
             try:
                 st.flush()
             except Exception:
-                pass
+                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
 
     def isatty(self):
         return False
@@ -351,7 +352,7 @@ def _open_ui_window(base_url: str, settings) -> bool:
         try:
             webbrowser.open(f"{base_url}/ui")
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
     return False
 
 
@@ -635,12 +636,12 @@ def _install_thread_hook() -> None:
             print("服务线程异常：", flush=True)
             traceback.print_exception(args.exc_type, args.exc_value, args.exc_traceback)
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
 
     try:
         threading.excepthook = hook
     except Exception:  # pragma: no cover - 极老 Python / 受限环境
-        pass
+        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
 
 
 def main() -> int:
@@ -726,7 +727,7 @@ def main() -> int:
 
             detail = rt.diagnostic_tail(load_layout(base))
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
         if detail:
             print("\n最近的日志：\n" + detail)
         _diagnose(base, f"数据库启动失败：{exc}")
@@ -736,7 +737,7 @@ def main() -> int:
 
                 rt.show_error("AIMS Backend — 数据库启动失败", str(exc))
             except Exception:
-                pass
+                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
         return 3
 
     print(f"  Database : {os.environ.get('DATABASE_URL')}")
@@ -859,7 +860,7 @@ def main() -> int:
 
                 rt.shutdown(base, started_here=bool(runtime_info.get("started_here")))
             except Exception:
-                pass
+                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
         return 0
 
     except KeyboardInterrupt:
@@ -908,11 +909,11 @@ if __name__ == "__main__":
         try:
             _write_crash_log(_base_dir(), Exception("top-level"))
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
         try:
             _diagnose(_base_dir(), "顶层未捕获异常")
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
         _pause()
         code = 1
     sys.exit(code)

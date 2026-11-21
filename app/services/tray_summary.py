@@ -9,18 +9,29 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.alarm import Alarm
+from app.models.device import Device
 
 MAX_MESSAGE_CHARS = 120
 
 
-def alarm_summary(db: Session, limit: int = 3) -> dict:
+def alarm_summary(db: Session, limit: int = 5) -> dict:
     active_q = Alarm.status == "active"
     active = db.scalar(select(func.count()).select_from(Alarm).where(active_q)) or 0
     critical = db.scalar(select(func.count()).select_from(Alarm).where(active_q, Alarm.severity == "critical")) or 0
     max_id = db.scalar(select(func.max(Alarm.id))) or 0
-    rows = db.execute(select(Alarm.id, Alarm.severity, Alarm.message).where(active_q)
-                      .order_by(Alarm.id.desc()).limit(limit)).all()
+    # 补丁 1.0.14-p1：托盘列出最近报警并可点开对应设备，所以带上设备编号/名称、组分与触发时间。
+    # 原有字段（id / severity / message）不变；outer join：设备被删了报警仍显示。
+    rows = db.execute(
+        select(Alarm.id, Alarm.severity, Alarm.message, Alarm.device_id, Alarm.component_name,
+               Alarm.triggered_at, Device.device_code, Device.name)
+        .join(Device, Device.id == Alarm.device_id, isouter=True)
+        .where(active_q).order_by(Alarm.id.desc()).limit(limit)).all()
     return {
         "active": int(active), "critical": int(critical), "max_id": int(max_id),
-        "latest": [{"id": r.id, "severity": r.severity, "message": (r.message or "")[:MAX_MESSAGE_CHARS]} for r in rows],
+        "latest": [{
+            "id": r.id, "severity": r.severity, "message": (r.message or "")[:MAX_MESSAGE_CHARS],
+            "device_id": r.device_id, "device_code": r.device_code, "device_name": r.name,
+            "component": r.component_name,
+            "triggered_at": r.triggered_at.isoformat() if r.triggered_at else None,
+        } for r in rows],
     }

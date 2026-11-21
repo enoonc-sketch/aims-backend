@@ -72,7 +72,7 @@ def ingest_event(payload: dict, db: Session=Depends(get_db), user=Depends(get_cu
 
             _ts_aware = ts if getattr(ts, "tzinfo", None) else ts.replace(tzinfo=timezone.utc)
             _realtime = _ts_aware >= datetime.now(timezone.utc) - _td(
-                minutes=_settings.INGEST_LIVE_WINDOW_MINUTES)
+                minutes=__import__("app.services.settings_registry", fromlist=["runtime"]).runtime("ingest.live_window_minutes"))
             out = data_chain.process_readings(db, device, [row], realtime=_realtime)
             chain = {"quality": out.quality, "alarms": [a.id for a in out.alarms + out.dq_alarms],
                      "diagnoses": [d.id for d in out.diagnoses], "work_orders": [w.id for w in out.work_orders]}

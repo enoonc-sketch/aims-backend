@@ -67,9 +67,18 @@ _state: dict = {}
 def report_login(user: User, label: str, access_exp: float) -> None:
     with _lock:
         _state.clear()
-        _state.update(username=user.username, full_name=user.full_name or "",
+        _state.update(user_id=int(user.id), username=user.username, full_name=user.full_name or "",
                       is_superuser=bool(user.is_superuser), permission=label,
                       expires_at=float(access_exp), reported_at=time.time())
+
+
+def current_user_id() -> Optional[int]:
+    """界面当前登录用户的 id（令牌未过期才算）；托盘代为确认报警时用来确定"是谁确认的"。"""
+    with _lock:
+        s = dict(_state)
+    if s and s.get("expires_at", 0) > time.time() and s.get("user_id") is not None:
+        return int(s["user_id"])
+    return None
 
 
 def report_logout() -> None:

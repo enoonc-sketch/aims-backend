@@ -143,7 +143,7 @@ def gateway_ingest(
     all_ts = [k[2] for k in keyed]                      # 去重前所有映射成功的读数时间（记录/判断补传用）
     newest_ts, oldest_ts = (max(all_ts), min(all_ts)) if all_ts else (None, None)
     if payload.backfill is None:
-        is_backfill = newest_ts is not None and newest_ts < now - timedelta(minutes=settings.INGEST_LIVE_WINDOW_MINUTES)
+        is_backfill = newest_ts is not None and newest_ts < now - timedelta(minutes=__import__("app.services.settings_registry", fromlist=["runtime"]).runtime("ingest.live_window_minutes"))
     else:
         is_backfill = bool(payload.backfill)
 
