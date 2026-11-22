@@ -22,7 +22,7 @@ describe('cookie 模式（网页界面，IND-08）', () => {
 
   it('请求带 Cookie、不带 Authorization；写请求带 CSRF 双提交头', async () => {
     document.cookie = 'aims_csrf=C1; path=/'
-    const f = vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(200, {}))
+    const f = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(json(200, {})))
     await request('/devices')
     await request('/devices', { method: 'POST', body: {} })
     expect((f.mock.calls[0][1] as any).credentials).toBe('include')
@@ -75,7 +75,8 @@ describe('cookie 模式（网页界面，IND-08）', () => {
 
   it('源码里网页界面不再把令牌写进 localStorage', async () => {
     const { readFileSync } = await import('node:fs')
-    const src = readFileSync(new URL('../src/api/tokens.ts', import.meta.url), 'utf8')
+    const { join } = await import('node:path')
+    const src = readFileSync(join(process.cwd(), 'src/api/tokens.ts'), 'utf8')
     expect(src).toMatch(/mode === 'bearer'[\s\S]*set\(K_ACCESS, d\.access_token\)/)
   })
 })
