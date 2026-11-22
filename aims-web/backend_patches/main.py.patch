@@ -1,0 +1,52 @@
+--- a/app/main.py
++++ b/app/main.py
+@@ 在 `CORES_DIR` 挂载之后（"Cores vendor mounted at /cores" 那段下面）加入 @@
+ if CORES_DIR is not None:
+     app.mount("/cores", StaticFiles(directory=str(CORES_DIR)), name="cores")
+     logger.info("Cores vendor mounted at /cores from %s", CORES_DIR)
++
++
++def _find_web_dist() -> Path | None:
++    """新前端（aims-web 构建产物）。与 frontend.html 同样的查找顺序；找不到就不挂载，
++    旧版 /ui 不受影响，可以逐页迁移。"""
++    import os as _os
++    import sys
++    candidates = []
++    if getattr(sys, "frozen", False):
++        candidates.append(Path(sys.executable).parent / "web_dist")
++        if hasattr(sys, "_MEIPASS"):
++            candidates.append(Path(sys._MEIPASS) / "web_dist")
++    if _os.environ.get("AIMS_ROOT"):
++        candidates.append(Path(_os.environ["AIMS_ROOT"]).expanduser() / "web_dist")
++    candidates.append(Path(__file__).resolve().parent.parent / "web_dist")
++    candidates.append(Path.cwd() / "web_dist")
++    for c in candidates:
++        if (c / "index.html").is_file():
++            return c
++    return None
++
++
++WEB_DIST = _find_web_dist()
++
++
++class _WebStatic(StaticFiles):
++    """index.html 不缓存（升级后立刻拿到新入口）；带哈希的 assets/* 长缓存。"""
++    async def get_response(self, path, scope):
++        resp = await super().get_response(path, scope)
++        if path in ("", ".", "index.html") or path.endswith(".html"):
++            resp.headers["Cache-Control"] = "no-cache"
++        elif path.startswith("assets/"):
++            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
++        return resp
++
++
++if WEB_DIST is not None:
++    # html=True：/app/ 返回 index.html；前端用 hash 路由，不需要 history 回退
++    app.mount("/app", _WebStatic(directory=str(WEB_DIST), html=True), name="web")
++    logger.info("New web UI mounted at /app from %s", WEB_DIST)
+@@ root() 里把新界面地址也报出来 @@
+     body = {
+         "message": f"{settings.APP_NAME} is running",
+         "ui": "/ui" if FRONTEND_PATH else None,
++        "app": "/app/" if WEB_DIST else None,
+         "api_prefix": settings.API_V1_PREFIX,

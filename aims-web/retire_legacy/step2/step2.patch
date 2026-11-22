@@ -1,0 +1,966 @@
+--- a/build_exe.spec
++++ b/build_exe.spec
+@@ -7,24 +7,22 @@
+ block_cipher = None
+ 
+ datas = []
+-# 新前端（cd aims-web && npm run build 生成 web_dist/）。1.1 起是唯一界面，缺了就直接失败，
++# 界面（cd aims-web && npm run build 生成 web_dist/）。缺了就直接失败，
+ # 免得打出一个打开就是 404 的 EXE。
+ if not os.path.isfile(os.path.join("web_dist", "index.html")):
+     raise SystemExit("web_dist/index.html not found: run `npm ci && npm run build` in aims-web first")
+ for root, _dirs, files in os.walk("web_dist"):
+     for fn in files:
+         datas.append((os.path.join(root, fn), os.path.normpath(root)))
+-# 过渡期：旧版单文件界面仍随包分发，只在 AIMS_LEGACY_UI=1 时由 /legacy 提供（1.2 删除）
+-if os.path.isfile("frontend.html"):
+-    datas.append(("frontend.html", "."))
++
+ # Tab / window icon served at /favicon.ico
+ if os.path.isfile("assets/aims.ico"):
+     datas.append(("assets/aims.ico", "assets"))
+ # Bundle the manifest so /api/v1/ai/cores can list downloadable models in the EXE too
+ if os.path.isfile("cores/manifest.json"):
+     datas.append(("cores/manifest.json", "cores"))
+-# Bundle open-source analysis + AI cores (SheetJS / Chart.js / diagnosis_rules.json etc.),
+-# walking subfolders (cores/vendor/ai/*.json) instead of only the top-level files.
++# Bundle the AI rule packs (cores/vendor/ai/*.json: diagnosis rules, health weights, prompts,
++# prediction baseline). 1.2 起前端 JS 库（SheetJS / Chart.js）已由 web_dist 自带，不再放在这里。
+ if os.path.isdir("cores/vendor"):
+     for root, _dirs, files in os.walk("cores/vendor"):
+         for fn in files:
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -29,7 +29,6 @@
+ COPY app ./app
+ COPY --from=web /web/web_dist ./web_dist
+ COPY cores ./cores
+-# 旧版单文件界面不再进镜像（容器里没有 AIMS_LEGACY_UI 回退的需要；要的话自行 COPY 并设环境变量）
+ 
+ # Run unprivileged
+ RUN useradd --system --uid 10001 --home-dir /app aims \
+--- a/BUILD_SIMPLE.bat
++++ b/BUILD_SIMPLE.bat
+@@ -77,9 +77,6 @@
+   pause
+   exit /b 1
+ )
+-REM Transitional: bundle the legacy UI only if present (served at /legacy with AIMS_LEGACY_UI=1)
+-set "LEGACY_DATA="
+-if exist frontend.html set "LEGACY_DATA=--add-data frontend.html;."
+ 
+ REM do NOT delete "build\": it holds the project's own release scripts (see build_exe.bat)
+ if exist .pyi-work rmdir /s /q .pyi-work
+@@ -88,13 +85,13 @@
+ echo.
+ 
+ echo.
+-echo Downloading open-source Data Analysis CORES (SheetJS / Chart.js)...
++echo Copying AI rule packs into cores\vendor...
+ python scripts\download_cores.py
+ if not exist cores\vendor mkdir cores\vendor
+ echo.
+ 
+ echo Building EXE...
+-pyinstaller --noconfirm --clean --workpath .pyi-work --onedir --console --name AIMS-Backend --add-data "web_dist;web_dist" %LEGACY_DATA% --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import uvicorn --hidden-import fastapi --hidden-import sqlalchemy --hidden-import pydantic_settings --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module pytest run_standalone.py
++pyinstaller --noconfirm --clean --workpath .pyi-work --onedir --console --name AIMS-Backend --add-data "web_dist;web_dist" --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import uvicorn --hidden-import fastapi --hidden-import sqlalchemy --hidden-import pydantic_settings --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module pytest run_standalone.py
+ 
+ echo.
+ if exist dist\AIMS-Backend\AIMS-Backend.exe (
+--- a/LICENSES.txt
++++ b/LICENSES.txt
+@@ -55,10 +55,12 @@
+ 版权：Copyright (c) 2023-2024 The ggml authors / Andrei Betlen
+ 许可证：MIT
+ 
+-9. SheetJS (xlsx) / Chart.js / chartjs-adapter-date-fns（前端，本地文件）
++9. 界面组件：Vue / Vue Router / Pinia / vue-i18n / Element Plus / Chart.js / chartjs-adapter-date-fns / date-fns
+ --------------------------------------------------------------------------------
+-许可证：Apache-2.0（SheetJS）、MIT（Chart.js、chartjs-adapter-date-fns）
+-分发方式：以未修改的压缩 JS 文件形式存放于 <安装目录>\cores\vendor\
++许可证：MIT（全部）
++分发方式：经 Vite 打包压缩后存放于 <安装目录>\web_dist\assets\；每个组件的版本与许可证全文
++          由构建自动生成在 <安装目录>\web_dist\THIRD_PARTY_LICENSES.txt。1.2 起不再分发 SheetJS
++          （Excel/CSV 由后端解析，前端不需要）。
+ 
+ 10. pywebview / pythonnet / clr_loader（可选内嵌窗口组件）
+ --------------------------------------------------------------------------------
+--- a/build_onefile.bat
++++ b/build_onefile.bat
+@@ -97,15 +97,12 @@
+     pause
+     exit /b 1
+ )
+-REM Transitional: bundle the legacy UI only if it is present (served at /legacy with AIMS_LEGACY_UI=1)
+-set "LEGACY_DATA="
+-if exist frontend.html set "LEGACY_DATA=--add-data frontend.html;."
+ 
+ REM do NOT delete "build\": it holds the project's own release scripts (see build_exe.bat)
+ if exist .pyi-work rmdir /s /q .pyi-work
+ if exist dist\AIMS-Backend.exe del /f dist\AIMS-Backend.exe
+ 
+-pyinstaller --noconfirm --clean --workpath .pyi-work --onefile --console --name AIMS-Backend --icon assets\aims.ico --add-data "web_dist;web_dist" %LEGACY_DATA% --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import uvicorn --hidden-import fastapi --hidden-import starlette --hidden-import sqlalchemy --hidden-import pydantic --hidden-import pydantic_settings --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import pandas --hidden-import openpyxl --hidden-import xlrd --hidden-import webview --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms --hidden-import proxy_tools --hidden-import bottle --hidden-import clr_loader --hidden-import pythonnet --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module watchfiles --exclude-module uvloop --exclude-module httptools --exclude-module pytest run_standalone.py
++pyinstaller --noconfirm --clean --workpath .pyi-work --onefile --console --name AIMS-Backend --icon assets\aims.ico --add-data "web_dist;web_dist" --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import uvicorn --hidden-import fastapi --hidden-import starlette --hidden-import sqlalchemy --hidden-import pydantic --hidden-import pydantic_settings --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import pandas --hidden-import openpyxl --hidden-import xlrd --hidden-import webview --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms --hidden-import proxy_tools --hidden-import bottle --hidden-import clr_loader --hidden-import pythonnet --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module watchfiles --exclude-module uvloop --exclude-module httptools --exclude-module pytest run_standalone.py
+ 
+ if errorlevel 1 (
+     echo BUILD FAILED
+--- a/build_exe.bat
++++ b/build_exe.bat
+@@ -127,14 +127,11 @@
+     echo [ERROR] web UI build failed - the EXE would open to a 404 page, stopping.
+     goto END
+ )
+-REM Transitional: the legacy single-file UI is still bundled when present (served at /legacy
+-REM only with AIMS_LEGACY_UI=1). It is optional now - no more guessing from *.html.
+-if exist frontend.html (echo legacy frontend.html found - bundled for /legacy) else (echo no legacy frontend.html - fine)
+ 
+ echo.
+ 
+ echo.
+-echo Downloading open-source Data Analysis CORES (SheetJS / Chart.js)...
++echo Copying AI rule packs into cores\vendor...
+ python scripts\download_cores.py
+ if not exist cores\vendor mkdir cores\vendor
+ echo.
+@@ -156,9 +153,7 @@
+ 
+ :CLI
+ echo Using command-line build...
+-set "LEGACY_DATA="
+-if exist frontend.html set "LEGACY_DATA=--add-data frontend.html;."
+-pyinstaller --noconfirm --clean --workpath .pyi-work --onedir --console --name AIMS-Backend --icon assets\aims.ico --add-data "web_dist;web_dist" %LEGACY_DATA% --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import uvicorn --hidden-import fastapi --hidden-import starlette --hidden-import sqlalchemy --hidden-import pydantic --hidden-import pydantic_settings --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import pandas --hidden-import openpyxl --hidden-import xlrd --hidden-import webview --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms --hidden-import proxy_tools --hidden-import bottle --hidden-import clr_loader --hidden-import pythonnet --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module watchfiles --exclude-module uvloop --exclude-module httptools --exclude-module pytest run_standalone.py
++pyinstaller --noconfirm --clean --workpath .pyi-work --onedir --console --name AIMS-Backend --icon assets\aims.ico --add-data "web_dist;web_dist" --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import uvicorn --hidden-import fastapi --hidden-import starlette --hidden-import sqlalchemy --hidden-import pydantic --hidden-import pydantic_settings --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import pandas --hidden-import openpyxl --hidden-import xlrd --hidden-import webview --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms --hidden-import proxy_tools --hidden-import bottle --hidden-import clr_loader --hidden-import pythonnet --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module watchfiles --exclude-module uvloop --exclude-module httptools --exclude-module pytest run_standalone.py
+ if errorlevel 1 (
+     echo.
+     echo BUILD FAILED - copy the error above
+--- a/tests/test_advanced_settings.py
++++ b/tests/test_advanced_settings.py
+@@ -182,12 +182,3 @@
+     assert db_session.query(AuditLog).filter_by(action="RETENTION_RUN_MANUAL").count() == 1
+ 
+ 
+-# ---------------------------------------------------------------- frontend
+-def test_frontend_has_advanced_tab():
+-    from pathlib import Path
+-    html = (Path(__file__).resolve().parents[1] / "frontend.html").read_text(encoding="utf-8")
+-    assert "switchSysTab('advanced',this)" in html and 'id="sys-advanced"' in html
+-    assert "if (tab === 'advanced') advLoad();" in html
+-    for fn in ("advLoad", "advRender", "advSave", "advResetAll", "advExport", "advImport", "advRetPreview", "advRetRun"):
+-        assert f"function {fn}(" in html, fn
+-    assert "/system/advanced/retention/run?confirm=true" in html
+--- /dev/null
++++ b/tests/test_web_ui.py
+@@ -0,0 +1,73 @@
++"""1.2：界面只有 web_dist（aims-web）。/ui → /app/；旧版 frontend.html、/legacy、/cores 静态目录都已下线。"""
++import inspect
++
++import pytest
++
++
++def test_root_reports_ui(client):
++    from app.main import WEB_DIST
++    assert client.get("/").json()["ui"] == ("/ui" if WEB_DIST else None)
++
++
++def test_ui_redirects_to_app(client):
++    from app.main import WEB_DIST
++    r = client.get("/ui", follow_redirects=False)
++    if WEB_DIST is None:
++        assert r.status_code == 404 and "web_dist" in r.json()["detail"]
++    else:
++        assert r.status_code == 307 and r.headers["location"] == "/app/"
++
++
++@pytest.mark.parametrize("path", ["/legacy", "/frontend.html", "/cores/index.json", "/cores/ai/diagnosis_rules.json"])
++def test_retired_paths_are_gone(client, path):
++    # /cores 以前给旧版界面加载 JS，同时也让规则包 JSON 未登录可下载
++    assert client.get(path).status_code == 404
++
++
++def test_legacy_symbols_removed():
++    from app import main
++    for name in ("FRONTEND_PATH", "_find_frontend", "LEGACY_UI_ENABLED", "serve_legacy_ui"):
++        assert not hasattr(main, name), name
++
++
++def test_web_static_cache_headers(client):
++    from app.main import WEB_DIST
++    if WEB_DIST is None:
++        pytest.skip("web_dist not built")
++    r = client.get("/app/")
++    assert r.status_code == 200 and r.headers.get("cache-control") == "no-cache"
++    assets = sorted((WEB_DIST / "assets").glob("*.js"))
++    if assets:
++        assert "immutable" in client.get(f"/app/assets/{assets[0].name}").headers.get("cache-control", "")
++
++
++def test_csp_forbids_inline_script(client):
++    csp = client.get("/").headers.get("content-security-policy", "")
++    assert "script-src 'self';" in csp and "script-src 'self' 'unsafe-inline'" not in csp
++
++
++def test_components_reports_web_ui_only(client):
++    names = {c["name"] for c in client.get("/api/v1/system/components").json()["components"]}
++    assert "Web UI (aims-web)" in names
++    assert not any("frontend" in n.lower() or "legacy" in n.lower() for n in names)
++
++
++def test_doctor_requires_web_dist():
++    from app.deploy import doctor
++    src = inspect.getsource(doctor)
++    assert '"web_dist" / "index.html"' in src and "frontend.html" not in src
++
++
++def test_manifest_has_no_frontend_js_and_cdns_not_allowed():
++    from app.services import ai_cores
++    ids = {e["id"] for e in ai_cores.load_manifest()}
++    assert not ids & {"xlsx", "chartjs", "chartjs-adapter-date"}
++    assert not {"xlsx", "chartjs"} & {e["id"] for e in ai_cores._FALLBACK_MANIFEST}
++    for host in ("cdn.sheetjs.com", "cdn.jsdelivr.net"):
++        with pytest.raises(ValueError):
++            ai_cores._assert_allowed_download_host(f"https://{host}/x.js")
++
++
++def test_rule_packs_still_load():
++    from app.services import ai_cores
++    assert all(c["available"] for c in ai_cores.list_ai_cores())
+--- a/tests/test_bugfix_1_0_14.py
++++ b/tests/test_bugfix_1_0_14.py
+@@ -133,17 +133,6 @@
+     assert anon_client.get("/api/v1/devices", headers=_h(old)).status_code == 200
+ 
+ 
+-# ---------------------------------------------------------------- F19：aiJump 唯一
+-def test_frontend_has_single_ai_jump():
+-    """frontend.html 里 function aiJump 只能有一个（旧代码有两个定义，滚动版覆盖了
+-    菜单版，AI 中心的 ↗ 跳转全部失效）。"""
+-    html = (ROOT / "frontend.html").read_text(encoding="utf-8")
+-    code = "\n".join(l for l in html.splitlines() if not l.strip().startswith("//"))
+-    defs = re.findall(r"function aiJump\s*\(", code)
+-    assert len(defs) == 1, defs
+-    assert "gotoPage(menu)" in html
+-
+-
+ # ---------------------------------------------------------------- B10：旧接口与新接口同约束
+ def test_legacy_window_requires_reason_and_max_7_days(prod_client):
+     did = _dev(prod_client, "BF-LEGACY")
+--- a/tests/test_launcher_tray_p1.py
++++ b/tests/test_launcher_tray_p1.py
+@@ -192,13 +192,6 @@
+     assert opened == ["http://127.0.0.1:8000/ui#dev/GC%2001%2F%23", "http://127.0.0.1:8000/ui#alarm"]
+ 
+ 
+-def test_frontend_handles_device_deep_link():
+-    html = (Path(__file__).resolve().parents[1] / "frontend.html").read_text(encoding="utf-8")
+-    assert "if (page === 'dev' && tab) aimsFocusDevice(tab);" in html
+-    assert "function aimsFocusDevice(code)" in html
+-    assert "if (tb && p === 'dev') aimsFocusDevice(tb);" in html, "未登录先登录，登录后仍要跳到设备"
+-
+-
+ # ------------------------------------------------------------- 一键确认报警
+ def _two_alarms():
+     return _alarms(3, [{"id": 5, "severity": "critical", "message": "a", "device_code": "D"},
+--- a/tests/test_ai_traceability_1013.py
++++ b/tests/test_ai_traceability_1013.py
+@@ -84,16 +84,6 @@
+     assert body["model_version"] == "unknown"
+ 
+ 
+-def test_frontend_diagnosis_detail_shows_versions_and_evidence():
+-    """前端诊断详情展示模型版本、规则包版本与证据点数（字符串断言）。"""
+-    html = (ROOT / "frontend.html").read_text(encoding="utf-8")
+-    assert "model_version" in html
+-    assert "rule_pack_version" in html
+-    # 版本行与证据行都挂在诊断结果渲染里（runDiagnosis），不是藏在注释里
+-    assert "模型版本" in html
+-    assert "规则包版本" in html
+-
+-
+ def test_migration_013_adds_version_columns_on_fresh_db(tmp_path):
+     """迁移 013 在全新空库上可升到 head，且 ai_diagnoses 真有两列。"""
+     db = tmp_path / "fresh-013.db"
+--- a/tests/test_calibration_1013.py
++++ b/tests/test_calibration_1013.py
+@@ -297,21 +297,6 @@
+     assert resp.json()["calibration_link"]["conclusion"] == "unknown"
+ 
+ 
+-# ------------------------------------------------- frontend -------------
+-def test_frontend_calibration_page_markers():
+-    from pathlib import Path
+-
+-    html = (Path(__file__).resolve().parents[1] / "frontend.html").read_text(encoding="utf-8")
+-    assert "showPage('calib'" in html
+-    assert 'id="page-calib"' in html
+-    assert "loadCalibrationPage" in html
+-    assert "loadCalibrationDue" in html
+-    assert "loadCalibrationTrend" in html
+-    assert "'calib'" in html  # locked pages + page list
+-    assert "/calibration/due" in html
+-    assert "/calibration/' + devId + '/trend" in html or "/calibration/\" + devId + \"/trend" in html
+-
+-
+ # ------------------------------------------------- scheduler scan ----------
+ def test_scheduler_scan_due(db_session):
+     from app.models.device import Device
+--- a/tests/test_network_fix_p1.py
++++ b/tests/test_network_fix_p1.py
+@@ -1,37 +1,8 @@
+ """网络连接修复（补丁 1.0.14-p1）。"""
+-import re
+ import urllib.request
+ from pathlib import Path
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+-HTML = (ROOT / "frontend.html").read_text(encoding="utf-8")
+-
+-
+-def _func(name):
+-    a = HTML.index("function " + name + "(")
+-    b = HTML.index("\nfunction ", a + 10)
+-    return HTML[a:b]
+-
+-
+-def test_frontend_default_timeout_not_4s():
+-    f = _func("aimsFetch")
+-    assert "options.timeout || 15000" in f and "options.timeout || 4000" not in f
+-
+-
+-def test_frontend_falls_back_from_stale_endpoint_and_retries_get_only():
+-    f = _func("aimsFetch")
+-    assert "_aimsEndpointFallback = true" in f
+-    assert "if (method === 'GET')" in f, "只自动重试 GET，写请求不重放"
+-    assert "_netRetried: true" in f
+-    assert "!_aimsEndpointFallback" in _func("apiBase")
+-
+-
+-def test_frontend_net_banner_and_online_event():
+-    assert "function aimsShowNetBanner(on)" in HTML
+-    assert "window.addEventListener('online'" in HTML
+-    assert "netBannerReset" in HTML and "localStorage.removeItem('aims_api_endpoint')" in HTML
+-
+-
+ def test_launcher_local_requests_bypass_system_proxy(monkeypatch):
+     src = (ROOT / "app" / "launcher" / "main.py").read_text(encoding="utf-8")
+     assert "urllib.request.urlopen(" not in src, "本机请求必须走 _local_open（绕过系统代理）"
+--- a/tests/test_network_config_p1.py
++++ b/tests/test_network_config_p1.py
+@@ -116,9 +116,3 @@
+     assert anon_client.get("/api/v1/system/network").status_code == 401
+ 
+ 
+-def test_frontend_network_tab():
+-    from pathlib import Path
+-    html = (Path(__file__).resolve().parents[1] / "frontend.html").read_text(encoding="utf-8")
+-    assert "switchSysTab('network',this)" in html and 'id="sys-network"' in html
+-    for fn in ("netLoad", "netSave", "netDiagnose", "netGateways", "netDns"):
+-        assert f"function {fn}(" in html
+--- a/tests/test_security_check_p1.py
++++ b/tests/test_security_check_p1.py
+@@ -62,8 +62,3 @@
+     assert db_session.query(AuditLog).filter_by(action="SECURITY_CHECK").count() == 1
+ 
+ 
+-def test_frontend_security_tab():
+-    from pathlib import Path
+-    html = (Path(__file__).resolve().parents[1] / "frontend.html").read_text(encoding="utf-8")
+-    assert "switchSysTab('security',this)" in html and 'id="sys-security"' in html
+-    assert "function secRun(" in html and "/system/security-check" in html
+--- a/tests/test_security_hardening.py
++++ b/tests/test_security_hardening.py
+@@ -316,8 +316,6 @@
+     assert len(db_session.scalars(select(User)).all()) == 1
+ 
+ 
+-
+-
+ def test_injected_bootstrap_credentials_win_over_dev_admin(db_session, monkeypatch):
+     monkeypatch.setattr(settings, "ALLOW_DEV_ADMIN", True)
+     monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_USERNAME", "root-ops")
+@@ -394,17 +392,6 @@
+ def test_root_endpoint_does_not_leak_credentials(anon_client):
+     text = anon_client.get("/").text.lower()
+     assert "admin123" not in text and "password" not in text
+-
+-
+-def test_frontend_has_no_demo_credentials():
+-    from app.main import FRONTEND_PATH
+-
+-    if FRONTEND_PATH:
+-        html = FRONTEND_PATH.read_text(encoding="utf-8")
+-        for needle in ("op123", "maint123", "sys123"):
+-            assert needle not in html
+-        # 默认账号 admin / admin123 按产品要求写在登录页提示里；除此之外前端不应出现这个口令
+-        assert html.count("admin123") == html.count("admin / admin123")
+ 
+ 
+ def test_user_creation_enforces_password_policy(client):
+@@ -690,36 +677,6 @@
+     assert r.status_code == 413
+ 
+ 
+-# ------------------------------------------------------------------ frontend behaviour (static)
+-def _frontend_html():
+-    from app.main import FRONTEND_PATH
+-
+-    assert FRONTEND_PATH, "frontend.html not found"
+-    return FRONTEND_PATH.read_text(encoding="utf-8")
+-
+-
+-@pytest.mark.parametrize("needle", [
+-    "aimsPrecheckFile",              # pre-upload checks
+-    "AIMS_MAX_UPLOAD_BYTES",
+-    "aimsStartLockout",              # 429 countdown
+-    "retryAfter",
+-    "aimsScheduleRefresh",           # proactive refresh
+-    "aimsSessionExpired",            # expiry handling
+-    "sessionToast",
+-    "addEventListener('storage'",    # cross-tab sync
+-])
+-def test_frontend_has_session_and_upload_guards(needle):
+-    assert needle in _frontend_html()
+-
+-
+-def test_frontend_precheck_runs_before_every_table_upload():
+-    html = _frontend_html()
+-    body = html[html.index("function handleTableImport"):]
+-    body = body[:body.index("// ===== Translations")]
+-    assert body.index("aimsPrecheckFile") < body.index("aimsUpload(")
+-
+-
+-
+ # ------------------------------------------------------------------ 并发刷新宽容
+ # 真实场景：桌面窗口 + 浏览器两个页签同时拿着同一份 refresh token 刷新。旧逻辑
+ # 把后到的请求判成"重放"并吊销整族令牌——用户毫无征兆被强制登出（现场反馈
+--- a/tests/test_ai_cores_download.py
++++ b/tests/test_ai_cores_download.py
+@@ -15,7 +15,7 @@
+ 
+ 
+ def test_candidate_urls_leaves_non_hf_urls_alone():
+-    url = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"
++    url = "https://modelscope.cn/models/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/master/model.gguf"
+     assert ai_cores._candidate_urls(url) == [url]
+ 
+ 
+--- a/app/main.py
++++ b/app/main.py
+@@ -29,37 +29,10 @@
+ configure_logging()
+ logger = logging.getLogger("aims")
+ 
+-# Locate the HTML prototype (works both from source and frozen EXE)
+-def _find_frontend() -> Path | None:
+-    candidates = []
+-    import sys
+-    if getattr(sys, "frozen", False):
+-        candidates.append(Path(sys.executable).parent)
+-        if hasattr(sys, "_MEIPASS"):
+-            candidates.append(Path(sys._MEIPASS))
+-    # AIMS_ROOT identifies the installation whose frontend.html the installer shipped;
+-    # without it a relocated/side-by-side tree would serve a stale UI from the repo.
+-    import os as _os
+-    if _os.environ.get("AIMS_ROOT"):
+-        candidates.append(Path(_os.environ["AIMS_ROOT"]).expanduser())
+-    candidates.append(Path(__file__).resolve().parent.parent)  # project root
+-    candidates.append(Path.cwd())
+-    for base in candidates:
+-        for name in ("frontend.html", "AIMS_完整版.html", "index.html"):
+-            p = base / name
+-            if p.is_file():
+-                return p
+-        matches = sorted(base.glob("AIMS_*.html"))
+-        if matches:
+-            return matches[0]
+-    return None
+-
+-
+-FRONTEND_PATH = _find_frontend()   # 旧版单文件界面：1.1 起只在 AIMS_LEGACY_UI=1 时通过 /legacy 提供
+ 
+ 
+ def _find_web_dist() -> Path | None:
+-    """新前端（aims-web 的 Vite 构建产物 web_dist/）。查找顺序与 frontend.html 一致。"""
++    """界面（aims-web 的 Vite 构建产物 web_dist/）：EXE 目录 → _MEIPASS → AIMS_ROOT → 源码树 → 当前目录。"""
+     import os as _os
+     import sys
+     candidates = []
+@@ -79,14 +52,6 @@
+ 
+ WEB_DIST = _find_web_dist()
+ 
+-
+-def _env_flag(name: str) -> bool:
+-    import os as _os
+-    return _os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+-
+-
+-# 过渡期回退开关：aims.env 里写 AIMS_LEGACY_UI=1 并重启，旧版界面出现在 /legacy
+-LEGACY_UI_ENABLED = _env_flag("AIMS_LEGACY_UI")
+ 
+ 
+ def _find_icon() -> Path | None:
+@@ -191,8 +156,6 @@
+         logger.exception("Orphan import recovery failed: %s", e)
+     if WEB_DIST:
+         logger.info("Web UI found: %s", WEB_DIST)
+-    if LEGACY_UI_ENABLED:
+-        logger.warning("AIMS_LEGACY_UI=1: legacy single-file UI served at /legacy (%s)", FRONTEND_PATH)
+     yield
+ 
+ 
+@@ -268,10 +231,11 @@
+ 
+ app.include_router(api_router, prefix=settings.API_V1_PREFIX)
+ 
+-# Serve open-source analysis cores (SheetJS / Chart.js) downloaded at build time
++# 1.2：不再把 cores/vendor 挂成 /cores 静态目录。它原来只给旧版单文件界面加载 SheetJS / Chart.js，
++# 现在这些库由 web_dist 自带；继续挂着会让规则包 JSON 未登录即可下载。CORES_DIR 仍供
++# /analysis/cores-info 报告规则包索引使用。
+ if CORES_DIR is not None:
+-    app.mount("/cores", StaticFiles(directory=str(CORES_DIR)), name="cores")
+-    logger.info("Cores vendor mounted at /cores from %s", CORES_DIR)
++    logger.info("Rule packs found at %s", CORES_DIR)
+ 
+ 
+ class _WebStatic(StaticFiles):
+@@ -338,12 +302,3 @@
+         )
+     return RedirectResponse(url="/app/", status_code=307)
+ 
+-
+-if LEGACY_UI_ENABLED:
+-    @app.get("/legacy", tags=["System"], include_in_schema=False)
+-    def serve_legacy_ui():
+-        """过渡期回退：旧版单文件界面。只有 AIMS_LEGACY_UI=1 时才注册；1.2 版本连同 frontend.html 一起删除。"""
+-        from fastapi.responses import JSONResponse
+-        if FRONTEND_PATH is None or not FRONTEND_PATH.is_file():
+-            return JSONResponse(status_code=404, content={"detail": "frontend.html not found"})
+-        return FileResponse(FRONTEND_PATH, media_type="text/html")
+--- a/app/api/v1/analysis.py
++++ b/app/api/v1/analysis.py
+@@ -332,9 +332,11 @@
+ 
+ @router.get("/cores-info")
+ def cores_info():
+-    """List open-source analysis cores bundled with this build."""
++    """List the analysis cores bundled with this build.
++
++    1.2 起数据分析的解析/绘图库（SheetJS、Chart.js）由前端 web_dist 自带、在浏览器里运行，
++    服务端不再托管 JS 文件；这里只报告随包的规则包索引（cores/vendor/index.json）。"""
+     import json
+-    from pathlib import Path
+     from app.main import CORES_DIR
+     if CORES_DIR is None:
+         return {"available": False, "cores": []}
+@@ -342,5 +344,5 @@
+     if index.is_file():
+         data = json.loads(index.read_text(encoding="utf-8"))
+         return {"available": True, "vendor": str(CORES_DIR), **data}
+-    files = [p.name for p in CORES_DIR.glob("*.js")]
+-    return {"available": True, "vendor": str(CORES_DIR), "cores": [{"filename": f, "local_path": f"/cores/{f}"} for f in files]}
++    return {"available": True, "vendor": str(CORES_DIR), "cores": []}
++
+--- a/app/api/v1/system.py
++++ b/app/api/v1/system.py
+@@ -866,8 +866,8 @@
+         "license": "MIT",
+     })
+ 
+-    # 前端：1.1 起为 web_dist/（版本号由构建脚本写进 web_dist/version.txt）；与 main.py 用同一个查找结果
+-    from app.main import FRONTEND_PATH as _legacy, LEGACY_UI_ENABLED as _legacy_on, WEB_DIST as _web_dist
++    # 前端：web_dist/（版本号由构建脚本写进 web_dist/version.txt）；与 main.py 用同一个查找结果
++    from app.main import WEB_DIST as _web_dist
+     _web_ver = None
+     if _web_dist is not None:
+         try:
+@@ -883,16 +883,7 @@
+         "status": "installed" if _web_dist is not None else "missing",
+         "license": "proprietary",
+     })
+-    if _legacy is not None:
+-        components.append({
+-            "name": "Legacy UI (frontend.html)",
+-            "category": "resource",
+-            "version": None,
+-            "arch": None,
+-            "path": str(_legacy),
+-            "status": "enabled" if _legacy_on else "disabled",
+-            "license": "proprietary",
+-        })
++
+ 
+     # 目录占用汇总（模型/日志/备份）。注意：Settings 里没有 AIMS_DATA_ROOT 字段，
+     # 原来的 getattr(settings, ...) 恒为 None——这个功能静默失效了很久。数据根
+--- a/app/services/ai_cores.py
++++ b/app/services/ai_cores.py
+@@ -145,21 +145,6 @@
+ # itself can't be found anywhere (e.g. an EXE build that forgot to bundle it).
+ # This guarantees the AI Center > Models tab is never empty.
+ _FALLBACK_MANIFEST: list[dict[str, Any]] = [
+-    {"id": "xlsx", "name": "SheetJS Community Edition (xlsx)", "license": "Apache-2.0",
+-     "homepage": "https://github.com/SheetJS/sheetjs",
+-     "url": "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js",
+-     "filename": "xlsx.full.min.js", "purpose": "Parse .xlsx/.xls for Data Analysis import",
+-     "sha256": "cc015130aa8521e7f088f88898eba949ccdcbfb38df0bd129b44b7273c3a6f41"},
+-    {"id": "chartjs", "name": "Chart.js", "license": "MIT",
+-     "homepage": "https://www.chartjs.org/",
+-     "url": "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js",
+-     "filename": "chart.umd.min.js", "purpose": "Trend / curve charts on Data Analysis page",
+-     "sha256": "d2af8974e95271638772e9e9524db5b9a6f58d6ec2d5d781400447b4a31c681e"},
+-    {"id": "chartjs-adapter-date", "name": "chartjs-adapter-date-fns", "license": "MIT",
+-     "homepage": "https://github.com/chartjs/chartjs-adapter-date-fns",
+-     "url": "https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js",
+-     "filename": "chartjs-adapter-date-fns.bundle.min.js", "purpose": "Time axis for Chart.js",
+-     "sha256": "ea7ab30d26c38dcf1f2d26bb43e73a94537b58f1906f55e1a546dd09321b5615"},
+     {"id": "ai-diagnosis-rules", "name": "Analyzer Diagnosis Rule Pack", "license": "MIT",
+      "homepage": "local://cores/ai/diagnosis_rules.json", "url": "local://cores/ai/diagnosis_rules.json",
+      "filename": "ai/diagnosis_rules.json", "purpose": "Offline fault diagnosis rules for AI Center",
+@@ -239,10 +224,10 @@
+ 
+ # 安全报告 M-01：允许下载的核心/模型 host 白名单（manifest 里的全部
+ # url/mirrors + hf-mirror.com 自动替换）。新增来源必须先加进这里。
++# 1.2：前端 JS 库随 web_dist 打包、不再运行时下载，cdn.sheetjs.com / cdn.jsdelivr.net 移出白名单。
+ ALLOWED_DOWNLOAD_HOSTS = frozenset({
+     "huggingface.co", "hf-mirror.com",
+     "modelscope.cn",
+-    "cdn.sheetjs.com", "cdn.jsdelivr.net",
+ })
+ 
+ 
+--- a/app/services/settings_registry.py
++++ b/app/services/settings_registry.py
+@@ -6,7 +6,7 @@
+ 条目，写入前校验，读出时给出生效值。
+ 
+ 只登记有消费方的 key，不加"看起来能配、其实没人读"的开关：
+-- ui.*            —— frontend.html 的 loadSettings / saveSettings
++- ui.*            —— 界面（aims-web stores/app.ts 的 loadUiSettings；api/http.ts 的端点回退）
+ - *_retention_days —— app/services/retention.py 的每日保留任务
+ 没有登记的 key 仍可通过 PUT /system/settings/{key} 存取（行为不变）。
+ """
+@@ -107,10 +107,10 @@
+     SettingDef("ui.refresh_interval", "ui", "界面自动刷新间隔", "Auto refresh interval", "int", 60,
+                min=5, max=3600, unit="秒",
+                help="仪表盘等页面自动重新取数的间隔。太短会加重后端负载。",
+-               consumer="frontend.html saveSettings/loadSettings"),
++               consumer="aims-web stores/app.ts loadUiSettings"),
+     SettingDef("ui.api_endpoint", "ui", "API 端点", "API endpoint", "url", "",
+                max_len=300, help="留空表示使用当前页面所在地址。只在前后端分开部署时需要填写。",
+-               consumer="frontend.html apiBase()"),
++               consumer="aims-web api/http.ts apiBase()"),
+ ]
+ for _k, (_desc, _default) in RETENTION_KEYS.items():
+     _lo, _hi = _RET_LIMITS.get(_k, (7, 3650))
+--- a/app/core/middleware.py
++++ b/app/core/middleware.py
+@@ -89,13 +89,12 @@
+                 add(b"x-frame-options", b"DENY")
+                 add(b"referrer-policy", b"no-referrer")
+                 if not is_api:
+-                    # CSP for the HTML UI (audit item L-6): the frontend is a
+-                    # single self-contained file, so nothing may load from
+-                    # remote origins. script/style keep 'unsafe-inline'
+-                    # because the app is one inline document — the value
+-                    # still blocks any remote script/font/frame injection.
++                    # CSP for the HTML UI (audit item L-6). 1.2 起界面是 Vite 构建的 web_dist：
++                    # 脚本全部是 /app/assets/*.js 外链文件、没有内联脚本，所以 script-src 去掉
++                    # 'unsafe-inline'（内联脚本注入从此直接被浏览器拒绝）。style 仍保留
++                    # 'unsafe-inline'：Element Plus 组件用 style 属性定位弹层/表格列宽。
+                     add(b"content-security-policy",
+-                        b"default-src 'self'; script-src 'self' 'unsafe-inline'; "
++                        b"default-src 'self'; script-src 'self'; "
+                         b"style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                         b"font-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
+                         b"form-action 'self'; base-uri 'self'")
+@@ -303,7 +302,7 @@
+       脚本化的枚举/爬取与 AI 端点的滥用）。
+     - 纯内存实现：单进程 uvicorn，无需 Redis；重启即清零（可接受）。
+     - 超限返回 429 + Retry-After，并附 X-RateLimit-* 头。
+-    - 只对 API 前缀生效；/health、/ui、静态资源不限制。
++    - 只对 API 前缀生效；/health、/ui、/app 静态资源不限制。
+     """
+ 
+     def __init__(self, app, api_prefix: str = "/api/v1",
+--- a/app/deploy/paths.py
++++ b/app/deploy/paths.py
+@@ -8,8 +8,7 @@
+            AIMS.exe                       桌面启动器（托盘 + 服务编排）
+            AIMS-Backend\\AIMS-Backend.exe 后端服务
+            web_dist\\                      界面（aims-web 构建的静态文件，无外网依赖）
+-           frontend.html                  旧版单文件界面（1.1 过渡期回退用，AIMS_LEGACY_UI=1 才启用）
+-           cores\\                          规则包 / 本地 JS 库
++           cores\\                          AI 规则包 / 模型清单
+            pgsql\\bin,lib,share            内置 PostgreSQL 与 pgvector
+            tools\\*.ps1                    运维脚本
+        C:\\ProgramData\\AIMS\\             数据（升级/卸载都不动，除非用户勾选清除）
+--- a/app/deploy/doctor.py
++++ b/app/deploy/doctor.py
+@@ -64,7 +64,7 @@
+     # ---- installation ------------------------------------------------------
+     checks.append(_item("版本", OK, f"程序 {APP_VERSION} / 已安装 {state.get('app_version') or '未知'}"
+                         + (f"（{state.get('updated_at')} 更新）" if state.get("updated_at") else "")))
+-    # 1.1 起界面是 web_dist/（aims-web 构建产物）；frontend.html 只是过渡期回退，不再算必需文件
++    # 界面是 web_dist/（aims-web 构建产物）
+     missing = [str(p) for p in (layout.env_file, layout.root / "web_dist" / "index.html") if not p.exists()]
+     checks.append(_item("安装文件", OK if not missing else FAIL,
+                         "完整" if not missing else f"缺少：{', '.join(missing)}",
+--- a/tools/Windows-Acceptance.ps1
++++ b/tools/Windows-Acceptance.ps1
+@@ -195,13 +195,14 @@
+             "HTTP 200，入口脚本 $( [math]::Round($js.Content.Length/1024,0) ) KB"
+         } | Out-Null
+ 
+-        Invoke-Test '旧版界面默认关闭' {
++        Invoke-Test '旧版界面已下线' {
+             # PowerShell 5 / 7 对 4xx 的异常类型不同，统一用 try/catch 取状态码
+             $code = 0
+             try { $code = (Invoke-WebRequest "http://127.0.0.1:$port/legacy" -UseBasicParsing -TimeoutSec 5).StatusCode }
+             catch { if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode } else { throw } }
+-            if ($code -ne 404) { throw "/legacy 返回 $code：默认安装不应开启 AIMS_LEGACY_UI" }
+-            "404（未开启）"
++            if ($code -ne 404) { throw "/legacy 返回 $code：1.2 起不应再有旧版界面" }
++            if (Test-Path (Join-Path $PROGRAM_DIR 'frontend.html')) { throw "安装目录里还有 frontend.html（升级清理没生效）" }
++            "/legacy 404，安装目录无 frontend.html"
+         } | Out-Null
+ 
+         Invoke-Test '数据库连接与扩展' {
+--- a/scripts/download_cores.py
++++ b/scripts/download_cores.py
+@@ -1,5 +1,9 @@
+ #!/usr/bin/env python3
+-"""Download / copy open-source Data Analysis + AI cores into cores/vendor/ for EXE bundling."""
++"""Copy the AI rule packs (and, with --include-models, GGUF models) into cores/vendor/ for EXE bundling.
++
++1.2: the front-end JS libraries (SheetJS / Chart.js) are no longer listed in cores/manifest.json;
++they are bundled by the web UI build (aims-web -> web_dist) instead.
++"""
+ from __future__ import annotations
+ 
+ import json
+@@ -118,7 +122,7 @@
+     VENDOR.mkdir(parents=True, exist_ok=True)
+ 
+     print("=" * 60)
+-    print(" AIMS — download Data Analysis + AI CORES")
++    print(" AIMS — copy AI rule packs / download models")
+     print("=" * 60)
+     print(f" Vendor dir: {VENDOR}\n")
+     if not include_models:
+--- a/.github/workflows/build-exe.yml
++++ b/.github/workflows/build-exe.yml
+@@ -67,9 +67,17 @@
+             echo "llama-cpp-python==$ver has no prebuilt wheel, trying next..."
+           done
+           echo "Optional AI packages step done"
+-      - name: Download open-source cores
++      - uses: actions/setup-node@v4
++        with:
++          node-version: 20
++          cache: npm
++          cache-dependency-path: aims-web/package-lock.json
++      - name: Build web UI (aims-web -> web_dist)
+         shell: bash
+-        # cores/vendor 本来就在仓库里，这步只是补全；失败也不影响打包
++        run: cd aims-web && npm ci --no-audit --no-fund && npm run build && test -f ../web_dist/index.html
++      - name: Copy AI rule packs
++        shell: bash
++        # cores/vendor/ai 本来就在仓库里，这步只是补全；失败也不影响打包
+         continue-on-error: true
+         env:
+           PYTHONUTF8: "1"
+--- a/.github/workflows/build-installer.yml
++++ b/.github/workflows/build-installer.yml
+@@ -51,6 +51,12 @@
+           python-version: "3.12"
+           cache: pip
+           cache-dependency-path: requirements-exe.txt
++
++      - uses: actions/setup-node@v4
++        with:
++          node-version: 20
++          cache: npm
++          cache-dependency-path: aims-web/package-lock.json
+ 
+       - name: Install Inno Setup 6
+         shell: pwsh
+--- a/packaging/linux/install.sh
++++ b/packaging/linux/install.sh
+@@ -43,7 +43,7 @@
+ mkdir -p "$PREFIX"
+ for d in app cores migrations tools; do rm -rf "${PREFIX:?}/$d"; cp -a "$SRC/$d" "$PREFIX/"; done
+ cp -a "$SRC/requirements.txt" "$SRC/alembic.ini" "$SRC/run_standalone.py" "$PREFIX/"
+-# 界面：1.1 起为 aims-web 构建产物 web_dist/（AIMS_ROOT=$PREFIX，后端在 $PREFIX/web_dist 查找）。
++# 界面：aims-web 构建产物 web_dist/（AIMS_ROOT=$PREFIX，后端在 $PREFIX/web_dist 查找）。
+ # 有 Node 就现场构建；没有就用源码包里已经构建好的 web_dist/（发行包应自带）。
+ if [ ! -f "$SRC/web_dist/index.html" ] || [ "${AIMS_REBUILD_WEB:-0}" = 1 ]; then
+   command -v npm >/dev/null || { echo "缺少 web_dist/ 且没有 Node.js：请安装 Node 20+，或使用自带 web_dist/ 的发行包" >&2; exit 1; }
+@@ -52,8 +52,7 @@
+ fi
+ [ -f "$SRC/web_dist/index.html" ] || { echo "界面构建失败：web_dist/index.html 不存在" >&2; exit 1; }
+ rm -rf "${PREFIX:?}/web_dist"; cp -a "$SRC/web_dist" "$PREFIX/"
+-# 过渡期：旧版单文件界面可选（仅 AIMS_LEGACY_UI=1 时由 /legacy 提供）
+-if [ -f "$SRC/frontend.html" ]; then cp -a "$SRC/frontend.html" "$PREFIX/"; else rm -f "$PREFIX/frontend.html"; fi
++rm -f "$PREFIX/frontend.html"   # 1.2：清掉从旧版本升级留下的单文件界面
+ [ -d "$SRC/engines/bundled" ] && { rm -rf "$PREFIX/engines"; mkdir -p "$PREFIX/engines"; cp -a "$SRC/engines/bundled" "$PREFIX/engines/"; }
+ 
+ echo "==> Python 虚拟环境（首次较慢）"
+--- a/installer/AIMS.iss
++++ b/installer/AIMS.iss
+@@ -109,11 +109,9 @@
+ Source: "..\dist\launcher\AIMS.exe"; DestDir: "{app}"; Flags: ignoreversion
+ Source: "..\dist\launcher\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb,__pycache__\*"
+ Source: "..\dist\backend\AIMS-Backend\*"; DestDir: "{app}\AIMS-Backend"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb,__pycache__\*"
+-; ---- 前端（1.1 起为 aims-web 构建产物 web_dist；后端以 AIMS_ROOT={app} 查找 {app}\web_dist）与规则包 ----
++; ---- 界面（aims-web 构建产物 web_dist；后端以 AIMS_ROOT={app} 查找 {app}\web_dist）与规则包 ----
+ Source: "..\web_dist\*"; DestDir: "{app}\web_dist"; Flags: ignoreversion recursesubdirs createallsubdirs
+-; 过渡期：旧版单文件界面随包分发，仅在 aims.env 写 AIMS_LEGACY_UI=1 时由 /legacy 提供（1.2 删除）
+-Source: "..\frontend.html"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+-Source: "..\cores\*"; DestDir: "{app}\cores"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "models\*.gguf,models\*.part"
++Source: "..\cores\*"; DestDir: "{app}\cores"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "models\*.gguf,models\*.part,vendor\*.js"
+ ; ---- 内置模型（体积大，单独列出，便于按需裁剪） ----
+ Source: "..\cores\models\*.gguf"; DestDir: "{app}\cores\models"; Flags: ignoreversion skipifsourcedoesntexist
+ ; ---- 内置 PostgreSQL（含 pgvector / pg_trgm 扩展）----
+@@ -170,6 +168,11 @@
+ [InstallDelete]
+ ; 升级时先清掉旧版的带哈希资源，避免 web_dist\assets 越积越多
+ Type: filesandordirs; Name: "{app}\web_dist"
++; 1.2：从 1.0/1.1 升级上来时删掉已下线的旧版界面和它的本地 JS 库（规则包 cores\vendor\ai 保留）
++Type: files; Name: "{app}\frontend.html"
++Type: files; Name: "{app}\cores\vendor\xlsx.full.min.js"
++Type: files; Name: "{app}\cores\vendor\chart.umd.min.js"
++Type: files; Name: "{app}\cores\vendor\chartjs-adapter-date-fns.bundle.min.js"
+ 
+ [UninstallDelete]
+ Type: filesandordirs; Name: "{app}\AIMS-Backend"
+--- a/cores/manifest.json
++++ b/cores/manifest.json
+@@ -1,36 +1,6 @@
+ {
+-  "description": "Open-source cores for AIMS Data Analysis + AI Center (downloaded/copied at EXE build time)",
++  "description": "AIMS AI Center cores: rule packs (copied at build time) + downloadable GGUF models. 1.2: front-end JS libraries removed (bundled by web_dist).",
+   "cores": [
+-    {
+-      "id": "xlsx",
+-      "name": "SheetJS Community Edition (xlsx)",
+-      "license": "Apache-2.0",
+-      "homepage": "https://github.com/SheetJS/sheetjs",
+-      "url": "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js",
+-      "filename": "xlsx.full.min.js",
+-      "purpose": "Parse .xlsx/.xls for Data Analysis import",
+-      "sha256": "cc015130aa8521e7f088f88898eba949ccdcbfb38df0bd129b44b7273c3a6f41"
+-    },
+-    {
+-      "id": "chartjs",
+-      "name": "Chart.js",
+-      "license": "MIT",
+-      "homepage": "https://www.chartjs.org/",
+-      "url": "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js",
+-      "filename": "chart.umd.min.js",
+-      "purpose": "Trend / curve charts on Data Analysis page",
+-      "sha256": "d2af8974e95271638772e9e9524db5b9a6f58d6ec2d5d781400447b4a31c681e"
+-    },
+-    {
+-      "id": "chartjs-adapter-date",
+-      "name": "chartjs-adapter-date-fns",
+-      "license": "MIT",
+-      "homepage": "https://github.com/chartjs/chartjs-adapter-date-fns",
+-      "url": "https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js",
+-      "filename": "chartjs-adapter-date-fns.bundle.min.js",
+-      "purpose": "Time axis for Chart.js",
+-      "sha256": "ea7ab30d26c38dcf1f2d26bb43e73a94537b58f1906f55e1a546dd09321b5615"
+-    },
+     {
+       "id": "ai-diagnosis-rules",
+       "name": "Analyzer Diagnosis Rule Pack",
+--- a/cores/vendor/index.json
++++ b/cores/vendor/index.json
+@@ -1,41 +1,5 @@
+ {
+   "cores": [
+-    {
+-      "id": "xlsx",
+-      "name": "SheetJS Community Edition (xlsx)",
+-      "license": "Apache-2.0",
+-      "homepage": "https://github.com/SheetJS/sheetjs",
+-      "filename": "xlsx.full.min.js",
+-      "purpose": "Parse .xlsx/.xls for Data Analysis import",
+-      "local_path": "/cores/xlsx.full.min.js",
+-      "ok": true,
+-      "kind": "data",
+-      "bytes": 951904
+-    },
+-    {
+-      "id": "chartjs",
+-      "name": "Chart.js",
+-      "license": "MIT",
+-      "homepage": "https://www.chartjs.org/",
+-      "filename": "chart.umd.min.js",
+-      "purpose": "Trend / curve charts on Data Analysis page",
+-      "local_path": "/cores/chart.umd.min.js",
+-      "ok": true,
+-      "kind": "data",
+-      "bytes": 205399
+-    },
+-    {
+-      "id": "chartjs-adapter-date",
+-      "name": "chartjs-adapter-date-fns",
+-      "license": "MIT",
+-      "homepage": "https://github.com/chartjs/chartjs-adapter-date-fns",
+-      "filename": "chartjs-adapter-date-fns.bundle.min.js",
+-      "purpose": "Time axis for Chart.js",
+-      "local_path": "/cores/chartjs-adapter-date-fns.bundle.min.js",
+-      "ok": true,
+-      "kind": "data",
+-      "bytes": 50650
+-    },
+     {
+       "id": "ai-diagnosis-rules",
+       "name": "Analyzer Diagnosis Rule Pack",
+--- a/build/dependency_check.ps1
++++ b/build/dependency_check.ps1
+@@ -77,11 +77,18 @@
+     else { Add-Result 'Inno Setup' 'FAIL' '未找到 ISCC.exe' '安装 Inno Setup 6（含中文语言文件）' }
+ 
+     $repo = Split-Path -Parent $PSScriptRoot
+-    foreach ($f in @('frontend.html', 'requirements-exe.txt', 'build_exe.spec', 'installer\AIMS.iss', 'cores\vendor\xlsx.full.min.js')) {
++    foreach ($f in @('aims-web\package.json', 'aims-web\package-lock.json', 'requirements-exe.txt', 'build_exe.spec', 'installer\AIMS.iss', 'cores\vendor\ai\diagnosis_rules.json')) {
+         $p = Join-Path $repo $f
+         if (Test-Path -LiteralPath $p) { Add-Result "源文件 $f" 'OK' '存在' }
+         else { Add-Result "源文件 $f" 'FAIL' '缺失' '恢复该文件后重新构建' }
+     }
++
++    $node = Get-Command node -ErrorAction SilentlyContinue
++    if ($node) {
++        $nv = (& node --version) -replace '^v', ''
++        if ([version]($nv -replace '-.*$', '') -ge [version]'20.0.0') { Add-Result 'Node.js' 'OK' "v$nv" }
++        else { Add-Result 'Node.js' 'FAIL' "v$nv（需要 20+）" '安装 Node.js 20 LTS：https://nodejs.org/' }
++    } else { Add-Result 'Node.js' 'FAIL' '未找到 node' '安装 Node.js 20 LTS（仅构建机需要，目标机不需要）' }
+ 
+     $free = (Get-PSDrive -Name ((Get-Item $repo).PSDrive.Name)).Free / 1GB
+     if ($free -ge 12) { Add-Result '磁盘空间' 'OK' ("{0:N1} GB 可用" -f $free) }
+--- a/build/build_common.ps1
++++ b/build/build_common.ps1
+@@ -7,7 +7,7 @@
+     所以这里的每一步都在把"构建机的便利"转成"目标机的零依赖"：
+ 
+         Python 环境  →  PyInstaller 打包的独立 EXE（内嵌解释器与全部三方库）
+-        前端资源      →  frontend.html（单文件，JS 全部内联，无 CDN）
++        前端资源      →  web_dist\（aims-web 由 Vite 构建，无 CDN）
+         PostgreSQL    →  vendor\pgsql（官方 zip 发行版，随包分发）
+         pgvector      →  vendor\pgsql\lib\vector.dll + share\extension\vector*
+         安装程序      →  Inno Setup 编译出的单文件 Setup.exe
+--- a/build/build_x64.ps1
++++ b/build/build_x64.ps1
+@@ -107,9 +107,9 @@
+ Write-Host ("  web_dist：{0} MB" -f (Get-PackageSizeMB -Path $webDist))
+ # 接口覆盖：后端新增接口但前端没接、也没在 IGNORED 里说明原因 → 不发版
+ Invoke-Checked -Exe $Python -Arguments @((Join-Path $webSrc 'tools\coverage.py')) -What '前端接口覆盖检查'
+-# 过渡期：旧版界面仍随包分发（仅 AIMS_LEGACY_UI=1 时提供），缺了只提示不中断
+-if (-not (Test-Path -LiteralPath (Join-Path $script:RepoRoot 'frontend.html'))) {
+-    Write-Host "  ! 未找到 frontend.html：本安装包不带旧版回退界面" -ForegroundColor Yellow
++# 1.2：旧版界面已删除；如果仓库里又出现 frontend.html（合并分支带回来的），直接中止，免得被误打进包
++if (Test-Path -LiteralPath (Join-Path $script:RepoRoot 'frontend.html')) {
++    throw "仓库根目录出现了 frontend.html：1.2 起旧版界面已下线，请删除该文件后重新构建"
+ }
+ 
+ # --------------------------------------------------------------------------- #

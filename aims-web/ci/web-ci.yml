@@ -1,0 +1,126 @@
+name: web-ci
+# 新前端 aims-web 的持续集成：
+#   1) check  —— 类型检查、单元测试、构建（每次 push / PR 改到 aims-web 或后端接口时跑，约 2 分钟）
+#   2) e2e    —— 起真实后端（SQLite 临时库 + BOOTSTRAP_ADMIN），Playwright 跑端到端测试（约 5 分钟）
+# 产物只保留 3 天，体积很小（web_dist 约 2 MB、失败时的 Playwright 报告），不会撑爆 500 MB 配额。
+# 打包 EXE / 安装包仍由 build-exe.yml / build-installer.yml 负责：它们在 build_x64.ps1 里先 npm run build。
+on:
+  push:
+    branches: [main, master]
+    paths: ["aims-web/**", "app/**", ".github/workflows/web-ci.yml"]
+  pull_request:
+    paths: ["aims-web/**", "app/**", ".github/workflows/web-ci.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: aims-web
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: aims-web/package-lock.json
+      - run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Unit tests
+        run: npx vitest run --reporter=default
+      - name: API coverage (backend routes vs frontend calls)
+        working-directory: .
+        run: python3 aims-web/tools/coverage.py
+      - name: Build
+        run: npx vite build
+        env:
+          VITE_APP_VERSION: ${{ github.sha }}
+      - name: Bundle size report
+        run: |
+          echo "### web_dist" >> $GITHUB_STEP_SUMMARY
+          du -sh ../web_dist | tee -a $GITHUB_STEP_SUMMARY
+          find ../web_dist/assets -name '*.js' -size +500k -exec ls -lh {} \; | tee -a $GITHUB_STEP_SUMMARY || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web_dist
+          path: web_dist
+          retention-days: 3
+
+  e2e:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      APP_ENV: development
+      DATABASE_URL: sqlite:///./e2e.db
+      AUTO_INIT_DB: "true"
+      SEED_DEMO_DATA: "false"
+      ALLOW_DEV_ADMIN: "false"
+      RATE_LIMIT_ENABLED: "false"
+      BOOTSTRAP_ADMIN_USERNAME: e2eadmin
+      AIMS_E2E_USER: e2eadmin
+      AIMS_E2E_URL: http://127.0.0.1:8000/app/
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: aims-web/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: web_dist
+          path: web_dist
+      - name: Generate throw-away secrets
+        working-directory: .
+        run: |
+          echo "SECRET_KEY=$(python -c 'import secrets;print(secrets.token_urlsafe(48))')" >> $GITHUB_ENV
+          PW="E2e-$(python -c 'import secrets;print(secrets.token_urlsafe(12))')-Pw9!"
+          echo "::add-mask::$PW"
+          echo "BOOTSTRAP_ADMIN_PASSWORD=$PW" >> $GITHUB_ENV
+          echo "AIMS_E2E_PASS=$PW" >> $GITHUB_ENV
+      - name: Install backend (without local AI stack)
+        working-directory: .
+        run: |
+          python -m pip install --upgrade pip
+          grep -v -E '^(llama-cpp-python|pyinstaller)' requirements.txt > /tmp/req-ci.txt
+          pip install -r /tmp/req-ci.txt
+      - name: Start backend
+        working-directory: .
+        run: |
+          nohup python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > backend.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8000/health && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8000/app/ > /dev/null || (echo "::error::/app/ not served — is the main.py patch applied?"; cat backend.log; exit 1)
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Playwright
+        run: npx playwright test
+      - name: Backend log
+        if: failure()
+        working-directory: .
+        run: tail -n 300 backend.log
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: aims-web/playwright-report
+          retention-days: 3

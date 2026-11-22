@@ -1,0 +1,75 @@
+/*
+ * Material You 风格主题（参考 FlClash 的观感）：浅色/深色两套，主色可换（app.accent），
+ * 通过覆盖 Element Plus 的 CSS 变量实现，组件本身不用改。
+ */
+:root {
+  --md-primary: var(--accent, #3d6fe0);
+  --md-surface: #fbf8fd;
+  --md-surface-1: #f3f1f8;
+  --md-surface-2: #eceaf3;
+  --md-on-surface: #1b1b21;
+  --md-outline: #c6c5d0;
+  --md-radius: 16px;
+  --md-radius-sm: 10px;
+
+  --el-color-primary: var(--md-primary);
+  --el-bg-color-page: var(--md-surface);
+  --el-bg-color: #ffffff;
+  --el-border-radius-base: var(--md-radius-sm);
+  --el-border-radius-small: 8px;
+  --el-border-color: var(--md-outline);
+  --el-border-color-light: #dedde6;
+  --el-border-color-lighter: #e9e8ef;
+  --el-font-size-base: 14px;
+}
+html.dark {
+  --md-surface: #131318;
+  --md-surface-1: #1b1b21;
+  --md-surface-2: #23232a;
+  --md-on-surface: #e4e1e9;
+  --md-outline: #46464f;
+  --el-bg-color-page: var(--md-surface);
+  --el-bg-color: #1b1b21;
+  --el-bg-color-overlay: #23232a;
+  --el-fill-color-blank: #1b1b21;
+  --el-border-color-light: #34343c;
+  --el-border-color-lighter: #2a2a31;
+}
+
+html, body, #app { margin: 0; padding: 0; height: 100%; }
+body {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  color: var(--md-on-surface);
+  background: var(--md-surface);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+* { box-sizing: border-box; }
+
+/* 卡片：无阴影、大圆角、浅色容器（M3 filled card） */
+.el-card { border-radius: var(--md-radius) !important; border: none !important; background: var(--md-surface-1) !important; box-shadow: none !important; }
+.el-card__header { border-bottom: none !important; font-weight: 600; padding-bottom: 4px !important; }
+/* 按钮：胶囊形 */
+.el-button { border-radius: 999px; }
+.el-button--primary:not(.is-link):not(.is-text) { box-shadow: none; }
+/* 输入框 / 下拉：圆角 */
+.el-input__wrapper, .el-select__wrapper, .el-textarea__inner { border-radius: var(--md-radius-sm) !important; }
+/* 弹窗 / 抽屉：大圆角 */
+.el-dialog { border-radius: 28px !important; padding: 20px 24px !important; }
+.el-drawer { border-radius: 28px 0 0 28px; }
+.el-message-box { border-radius: 28px !important; }
+/* 表格：去竖线，行更高，表头淡色 */
+.el-table { --el-table-border-color: var(--el-border-color-lighter); --el-table-header-bg-color: var(--md-surface-2); border-radius: var(--md-radius-sm); overflow: hidden; }
+.el-table th.el-table__cell { font-weight: 600; }
+.el-table--border .el-table__inner-wrapper::after, .el-table--border::after, .el-table--border::before { display: none; }
+/* 标签页：去下划线，选中项胶囊高亮 */
+.el-tabs__nav-wrap::after { display: none; }
+.el-tag { border-radius: 8px; }
+
+/* 手机：减小页面边距；表格横向滚动 */
+@media (max-width: 599px) {
+  .el-main { padding: 12px !important; }
+  .el-dialog { width: calc(100vw - 24px) !important; margin-top: 8vh !important; padding: 16px !important; }
+  .el-drawer { width: 100% !important; border-radius: 28px 28px 0 0; }
+  .el-col { margin-bottom: 12px; }
+}

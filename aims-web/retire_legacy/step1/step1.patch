@@ -1,0 +1,750 @@
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -1,4 +1,13 @@
+ # ===== AIMS Backend - FastAPI application image =====
++# 1) 构建界面（aims-web → /web/web_dist）：Node 只在构建阶段用，最终镜像里没有 Node
++FROM node:20-slim AS web
++WORKDIR /web/aims-web
++COPY aims-web/package.json aims-web/package-lock.json* ./
++RUN if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
++COPY aims-web/ ./
++RUN npm run build && test -f /web/web_dist/index.html
++
++# 2) 后端
+ FROM python:3.11-slim AS base
+ 
+ ENV PYTHONDONTWRITEBYTECODE=1 \
+@@ -18,8 +27,9 @@
+ RUN pip install --upgrade pip && pip install -r requirements.txt
+ 
+ COPY app ./app
+-COPY frontend.html ./frontend.html
++COPY --from=web /web/web_dist ./web_dist
+ COPY cores ./cores
++# 旧版单文件界面不再进镜像（容器里没有 AIMS_LEGACY_UI 回退的需要；要的话自行 COPY 并设环境变量）
+ 
+ # Run unprivileged
+ RUN useradd --system --uid 10001 --home-dir /app aims \
+--- a/BUILD_SIMPLE.bat
++++ b/BUILD_SIMPLE.bat
+@@ -69,13 +69,17 @@
+   )
+ )
+ 
+-if not exist frontend.html (
+-  for %%F in (*.html) do (
+-    copy /Y "%%F" frontend.html >nul
+-    goto :gothtml
+-  )
++echo.
++echo Building web UI (aims-web -^> web_dist)...
++call "%~dp0build_web.bat"
++if errorlevel 1 (
++  echo [ERROR] web UI build failed - stopping ^(the EXE would open to a 404 page^).
++  pause
++  exit /b 1
+ )
+-:gothtml
++REM Transitional: bundle the legacy UI only if present (served at /legacy with AIMS_LEGACY_UI=1)
++set "LEGACY_DATA="
++if exist frontend.html set "LEGACY_DATA=--add-data frontend.html;."
+ 
+ REM do NOT delete "build\": it holds the project's own release scripts (see build_exe.bat)
+ if exist .pyi-work rmdir /s /q .pyi-work
+@@ -90,7 +94,7 @@
+ echo.
+ 
+ echo Building EXE...
+-pyinstaller --noconfirm --clean --workpath .pyi-work --onedir --console --name AIMS-Backend --add-data "frontend.html;." --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import uvicorn --hidden-import fastapi --hidden-import sqlalchemy --hidden-import pydantic_settings --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module pytest run_standalone.py
++pyinstaller --noconfirm --clean --workpath .pyi-work --onedir --console --name AIMS-Backend --add-data "web_dist;web_dist" %LEGACY_DATA% --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import uvicorn --hidden-import fastapi --hidden-import sqlalchemy --hidden-import pydantic_settings --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module pytest run_standalone.py
+ 
+ echo.
+ if exist dist\AIMS-Backend\AIMS-Backend.exe (
+--- a/.dockerignore
++++ b/.dockerignore
+@@ -13,3 +13,8 @@
+ *.db
+ .env.*
+ !.env.example
++# 前端：只要源码，依赖和产物在镜像内重新生成
++aims-web/node_modules
++aims-web/playwright-report
++aims-web/test-results
++web_dist
+--- /dev/null
++++ b/build_web.bat
+@@ -0,0 +1,61 @@
++@echo off
++REM ============================================================================
++REM  AIMS - build the web UI (aims-web -> web_dist\) for the simple build scripts.
++REM  Called by build_exe.bat / build_onefile.bat / BUILD_SIMPLE.bat. Returns errorlevel 1 on failure.
++REM  Needs Node.js 20+ on the BUILD machine only (target machines just get static files).
++REM  Set AIMS_SKIP_WEB_BUILD=1 to reuse an existing web_dist\ (e.g. built in CI) without Node.
++REM  Keep this file pure ASCII: cmd.exe reads it with the OEM code page (GBK on Chinese Windows).
++REM ============================================================================
++setlocal
++cd /d "%~dp0"
++
++if "%AIMS_SKIP_WEB_BUILD%"=="1" (
++    if exist web_dist\index.html (
++        echo [web] AIMS_SKIP_WEB_BUILD=1 - reusing existing web_dist\
++        endlocal & exit /b 0
++    )
++    echo [ERROR] AIMS_SKIP_WEB_BUILD=1 but web_dist\index.html does not exist.
++    endlocal & exit /b 1
++)
++
++if not exist aims-web\package.json (
++    echo [ERROR] aims-web\package.json not found - run this from the project folder.
++    endlocal & exit /b 1
++)
++
++where npm.cmd >nul 2>&1
++if errorlevel 1 (
++    echo [ERROR] Node.js / npm not found in PATH.
++    echo         Install Node.js 20 LTS from https://nodejs.org/ and re-run,
++    echo         or copy a prebuilt web_dist\ here and set AIMS_SKIP_WEB_BUILD=1.
++    endlocal & exit /b 1
++)
++
++pushd aims-web
++if exist package-lock.json (
++    echo [web] npm ci ...
++    call npm.cmd ci --no-audit --no-fund
++) else (
++    echo [web] package-lock.json missing - running npm install ^(commit the generated lock file^)
++    call npm.cmd install --no-audit --no-fund
++)
++if errorlevel 1 (
++    popd
++    echo [ERROR] npm install failed
++    endlocal & exit /b 1
++)
++echo [web] npm run build ...
++call npm.cmd run build
++if errorlevel 1 (
++    popd
++    echo [ERROR] web build failed - see the errors above
++    endlocal & exit /b 1
++)
++popd
++
++if not exist web_dist\index.html (
++    echo [ERROR] web build finished but web_dist\index.html is missing
++    endlocal & exit /b 1
++)
++echo [web] OK: web_dist\
++endlocal & exit /b 0
+--- a/build_exe.bat
++++ b/build_exe.bat
+@@ -121,15 +121,15 @@
+ 
+ echo.
+ :SKIP_AI
+-echo [3/4] Check frontend.html...
+-if not exist frontend.html (
+-    for %%F in (*.html) do (
+-        copy /Y "%%F" frontend.html >nul
+-        goto :html_ok
+-    )
++echo [3/4] Build web UI (aims-web -^> web_dist)...
++call "%~dp0build_web.bat"
++if errorlevel 1 (
++    echo [ERROR] web UI build failed - the EXE would open to a 404 page, stopping.
++    goto END
+ )
+-:html_ok
+-if exist frontend.html (echo frontend.html OK) else (echo [WARN] no frontend.html)
++REM Transitional: the legacy single-file UI is still bundled when present (served at /legacy
++REM only with AIMS_LEGACY_UI=1). It is optional now - no more guessing from *.html.
++if exist frontend.html (echo legacy frontend.html found - bundled for /legacy) else (echo no legacy frontend.html - fine)
+ 
+ echo.
+ 
+@@ -156,7 +156,9 @@
+ 
+ :CLI
+ echo Using command-line build...
+-pyinstaller --noconfirm --clean --workpath .pyi-work --onedir --console --name AIMS-Backend --icon assets\aims.ico --add-data "frontend.html;." --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import uvicorn --hidden-import fastapi --hidden-import starlette --hidden-import sqlalchemy --hidden-import pydantic --hidden-import pydantic_settings --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import pandas --hidden-import openpyxl --hidden-import xlrd --hidden-import webview --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms --hidden-import proxy_tools --hidden-import bottle --hidden-import clr_loader --hidden-import pythonnet --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module watchfiles --exclude-module uvloop --exclude-module httptools --exclude-module pytest run_standalone.py
++set "LEGACY_DATA="
++if exist frontend.html set "LEGACY_DATA=--add-data frontend.html;."
++pyinstaller --noconfirm --clean --workpath .pyi-work --onedir --console --name AIMS-Backend --icon assets\aims.ico --add-data "web_dist;web_dist" %LEGACY_DATA% --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import uvicorn --hidden-import fastapi --hidden-import starlette --hidden-import sqlalchemy --hidden-import pydantic --hidden-import pydantic_settings --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import pandas --hidden-import openpyxl --hidden-import xlrd --hidden-import webview --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms --hidden-import proxy_tools --hidden-import bottle --hidden-import clr_loader --hidden-import pythonnet --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module watchfiles --exclude-module uvloop --exclude-module httptools --exclude-module pytest run_standalone.py
+ if errorlevel 1 (
+     echo.
+     echo BUILD FAILED - copy the error above
+@@ -168,7 +170,7 @@
+ echo ============================================================
+ echo  BUILD OK
+ echo  Run: dist\AIMS-Backend\AIMS-Backend.exe
+-echo  URL: http://127.0.0.1:8000/ui
++echo  URL: http://127.0.0.1:8000/ui  ^(redirects to the new web UI at /app/^)
+ echo  Login: admin / admin  ^(you must set a new password on first sign-in^)
+ echo ============================================================
+ goto END
+--- a/build_onefile.bat
++++ b/build_onefile.bat
+@@ -90,18 +90,22 @@
+ )
+ 
+ :SKIP_AI
+-if not exist frontend.html (
+-    if exist "AIMS_?????????.html" copy /Y "AIMS_?????????.html" frontend.html >nul
++echo Building web UI (aims-web -^> web_dist)...
++call "%~dp0build_web.bat"
++if errorlevel 1 (
++    echo [ERROR] web UI build failed - stopping ^(the EXE would open to a 404 page^).
++    pause
++    exit /b 1
+ )
+-if not exist frontend.html (
+-    for %%F in (AIMS_*.html) do copy /Y "%%F" frontend.html >nul
+-)
++REM Transitional: bundle the legacy UI only if it is present (served at /legacy with AIMS_LEGACY_UI=1)
++set "LEGACY_DATA="
++if exist frontend.html set "LEGACY_DATA=--add-data frontend.html;."
+ 
+ REM do NOT delete "build\": it holds the project's own release scripts (see build_exe.bat)
+ if exist .pyi-work rmdir /s /q .pyi-work
+ if exist dist\AIMS-Backend.exe del /f dist\AIMS-Backend.exe
+ 
+-pyinstaller --noconfirm --clean --workpath .pyi-work --onefile --console --name AIMS-Backend --icon assets\aims.ico --add-data "frontend.html;." --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import uvicorn --hidden-import fastapi --hidden-import starlette --hidden-import sqlalchemy --hidden-import pydantic --hidden-import pydantic_settings --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import pandas --hidden-import openpyxl --hidden-import xlrd --hidden-import webview --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms --hidden-import proxy_tools --hidden-import bottle --hidden-import clr_loader --hidden-import pythonnet --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module watchfiles --exclude-module uvloop --exclude-module httptools --exclude-module pytest run_standalone.py
++pyinstaller --noconfirm --clean --workpath .pyi-work --onefile --console --name AIMS-Backend --icon assets\aims.ico --add-data "web_dist;web_dist" %LEGACY_DATA% --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import uvicorn --hidden-import fastapi --hidden-import starlette --hidden-import sqlalchemy --hidden-import pydantic --hidden-import pydantic_settings --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import pandas --hidden-import openpyxl --hidden-import xlrd --hidden-import webview --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms --hidden-import proxy_tools --hidden-import bottle --hidden-import clr_loader --hidden-import pythonnet --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module watchfiles --exclude-module uvloop --exclude-module httptools --exclude-module pytest run_standalone.py
+ 
+ if errorlevel 1 (
+     echo BUILD FAILED
+@@ -109,7 +113,6 @@
+     exit /b 1
+ )
+ 
+-echo OK: dist\AIMS-Backend.exe
+-if exist frontend.html copy /Y frontend.html dist\ >nul
++echo OK: dist\AIMS-Backend.exe  ^(web UI is embedded; open http://127.0.0.1:8000/ui^)
+ pause
+ endlocal
+--- a/build_exe.spec
++++ b/build_exe.spec
+@@ -6,11 +6,17 @@
+ 
+ block_cipher = None
+ 
+-# Only ASCII-named HTML to avoid encoding issues on Windows
+ datas = []
+-for name in ("frontend.html",):
+-    if os.path.isfile(name):
+-        datas.append((name, "."))
++# 新前端（cd aims-web && npm run build 生成 web_dist/）。1.1 起是唯一界面，缺了就直接失败，
++# 免得打出一个打开就是 404 的 EXE。
++if not os.path.isfile(os.path.join("web_dist", "index.html")):
++    raise SystemExit("web_dist/index.html not found: run `npm ci && npm run build` in aims-web first")
++for root, _dirs, files in os.walk("web_dist"):
++    for fn in files:
++        datas.append((os.path.join(root, fn), os.path.normpath(root)))
++# 过渡期：旧版单文件界面仍随包分发，只在 AIMS_LEGACY_UI=1 时由 /legacy 提供（1.2 删除）
++if os.path.isfile("frontend.html"):
++    datas.append(("frontend.html", "."))
+ # Tab / window icon served at /favicon.ico
+ if os.path.isfile("assets/aims.ico"):
+     datas.append(("assets/aims.ico", "assets"))
+--- a/app/main.py
++++ b/app/main.py
+@@ -55,7 +55,38 @@
+     return None
+ 
+ 
+-FRONTEND_PATH = _find_frontend()
++FRONTEND_PATH = _find_frontend()   # 旧版单文件界面：1.1 起只在 AIMS_LEGACY_UI=1 时通过 /legacy 提供
++
++
++def _find_web_dist() -> Path | None:
++    """新前端（aims-web 的 Vite 构建产物 web_dist/）。查找顺序与 frontend.html 一致。"""
++    import os as _os
++    import sys
++    candidates = []
++    if getattr(sys, "frozen", False):
++        candidates.append(Path(sys.executable).parent / "web_dist")
++        if hasattr(sys, "_MEIPASS"):
++            candidates.append(Path(sys._MEIPASS) / "web_dist")
++    if _os.environ.get("AIMS_ROOT"):
++        candidates.append(Path(_os.environ["AIMS_ROOT"]).expanduser() / "web_dist")
++    candidates.append(Path(__file__).resolve().parent.parent / "web_dist")
++    candidates.append(Path.cwd() / "web_dist")
++    for c in candidates:
++        if (c / "index.html").is_file():
++            return c
++    return None
++
++
++WEB_DIST = _find_web_dist()
++
++
++def _env_flag(name: str) -> bool:
++    import os as _os
++    return _os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
++
++
++# 过渡期回退开关：aims.env 里写 AIMS_LEGACY_UI=1 并重启，旧版界面出现在 /legacy
++LEGACY_UI_ENABLED = _env_flag("AIMS_LEGACY_UI")
+ 
+ 
+ def _find_icon() -> Path | None:
+@@ -158,8 +189,10 @@
+             recover_orphan_imports(_s)
+     except Exception as e:
+         logger.exception("Orphan import recovery failed: %s", e)
+-    if FRONTEND_PATH:
+-        logger.info("Frontend prototype found: %s", FRONTEND_PATH)
++    if WEB_DIST:
++        logger.info("Web UI found: %s", WEB_DIST)
++    if LEGACY_UI_ENABLED:
++        logger.warning("AIMS_LEGACY_UI=1: legacy single-file UI served at /legacy (%s)", FRONTEND_PATH)
+     yield
+ 
+ 
+@@ -241,6 +274,26 @@
+     logger.info("Cores vendor mounted at /cores from %s", CORES_DIR)
+ 
+ 
++class _WebStatic(StaticFiles):
++    """新前端静态文件：index.html 不缓存（升级后立即拿到新入口），带哈希的 assets/* 长缓存。"""
++
++    async def get_response(self, path, scope):
++        resp = await super().get_response(path, scope)
++        if path in ("", ".", "index.html") or path.endswith(".html"):
++            resp.headers["Cache-Control"] = "no-cache"
++        elif path.startswith("assets/"):
++            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
++        return resp
++
++
++if WEB_DIST is not None:
++    # html=True：/app/ 返回 index.html；前端用 hash 路由，不需要服务端 history 回退
++    app.mount("/app", _WebStatic(directory=str(WEB_DIST), html=True), name="web")
++    logger.info("Web UI mounted at /app from %s", WEB_DIST)
++else:
++    logger.warning("web_dist not found: the UI at /ui will return 404 (run `npm run build` in aims-web)")
++
++
+ 
+ @app.get("/health", tags=["System"])
+ def health_check():
+@@ -254,7 +307,7 @@
+ def root():
+     body = {
+         "message": f"{settings.APP_NAME} is running",
+-        "ui": "/ui" if FRONTEND_PATH else None,
++        "ui": "/ui" if WEB_DIST else None,
+         "api_prefix": settings.API_V1_PREFIX,
+         "login": "POST /api/v1/auth/login",
+     }
+@@ -273,11 +326,24 @@
+ 
+ @app.get("/ui", tags=["System"], include_in_schema=False)
+ def serve_ui():
+-    """Serve the AIMS HTML prototype for standalone / EXE mode."""
+-    if FRONTEND_PATH is None or not FRONTEND_PATH.is_file():
+-        from fastapi.responses import JSONResponse
++    """界面入口（托盘、安装说明、网络设置里的 http://…/ui 地址保持不变）→ 跳到新前端 /app/。
++
++    托盘的深链接（#dev/<编号>、#alarm、#sys/advanced）在浏览器里随跳转保留在 hash 中，
++    由新前端 main.ts 的 legacyRoute 改写成新路由；服务端收不到 hash，这里不用处理。"""
++    from fastapi.responses import JSONResponse, RedirectResponse
++    if WEB_DIST is None:
+         return JSONResponse(
+             status_code=404,
+-            content={"detail": "Frontend HTML not found. Place AIMS_完整版.html next to the EXE."},
++            content={"detail": "Web UI not found: web_dist/ is missing next to the EXE (build with `npm run build` in aims-web)."},
+         )
+-    return FileResponse(FRONTEND_PATH, media_type="text/html")
++    return RedirectResponse(url="/app/", status_code=307)
++
++
++if LEGACY_UI_ENABLED:
++    @app.get("/legacy", tags=["System"], include_in_schema=False)
++    def serve_legacy_ui():
++        """过渡期回退：旧版单文件界面。只有 AIMS_LEGACY_UI=1 时才注册；1.2 版本连同 frontend.html 一起删除。"""
++        from fastapi.responses import JSONResponse
++        if FRONTEND_PATH is None or not FRONTEND_PATH.is_file():
++            return JSONResponse(status_code=404, content={"detail": "frontend.html not found"})
++        return FileResponse(FRONTEND_PATH, media_type="text/html")
+--- a/app/deploy/paths.py
++++ b/app/deploy/paths.py
+@@ -7,7 +7,8 @@
+        C:\\Program Files\\AIMS\\           程序（只读，升级时整体替换）
+            AIMS.exe                       桌面启动器（托盘 + 服务编排）
+            AIMS-Backend\\AIMS-Backend.exe 后端服务
+-           frontend.html                  单文件界面（无外网依赖）
++           web_dist\\                      界面（aims-web 构建的静态文件，无外网依赖）
++           frontend.html                  旧版单文件界面（1.1 过渡期回退用，AIMS_LEGACY_UI=1 才启用）
+            cores\\                          规则包 / 本地 JS 库
+            pgsql\\bin,lib,share            内置 PostgreSQL 与 pgvector
+            tools\\*.ps1                    运维脚本
+@@ -43,7 +44,7 @@
+ 
+ 
+ def install_root() -> Path:
+-    """程序目录：拥有 AIMS.exe / pgsql / frontend.html 的那个目录。"""
++    """程序目录：拥有 AIMS.exe / pgsql / web_dist 的那个目录。"""
+     override = os.environ.get("AIMS_ROOT")
+     if override:
+         return Path(override).expanduser().resolve()
+--- a/app/deploy/doctor.py
++++ b/app/deploy/doctor.py
+@@ -64,7 +64,8 @@
+     # ---- installation ------------------------------------------------------
+     checks.append(_item("版本", OK, f"程序 {APP_VERSION} / 已安装 {state.get('app_version') or '未知'}"
+                         + (f"（{state.get('updated_at')} 更新）" if state.get("updated_at") else "")))
+-    missing = [str(p) for p in (layout.env_file, layout.root / "frontend.html") if not p.exists()]
++    # 1.1 起界面是 web_dist/（aims-web 构建产物）；frontend.html 只是过渡期回退，不再算必需文件
++    missing = [str(p) for p in (layout.env_file, layout.root / "web_dist" / "index.html") if not p.exists()]
+     checks.append(_item("安装文件", OK if not missing else FAIL,
+                         "完整" if not missing else f"缺少：{', '.join(missing)}",
+                         "" if not missing else "重新运行安装程序（覆盖安装不会动数据）"))
+--- a/app/deploy/conf.py
++++ b/app/deploy/conf.py
+@@ -160,7 +160,7 @@
+         "====================================\n"
+         "\n"
+         "登录入口：桌面快捷方式「AIMS」，或浏览器打开\n"
+-        f"    http://127.0.0.1:{api_port}/frontend.html\n"
++        f"    http://127.0.0.1:{api_port}/ui\n"
+         "\n"
+         f"用户名：{username}\n"
+         f"初始密码：{password}\n"
+--- a/app/api/v1/system.py
++++ b/app/api/v1/system.py
+@@ -866,17 +866,33 @@
+         "license": "MIT",
+     })
+ 
+-    # 前端与文档解析组件
+-    frontend = Path(__file__).resolve().parents[2] / "frontend.html"
++    # 前端：1.1 起为 web_dist/（版本号由构建脚本写进 web_dist/version.txt）；与 main.py 用同一个查找结果
++    from app.main import FRONTEND_PATH as _legacy, LEGACY_UI_ENABLED as _legacy_on, WEB_DIST as _web_dist
++    _web_ver = None
++    if _web_dist is not None:
++        try:
++            _web_ver = (_web_dist / "version.txt").read_text(encoding="utf-8").strip() or None
++        except OSError:
++            _web_ver = None
+     components.append({
+-        "name": "Frontend (单文件应用)",
++        "name": "Web UI (aims-web)",
+         "category": "resource",
+-        "version": None,
++        "version": _web_ver,
+         "arch": None,
+-        "path": str(frontend) if frontend.exists() else None,
+-        "status": "installed" if frontend.exists() else "missing",
++        "path": str(_web_dist) if _web_dist is not None else None,
++        "status": "installed" if _web_dist is not None else "missing",
+         "license": "proprietary",
+     })
++    if _legacy is not None:
++        components.append({
++            "name": "Legacy UI (frontend.html)",
++            "category": "resource",
++            "version": None,
++            "arch": None,
++            "path": str(_legacy),
++            "status": "enabled" if _legacy_on else "disabled",
++            "license": "proprietary",
++        })
+ 
+     # 目录占用汇总（模型/日志/备份）。注意：Settings 里没有 AIMS_DATA_ROOT 字段，
+     # 原来的 getattr(settings, ...) 恒为 None——这个功能静默失效了很久。数据根
+--- a/tools/Windows-Acceptance.ps1
++++ b/tools/Windows-Acceptance.ps1
+@@ -126,12 +126,13 @@
+ 
+ if ($installOk) {
+     Invoke-Test '程序文件齐全' {
+-        foreach ($f in @($LAUNCHER, $BACKEND, (Join-Path $PROGRAM_DIR 'frontend.html'),
+-                         (Join-Path $PROGRAM_DIR 'pgsql\bin\pg_ctl.exe'),
+-                         (Join-Path $PROGRAM_DIR 'cores\vendor\xlsx.full.min.js'))) {
++        foreach ($f in @($LAUNCHER, $BACKEND, (Join-Path $PROGRAM_DIR 'web_dist\index.html'),
++                         (Join-Path $PROGRAM_DIR 'pgsql\bin\pg_ctl.exe'))) {
+             if (-not (Test-Path $f)) { throw "缺少 $f" }
+         }
+-        "启动器/后端/前端/数据库/本地前端库 全部存在"
++        $assets = @(Get-ChildItem (Join-Path $PROGRAM_DIR 'web_dist\assets') -Filter *.js -ErrorAction SilentlyContinue)
++        if ($assets.Count -eq 0) { throw "web_dist\assets 下没有 JS 文件（前端构建不完整）" }
++        "启动器/后端/前端（$($assets.Count) 个 JS）/数据库 全部存在"
+     } | Out-Null
+ 
+     Invoke-Test '数据目录分离（程序与数据不同盘/不同目录）' {
+@@ -182,9 +183,25 @@
+     if ($started) {
+         $port = Get-ApiPort
+         Invoke-Test '主界面可访问' {
++            # /ui 307 跳到 /app/（Invoke-WebRequest 默认跟随跳转）；新入口 index.html 只有 1 KB 左右，
++            # 真正的界面在 assets/*.js 里，所以再取一个入口脚本确认能下载
+             $r = Invoke-WebRequest "http://127.0.0.1:$port/ui" -UseBasicParsing -TimeoutSec 10
+-            if ($r.StatusCode -ne 200 -or $r.Content.Length -lt 5000) { throw "界面返回异常（$($r.StatusCode)，$($r.Content.Length) 字节）" }
+-            "HTTP 200，$( [math]::Round($r.Content.Length/1024,0) ) KB"
++            if ($r.StatusCode -ne 200 -or $r.Content -notmatch '<div id="app">') { throw "界面入口异常（$($r.StatusCode)，$($r.Content.Length) 字节）" }
++            $m = [regex]::Match($r.Content, 'src="(/app/assets/[^"]+\.js)"')
++            if (-not $m.Success) { throw "index.html 里没有入口脚本" }
++            $js = Invoke-WebRequest ("http://127.0.0.1:$port" + $m.Groups[1].Value) -UseBasicParsing -TimeoutSec 10
++            if ($js.StatusCode -ne 200 -or $js.Content.Length -lt 20000) { throw "入口脚本异常（$($js.StatusCode)，$($js.Content.Length) 字节）" }
++            if ($r.Headers['Cache-Control'] -notmatch 'no-cache') { throw "index.html 缺少 Cache-Control: no-cache（升级后可能看到旧界面）" }
++            "HTTP 200，入口脚本 $( [math]::Round($js.Content.Length/1024,0) ) KB"
++        } | Out-Null
++
++        Invoke-Test '旧版界面默认关闭' {
++            # PowerShell 5 / 7 对 4xx 的异常类型不同，统一用 try/catch 取状态码
++            $code = 0
++            try { $code = (Invoke-WebRequest "http://127.0.0.1:$port/legacy" -UseBasicParsing -TimeoutSec 5).StatusCode }
++            catch { if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode } else { throw } }
++            if ($code -ne 404) { throw "/legacy 返回 $code：默认安装不应开启 AIMS_LEGACY_UI" }
++            "404（未开启）"
+         } | Out-Null
+ 
+         Invoke-Test '数据库连接与扩展' {
+--- a/build/build_x64.ps1
++++ b/build/build_x64.ps1
+@@ -8,7 +8,7 @@
+         依赖检查 → 建立构建环境 → 获取内置 PostgreSQL/pgvector →
+         打包启动器与后端 → 冒烟测试 → 编译安装程序 → 输出构建报告
+ 
+-    构建机需要：Windows 10/11 x64、Python 3.10-3.12、Inno Setup 6、联网。
++    构建机需要：Windows 10/11 x64、Python 3.10-3.12、Node.js 20+、Inno Setup 6、联网。
+     目标机需要：什么都没装过的干净 Windows —— 这正是打包的目的。
+ 
+ .EXAMPLE
+@@ -81,17 +81,35 @@
+ Write-Host ("  pgvector：" + $(if ($hasVector) { '已内置' } else { '未内置（EMBEDDING_STORAGE=json 回退，功能不缺失）' }))
+ 
+ # --------------------------------------------------------------------------- #
+-Write-Step "4/8 前端与规则包"
+-$frontend = Join-Path $script:RepoRoot 'frontend.html'
+-if (-not (Test-Path -LiteralPath $frontend)) { throw "缺少 frontend.html" }
+-$vendorJs = Join-Path $script:RepoRoot 'cores\vendor'
+-foreach ($f in @('xlsx.full.min.js', 'chart.umd.min.js', 'chartjs-adapter-date-fns.bundle.min.js')) {
+-    if (-not (Test-Path -LiteralPath (Join-Path $vendorJs $f))) {
+-        throw "缺少本地前端库 cores\vendor\$f（离线安装包不允许走 CDN）"
+-    }
++Write-Step "4/8 前端（aims-web）与规则包"
++$webSrc = Join-Path $script:RepoRoot 'aims-web'
++$webDist = Join-Path $script:RepoRoot 'web_dist'
++if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { throw "需要 Node.js 20+（npm 不在 PATH）：https://nodejs.org/" }
++if (-not (Test-Path -LiteralPath (Join-Path $webSrc 'package-lock.json'))) { throw "aims-web\package-lock.json 缺失：先在 aims-web 里跑一次 npm install 并提交锁文件" }
++# Invoke-Checked 走 Start-Process，Windows 上 npm 实际是 npm.cmd，必须写全名
++$npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
++if (-not $npm) { $npm = (Get-Command npm).Source }
++$env:VITE_APP_VERSION = $version   # 子进程继承：写进"关于"页的前端版本
++try {
++    Invoke-Checked -Exe $npm -Arguments @('ci', '--no-audit', '--no-fund') -WorkDir $webSrc -What '安装前端依赖'
++    Invoke-Checked -Exe $npm -Arguments @('run', 'typecheck') -WorkDir $webSrc -What '前端类型检查'
++    Invoke-Checked -Exe $npm -Arguments @('test') -WorkDir $webSrc -What '前端单元测试'
++    Invoke-Checked -Exe $npm -Arguments @('run', 'build') -WorkDir $webSrc -What '前端构建'
++} finally {
++    Remove-Item Env:\VITE_APP_VERSION -ErrorAction SilentlyContinue
+ }
+-if (Select-String -LiteralPath $frontend -Pattern 'src="https?://' -Quiet) {
+-    Write-Host "  ! frontend.html 里有外链 script src，请确认已内联（否则离线环境下会白屏）" -ForegroundColor Yellow
++if (-not (Test-Path -LiteralPath (Join-Path $webDist 'index.html'))) { throw "前端构建产物缺失：web_dist\index.html" }
++Set-Content -LiteralPath (Join-Path $webDist 'version.txt') -Value $version -Encoding ASCII
++# 离线安装包不允许引用外部资源（CDN、在线字体），否则断网环境白屏
++$ext = Get-ChildItem -LiteralPath $webDist -Recurse -Include *.html, *.js, *.css |
++       Select-String -Pattern '(src|href)=["'']https?://|@import\s+url\(["'']?https?://' -List
++if ($ext) { throw ("web_dist 引用了外部资源（离线环境会白屏）：" + (($ext | ForEach-Object { $_.Path }) -join ', ')) }
++Write-Host ("  web_dist：{0} MB" -f (Get-PackageSizeMB -Path $webDist))
++# 接口覆盖：后端新增接口但前端没接、也没在 IGNORED 里说明原因 → 不发版
++Invoke-Checked -Exe $Python -Arguments @((Join-Path $webSrc 'tools\coverage.py')) -What '前端接口覆盖检查'
++# 过渡期：旧版界面仍随包分发（仅 AIMS_LEGACY_UI=1 时提供），缺了只提示不中断
++if (-not (Test-Path -LiteralPath (Join-Path $script:RepoRoot 'frontend.html'))) {
++    Write-Host "  ! 未找到 frontend.html：本安装包不带旧版回退界面" -ForegroundColor Yellow
+ }
+ 
+ # --------------------------------------------------------------------------- #
+@@ -139,6 +157,7 @@
+     installer_size_mb  = [math]::Round((Get-Item -LiteralPath $setup).Length / 1MB, 1)
+     postgres_version   = $PgVersion
+     pgvector           = $hasVector
++    web_dist_size_mb   = Get-PackageSizeMB -Path (Join-Path $script:RepoRoot 'web_dist')
+     launcher_size_mb   = Get-PackageSizeMB -Path (Join-Path $script:DistDir 'launcher')
+     backend_size_mb    = Get-PackageSizeMB -Path (Join-Path $script:DistDir 'backend')
+     llama_cpp          = -not $SkipAi
+@@ -156,6 +175,7 @@
+ Write-Host ""
+ Write-Host "下一步（必须在干净 Windows 上做，不能省）：" -ForegroundColor Cyan
+ Write-Host "  1. 拷贝到一台未装 Python/Node/Docker/PostgreSQL 的 Windows 11，断网"
++Write-Host "     （Node 只是构建机需要；目标机上前端是静态文件，不需要 Node）"
+ Write-Host "  2. 双击 $([System.IO.Path]::GetFileName($setup)) 安装"
+ Write-Host "  3. 用 tools\Windows-Acceptance.ps1 跑自动化验收，产出测试报告"
+ exit 0
+--- a/installer/AIMS.iss
++++ b/installer/AIMS.iss
+@@ -109,8 +109,10 @@
+ Source: "..\dist\launcher\AIMS.exe"; DestDir: "{app}"; Flags: ignoreversion
+ Source: "..\dist\launcher\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb,__pycache__\*"
+ Source: "..\dist\backend\AIMS-Backend\*"; DestDir: "{app}\AIMS-Backend"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb,__pycache__\*"
+-; ---- 前端（单文件，本地依赖全部内联）与规则包 ----
+-Source: "..\frontend.html"; DestDir: "{app}"; Flags: ignoreversion
++; ---- 前端（1.1 起为 aims-web 构建产物 web_dist；后端以 AIMS_ROOT={app} 查找 {app}\web_dist）与规则包 ----
++Source: "..\web_dist\*"; DestDir: "{app}\web_dist"; Flags: ignoreversion recursesubdirs createallsubdirs
++; 过渡期：旧版单文件界面随包分发，仅在 aims.env 写 AIMS_LEGACY_UI=1 时由 /legacy 提供（1.2 删除）
++Source: "..\frontend.html"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+ Source: "..\cores\*"; DestDir: "{app}\cores"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "models\*.gguf,models\*.part"
+ ; ---- 内置模型（体积大，单独列出，便于按需裁剪） ----
+ Source: "..\cores\models\*.gguf"; DestDir: "{app}\cores\models"; Flags: ignoreversion skipifsourcedoesntexist
+@@ -165,6 +167,10 @@
+ Filename: "{app}\tools\Stop-Aims.ps1"; Parameters: "-Quiet -StopDatabase"; Flags: runhidden waituntilterminated skipifdoesntexist
+ Filename: "{app}\{#BackendExe}"; Parameters: "deploy --root ""{app}"" uninstall"; Flags: runhidden waituntilterminated skipifdoesntexist
+ 
++[InstallDelete]
++; 升级时先清掉旧版的带哈希资源，避免 web_dist\assets 越积越多
++Type: filesandordirs; Name: "{app}\web_dist"
++
+ [UninstallDelete]
+ Type: filesandordirs; Name: "{app}\AIMS-Backend"
+ Type: filesandordirs; Name: "{app}\cores"
+@@ -172,6 +178,7 @@
+ Type: filesandordirs; Name: "{app}\rollback"
+ Type: filesandordirs; Name: "{app}\engines"
+ Type: files; Name: "{app}\frontend.html"
++Type: filesandordirs; Name: "{app}\web_dist"
+ Type: filesandordirs; Name: "{app}\__pycache__"
+ 
+ [Code]
+--- a/installer/AIMS-Backend.iss
++++ b/installer/AIMS-Backend.iss
+@@ -65,7 +65,7 @@
+ 
+ [Files]
+ ; AIMS 是 onedir 打包（整个 dist\AIMS-Backend 文件夹），不是单个 exe，
+-; 所以整个文件夹都要拷过去（exe + _internal + frontend.html + cores）。
++; 所以整个文件夹都要拷过去（exe + _internal，界面 web_dist 和 cores 已在 _internal 里）。
+ ; Source 相对本 .iss 所在目录（installer\）解析，所以要回退一级到仓库根目录。
+ Source: "..\dist\AIMS-Backend\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+ 
+--- a/packaging/README.md
++++ b/packaging/README.md
+@@ -2,12 +2,13 @@
+ 
+ | 目标系统 | 文件 | 说明 |
+ |---|---|---|
++| Windows 简易 EXE | `build_exe.bat`、`build_onefile.bat`、`BUILD_SIMPLE.bat` | 都先调用 `build_web.bat` 编译界面（构建机需 Node 20+；已有 `web_dist\` 时可设 `AIMS_SKIP_WEB_BUILD=1` 跳过） |
+ | Windows x64 安装包 | `installer/AIMS.iss`、`build/build_x64.ps1` | `cd build; .\build_x64.ps1 [-BundleEngine -EngineTag b4500 -UpdateLock]` → `installer_output\AIMS-<版本>-x64-Setup.exe` |
+ | Windows ARM64 | `build/build_arm64.ps1` | 默认 x64 数据库仿真；`-BundleEngine` 同 x64（引擎为 x64 CPU 版，仿真运行） |
+ | Windows 发行包 | `build/package_release.ps1` | 安装包 + 文档 + 运维脚本 + SHA256SUMS + 清单 |
+ | Windows 运维 | `tools/install.ps1`、`tools/uninstall.ps1` | 安装前检查 → provision → 内置引擎；卸载 `-WhatIf` 预览、`-Purge` 先做最终备份 |
+-| Linux（systemd） | `packaging/linux/install.sh`、`uninstall.sh`、`aims.service` | `sudo packaging/linux/install.sh [--port 8000] [--test-admin]`；SQLite 单机，默认只监听 127.0.0.1，对外请用 `deploy/nginx.conf` 或 `deploy/Caddyfile` 反代 |
+-| Docker（生产） | `Dockerfile`、`docker-compose.yml` | 原有，不变 |
++| Linux（systemd） | `packaging/linux/install.sh`、`uninstall.sh`、`aims.service` | `sudo packaging/linux/install.sh [--port 8000] [--test-admin]`；需要已构建的 `web_dist/`（发行包自带），或装了 Node 20+ 时现场构建（`AIMS_REBUILD_WEB=1` 强制重建）；SQLite 单机，默认只监听 127.0.0.1，对外请用 `deploy/nginx.conf` 或 `deploy/Caddyfile` 反代 |
++| Docker（生产） | `Dockerfile`、`docker-compose.yml` | 多阶段构建：`node:20-slim` 编译 aims-web，最终镜像只含 `web_dist/`，不含 Node |
+ 
+ ## 安装 / 卸载基本功能
+ 
+--- a/packaging/linux/install.sh
++++ b/packaging/linux/install.sh
+@@ -42,7 +42,18 @@
+ systemctl stop aims 2>/dev/null || true
+ mkdir -p "$PREFIX"
+ for d in app cores migrations tools; do rm -rf "${PREFIX:?}/$d"; cp -a "$SRC/$d" "$PREFIX/"; done
+-cp -a "$SRC/frontend.html" "$SRC/requirements.txt" "$SRC/alembic.ini" "$SRC/run_standalone.py" "$PREFIX/"
++cp -a "$SRC/requirements.txt" "$SRC/alembic.ini" "$SRC/run_standalone.py" "$PREFIX/"
++# 界面：1.1 起为 aims-web 构建产物 web_dist/（AIMS_ROOT=$PREFIX，后端在 $PREFIX/web_dist 查找）。
++# 有 Node 就现场构建；没有就用源码包里已经构建好的 web_dist/（发行包应自带）。
++if [ ! -f "$SRC/web_dist/index.html" ] || [ "${AIMS_REBUILD_WEB:-0}" = 1 ]; then
++  command -v npm >/dev/null || { echo "缺少 web_dist/ 且没有 Node.js：请安装 Node 20+，或使用自带 web_dist/ 的发行包" >&2; exit 1; }
++  echo "==> 构建界面（aims-web）"
++  ( cd "$SRC/aims-web" && { [ -f package-lock.json ] && npm ci --no-audit --no-fund || npm install --no-audit --no-fund; } && npm run build )
++fi
++[ -f "$SRC/web_dist/index.html" ] || { echo "界面构建失败：web_dist/index.html 不存在" >&2; exit 1; }
++rm -rf "${PREFIX:?}/web_dist"; cp -a "$SRC/web_dist" "$PREFIX/"
++# 过渡期：旧版单文件界面可选（仅 AIMS_LEGACY_UI=1 时由 /legacy 提供）
++if [ -f "$SRC/frontend.html" ]; then cp -a "$SRC/frontend.html" "$PREFIX/"; else rm -f "$PREFIX/frontend.html"; fi
+ [ -d "$SRC/engines/bundled" ] && { rm -rf "$PREFIX/engines"; mkdir -p "$PREFIX/engines"; cp -a "$SRC/engines/bundled" "$PREFIX/engines/"; }
+ 
+ echo "==> Python 虚拟环境（首次较慢）"
+--- a/tests/test_robustness.py
++++ b/tests/test_robustness.py
+@@ -100,4 +100,8 @@
+ 
+ 
+ def test_ui_links_the_favicon(client):
+-    assert 'rel="icon"' in client.get("/ui").text
++    """新前端 index.html 引用 /favicon.ico（构建前跳过）。"""
++    from app.main import WEB_DIST
++    if WEB_DIST is None:
++        pytest.skip("web_dist not built")
++    assert 'rel="icon"' in (WEB_DIST / "index.html").read_text(encoding="utf-8")
+--- a/tests/test_external_data.py
++++ b/tests/test_external_data.py
+@@ -174,10 +174,14 @@
+     assert client.get(f"/api/v1/external/sources/{sid}").json()["status"] in ("error", "login_failed")
+ 
+ 
+-def test_frontend_serves_data_management_page(client):
+-    r = client.get("/ui")
+-    assert r.status_code == 200
+-    assert 'id="page-ext"' in r.text and "showPage('ext'" in r.text
++def test_ui_redirects_to_web_app(client):
++    """1.1 起 /ui 跳到新前端；外部数据页由 aims-web 的 ExternalView 提供（e2e/pages.spec.ts 覆盖）。"""
++    from app.main import WEB_DIST
++    r = client.get("/ui", follow_redirects=False)
++    if WEB_DIST is None:
++        assert r.status_code == 404 and "web_dist" in r.json()["detail"]
++    else:
++        assert r.status_code == 307 and r.headers["location"] == "/app/"
+ 
+ 
+ class _FakeSession:
+--- /dev/null
++++ b/tests/test_legacy_ui_switch.py
+@@ -0,0 +1,54 @@
++"""1.1 前端切换：/ui → /app/，旧版只在 AIMS_LEGACY_UI=1 时由 /legacy 提供。"""
++import importlib
++
++import pytest
++
++
++def test_root_reports_ui(client):
++    from app.main import WEB_DIST
++    body = client.get("/").json()
++    assert body["ui"] == ("/ui" if WEB_DIST else None)
++
++
++def test_legacy_ui_off_by_default(client, monkeypatch):
++    from app.main import LEGACY_UI_ENABLED
++    if LEGACY_UI_ENABLED:
++        pytest.skip("AIMS_LEGACY_UI is set in this environment")
++    assert client.get("/legacy").status_code == 404
++
++
++def test_env_flag_parsing(monkeypatch):
++    from app import main
++    for v in ("1", "true", "YES", " on "):
++        monkeypatch.setenv("AIMS_LEGACY_UI", v)
++        assert main._env_flag("AIMS_LEGACY_UI") is True
++    for v in ("", "0", "false", "no"):
++        monkeypatch.setenv("AIMS_LEGACY_UI", v)
++        assert main._env_flag("AIMS_LEGACY_UI") is False
++
++
++def test_web_static_cache_headers(client):
++    from app.main import WEB_DIST
++    if WEB_DIST is None:
++        pytest.skip("web_dist not built")
++    r = client.get("/app/")
++    assert r.status_code == 200 and r.headers.get("cache-control") == "no-cache"
++    assets = sorted((WEB_DIST / "assets").glob("*.js"))
++    if assets:
++        a = client.get(f"/app/assets/{assets[0].name}")
++        assert "immutable" in a.headers.get("cache-control", "")
++
++
++def test_components_reports_web_ui(client):
++    data = client.get("/api/v1/system/components").json()
++    web = next(c for c in data["components"] if c["name"] == "Web UI (aims-web)")
++    assert web["status"] in ("installed", "missing")
++    assert not any(c["name"] == "Frontend (单文件应用)" for c in data["components"])
++
++
++def test_doctor_requires_web_dist_not_frontend_html():
++    import inspect
++    from app.deploy import doctor
++    src = inspect.getsource(doctor)
++    assert '"web_dist" / "index.html"' in src
++    assert 'layout.root / "frontend.html"' not in src

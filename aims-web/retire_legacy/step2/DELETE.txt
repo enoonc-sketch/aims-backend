@@ -1,0 +1,11 @@
+frontend.html
+l06-dry-frontend.html
+cores/vendor/xlsx.full.min.js
+cores/vendor/chart.umd.min.js
+cores/vendor/chartjs-adapter-date-fns.bundle.min.js
+tools/check_frontend_escaping.py
+tests/test_frontend_gating.py
+tests/test_frontend_i18n.py
+tests/test_frontend_escaping.py
+tests/test_frontend_function_test.py
+tests/test_legacy_ui_switch.py

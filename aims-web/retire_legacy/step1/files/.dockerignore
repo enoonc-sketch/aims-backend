@@ -1,0 +1,20 @@
+__pycache__
+*.pyc
+.env
+.venv
+venv
+.git
+.pytest_cache
+tests
+README.md
+pgdata
+aims_data
+data
+*.db
+.env.*
+!.env.example
+# 前端：只要源码，依赖和产物在镜像内重新生成
+aims-web/node_modules
+aims-web/playwright-report
+aims-web/test-results
+web_dist

@@ -1,0 +1,7 @@
+node_modules/
+playwright-report/
+test-results/
+verify-logs/
+dist-tauri/
+src-tauri/target/
+src-tauri/gen/android/

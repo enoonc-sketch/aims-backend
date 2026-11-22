@@ -1,0 +1,63 @@
+{
+  "name": "aims-web",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "vue-tsc --noEmit",
+    "build": "vite build",
+    "build:strict": "vue-tsc --noEmit && vite build",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "e2e:install": "playwright install chromium",
+    "coverage:api": "python ../aims-web/tools/coverage.py",
+    "dev:tauri": "vite --mode tauri",
+    "build:tauri": "vite build --mode tauri",
+    "tauri": "tauri",
+    "app:dev": "tauri dev",
+    "app:build": "tauri build",
+    "app:icon": "tauri icon assets/app-icon.png",
+    "android:init": "tauri android init",
+    "android:dev": "tauri android dev",
+    "android:build": "tauri android build --apk --aab",
+    "release:publish": "node scripts/publish-update.mjs",
+    "signer:generate": "tauri signer generate -w ~/.tauri/aims.key",
+    "version:check": "node scripts/check-version.mjs",
+    "release:check": "node scripts/check-release.mjs"
+  },
+  "dependencies": {
+    "element-plus": "^2.8.0",
+    "pinia": "^2.2.0",
+    "vue": "^3.5.0",
+    "vue-i18n": "^11.1.0",
+    "vue-router": "^4.4.0",
+    "chart.js": "^4.4.0",
+    "chartjs-adapter-date-fns": "^3.0.0",
+    "date-fns": "^3.6.0",
+    "@element-plus/icons-vue": "^2.3.1",
+    "@tauri-apps/api": "^2.1.0",
+    "@tauri-apps/plugin-http": "^2.0.1",
+    "@tauri-apps/plugin-dialog": "^2.0.1",
+    "@tauri-apps/plugin-fs": "^2.0.1",
+    "@tauri-apps/plugin-notification": "^2.0.1",
+    "@tauri-apps/plugin-opener": "^2.2.0",
+    "@tauri-apps/plugin-autostart": "^2.0.0",
+    "@tauri-apps/plugin-process": "^2.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.1.0",
+    "jsdom": "^25.0.0",
+    "typescript": "^5.6.0",
+    "vite": "^5.4.0",
+    "vitest": "^2.1.0",
+    "vue-tsc": "^2.1.0",
+    "@playwright/test": "^1.48.0",
+    "@types/node": "^20.14.0",
+    "@vue/test-utils": "^2.4.6",
+    "@tauri-apps/cli": "^2.1.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
