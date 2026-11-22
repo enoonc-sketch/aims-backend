@@ -7,7 +7,7 @@
       <el-date-picker v-model="range" type="datetimerange" style="width: 340px" />
       <el-button :loading="exporting" @click="exportCsv">{{ t('sys.exportCsv') }}</el-button>
     </div>
-    <el-table v-if="auth.user?.is_superuser" v-loading="loading" :data="rows" border size="small" height="calc(100vh - 260px)">
+    <el-table v-cards v-if="auth.user?.is_superuser" v-loading="loading" :data="rows" border size="small" height="calc(100vh - 260px)">
       <el-table-column :label="t('alarm.time')" width="165"><template #default="{ row }">{{ fmtTime(row.created_at) }}</template></el-table-column>
       <el-table-column prop="user_id" :label="t('login.user')" width="80" />
       <el-table-column prop="action" :label="t('sys.action')" width="220" />

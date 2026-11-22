@@ -43,7 +43,7 @@
         <el-button v-can="['admin', 'maintainer']" @click="importOpen = true">{{ t('dev.import') }}</el-button>
         <el-button v-can="['admin', 'maintainer']" type="primary" @click="newOpen = true">{{ t('kb.newDoc') }}</el-button>
       </div>
-      <el-table v-loading="docsLoading" :data="docs" border stripe @expand-change="onExpand">
+      <el-table v-cards v-loading="docsLoading" :data="docs" border stripe @expand-change="onExpand">
         <el-table-column type="expand">
           <template #default="{ row }">
             <div v-loading="chunkLoading[row.id]" class="chunks">

@@ -15,7 +15,7 @@
         <el-button v-if="auth.can.ack()" :disabled="!selectedActive.length" @click="ackSelected">{{ t('alarm.ackN', [selectedActive.length]) }}</el-button>
       </div>
       <el-alert v-if="error" type="error" :title="error" show-icon class="mb" />
-      <el-table v-loading="loading" :data="rows" border stripe height="calc(100vh - 230px)" row-key="id" @selection-change="(s: Alarm[]) => selected = s">
+      <el-table v-cards v-loading="loading" :data="rows" border stripe height="calc(100vh - 230px)" row-key="id" @selection-change="(s: Alarm[]) => selected = s">
         <el-table-column type="selection" width="40" :selectable="(r: Alarm) => r.status === 'active'" />
         <el-table-column :label="t('alarm.time')" width="165"><template #default="{ row }">{{ fmtTime(row.triggered_at) }}</template></el-table-column>
         <el-table-column :label="t('alarm.severity')" width="90">
@@ -42,7 +42,7 @@
         <el-col :lg="16" :span="24"><el-card :header="t('alarm.hourly')"><TrendChart :series="hourlySeries" type="bar" kind="category" :height="300" /></el-card></el-col>
         <el-col :lg="8" :span="24">
           <el-card :header="t('alarm.top')">
-            <el-table :data="stats?.top_components ?? []" size="small">
+            <el-table v-cards :data="stats?.top_components ?? []" size="small">
               <el-table-column :label="t('dev.code')"><template #default="{ row }">{{ devices.byId(row.device_id)?.device_code ?? row.device_id }}</template></el-table-column>
               <el-table-column prop="component_name" :label="t('dev.component')" />
               <el-table-column prop="count" :label="t('alarm.count')" width="70" align="right" />

@@ -13,7 +13,7 @@ import { join, basename } from 'node:path'
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]?.startsWith('--') ? true : all[i + 1] ?? true]] : acc), []))
 const server = String(args.server || '').replace(/\/+$/, '')
 const user = args.user || 'admin'
-const password=[REDACTED_PASSWORD] || ''
+const password = process.env.AIMS_PUBLISH_PASSWORD || ''
 if (!server || !password) {
   console.error('用法：AIMS_PUBLISH_PASSWORD=*** node scripts/publish-update.mjs --server http://host:8000 [--user admin] [--notes "..."] [--dir 目录] [--apk x.apk]')
   process.exit(2)

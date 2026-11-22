@@ -7,7 +7,7 @@
       </el-select>
       <span class="sub">{{ t('ai.fbScope') }}</span>
     </div>
-    <el-table :data="stats" border size="small" class="mb">
+    <el-table v-cards :data="stats" border size="small" class="mb">
       <el-table-column prop="component_name" :label="t('dev.component')" width="140" />
       <el-table-column prop="symptom_family" :label="t('ai.fbFamily')" min-width="140" />
       <el-table-column prop="total" :label="t('ai.fbTotal')" width="80" align="right" />
@@ -23,7 +23,7 @@
       </el-table-column>
     </el-table>
     <h4>{{ t('ai.fbPending', [pending.length]) }}</h4>
-    <el-table :data="pending" size="small" border>
+    <el-table v-cards :data="pending" size="small" border>
       <el-table-column v-for="c in pendingCols" :key="c" :prop="c" :label="c" show-overflow-tooltip />
       <el-table-column :label="t('common.actions')" width="250" fixed="right">
         <template #default="{ row }">

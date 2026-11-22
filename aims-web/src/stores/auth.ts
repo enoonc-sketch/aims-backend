@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { authApi, type Me } from '@/api/auth'
 import { tokens } from '@/api/tokens'
-import { storeTokens, scheduleRefresh, cancelRefresh, onSessionExpired, onTokensChanged, onMustChangePassword, reportUiState, ApiError } from '@/api/http'
+import { storeTokens, scheduleRefresh, cancelRefresh, onSessionExpired, onTokensChanged, onMustChangePassword, reportUiState, migrateLegacyTokens, ApiError } from '@/api/http'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<Me | null>(null)
@@ -56,7 +56,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   /** 启动时恢复会话 */
   async function bootstrap() {
-    if (!tokens.access()) return
+    await migrateLegacyTokens()          // 1.3：旧版 localStorage 令牌 → HttpOnly Cookie
+    if (!tokens.hasSession()) return
     try {
       await loadMe()
       scheduleRefresh()

@@ -6,7 +6,7 @@
       <el-descriptions-item :label="t('sys.platform')">{{ info.platform }}</el-descriptions-item>
       <el-descriptions-item :label="t('sys.webVersion')">{{ webVersion }}</el-descriptions-item>
     </el-descriptions>
-    <el-table v-if="Array.isArray(info?.components)" :data="info!.components" size="small" border class="mb">
+    <el-table v-cards v-if="Array.isArray(info?.components)" :data="info!.components" size="small" border class="mb">
       <el-table-column v-for="c in cols(info!.components)" :key="c" :prop="c" :label="c" show-overflow-tooltip />
     </el-table>
     <el-descriptions v-if="info?.disk_usage" :column="2" border size="small" :title="t('sys.disk')">

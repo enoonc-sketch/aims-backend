@@ -20,7 +20,7 @@
     <el-row :gutter="16">
       <el-col :lg="12" :span="24">
         <el-card :header="t('da.stats', [stats?.sample_count ?? 0])">
-          <el-table :data="statRows" size="small" border>
+          <el-table v-cards :data="statRows" size="small" border>
             <el-table-column prop="component_name" :label="t('dev.component')" min-width="120" />
             <el-table-column v-for="k in ['count', 'min', 'max', 'mean', 'std', 'last']" :key="k" :label="t('da.s.' + k)" align="right" width="90">
               <template #default="{ row }">{{ k === 'count' ? row[k] : fmtNum(row[k], 4) }}</template>
@@ -46,7 +46,7 @@
     </el-row>
 
     <el-card class="mt" :header="t('da.datasets')">
-      <el-table :data="datasets" size="small">
+      <el-table v-cards :data="datasets" size="small">
         <el-table-column prop="name" :label="t('dev.name')" min-width="200" />
         <el-table-column :label="t('da.fields')" min-width="200"><template #default="{ row }">{{ (row.y_fields ?? []).join(', ') }}</template></el-table-column>
         <el-table-column :label="t('alarm.time')" width="170"><template #default="{ row }">{{ fmtTime(row.created_at) }}</template></el-table-column>

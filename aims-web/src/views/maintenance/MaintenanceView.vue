@@ -14,7 +14,7 @@
         <el-button v-can="['admin', 'maintainer']" @click="importOpen = true">{{ t('dev.import') }}</el-button>
         <el-button v-can="['admin', 'maintainer', 'operator']" type="primary" @click="openOrder()">{{ t('mt.newOrder') }}</el-button>
       </div>
-      <el-table v-loading="loading" :data="orders" border stripe height="calc(100vh - 240px)">
+      <el-table v-cards v-loading="loading" :data="orders" border stripe height="calc(100vh - 240px)">
         <el-table-column prop="id" label="#" width="70" />
         <el-table-column prop="title" :label="t('kb.title')" min-width="200" show-overflow-tooltip />
         <el-table-column :label="t('dev.code')" width="120"><template #default="{ row }">{{ devices.byId(row.device_id)?.device_code ?? '—' }}</template></el-table-column>

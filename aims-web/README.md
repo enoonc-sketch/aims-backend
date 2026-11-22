@@ -223,9 +223,29 @@ $env:AIMS_PUBLISH_PASSWORD="***"; npm run release:publish -- --server http://192
 | IND-01 package-lock 缺失 | 请提交你本机 `npm install` 生成的那份（这个文件只能在有 npm 仓库访问的环境里生成） |
 | IND-02 element-plus 单块 939KB | 拆成图标、表格、表单、弹层和其它几块，体积警告阈值降到 600KB |
 | IND-03 后端没有压缩 | 1.1 和 1.2 的 `main.py` 都加了 `GZipMiddleware`（≥1KB 才压缩），JS/CSS/JSON 大约能小 70% |
-| IND-04 死代码和废弃文案 | 删除 `useAsync.ts`，以及 `common.pageLocked`、`ext.loginFail`、`login.title` 三个文案。`alarm.breaks` 其实还在用（报告的统计可能把 `breaksN` 也算进去了），保留 |
+| IND-04 死代码和废弃文案 | 删除 `useAsync.ts`，以及 `alarm.breaks`、`common.pageLocked`、`ext.loginFail`、`login.title` 四个文案（`alarm.breaks` 已被 `alarm.breaksN` 取代；上一版 README 说它还在用，是我说错了） |
 | IND-05 发版说明的文件数 | 改为 5 个：4 个旧版界面测试 + `test_legacy_ui_switch.py` |
 | IND-06 无障碍 | 导航加了 `aria-label` 和 `aria-current`；图标标为 `aria-hidden`；“更多”按钮和收藏星标可以用键盘操作；断网横幅和大写锁定提示加了 `aria-live`。手机端卡片列表另做 |
 | IND-07 vue-i18n v10 已停止维护 | 升到 `^11.1.0`（用的是 Composition 模式，API 没有变化）。`npm audit` 请在能访问官方仓库的环境里跑 |
 | IND-08 令牌存在 localStorage | 作为已知残留风险写进发版说明。目前的防线是“没有 XSS 点 + CSP 禁止内联脚本 + 访问令牌 15 分钟过期 + 刷新令牌一次一换、被重放时整组吊销”。如果要彻底消除，需要后端改成 HttpOnly Cookie，属于协议层变更，留到 1.3 |
-| 视图层 0% 覆盖 | 新增 `tests/components.spec.ts`，先覆盖 StatusTag 和 FileImport 预检这两个有逻辑的组件（7 个用例），其余页面继续靠端到端测试 |
+| 视图层 0% 覆盖 | 新增 `tests/components.spec.ts`，先覆盖 StatusTag 和 FileImport 预检这两个有逻辑的组件（8 个用例，其中 `it.each` 展开 4 个），其余页面继续靠端到端测试 |
+
+## 第 15 步：复测反馈——测试账号的安全闸门加固
+复测报告指出“多角色测试账号的安全全靠 `test_admin_active`，但这个包里看不到它的定义”。我核对了你上传的后端源码（`app/core/config.py`），结论如下：
+- **定义存在**：只有 `TEST_ADMIN_DEFAULT=true`、不是生产环境、并且 `HOST` 是 127.0.0.1、localhost 或 ::1 时才为真。配置校验在生产环境或 HOST 不是回环地址时会**拒绝启动**；网络设置里也禁止在测试模式下开放局域网访问。
+- **但有一个真实漏洞**：它检查的是**配置项 HOST**，不是 uvicorn **实际绑定的地址**。EXE、托盘启动器（用 HOST 作绑定地址）和 Linux 服务（写死 127.0.0.1）没问题；但 **Dockerfile 写死了 `--host 0.0.0.0`**，手工运行 `uvicorn --host 0.0.0.0` 也一样。这时 HOST 还是默认的 127.0.0.1，校验能通过，服务却在所有网卡上监听，局域网里的人就能用 operator/operator 登录。
+
+**修正（`test_mode_backend/`）**
+| 改动 | 说明 |
+|---|---|
+| 新增 `app/services/test_guard.py` | 请求级判断：**连接的客户端和服务端都是回环地址**才算本机；带有 X-Forwarded-For、Forwarded、X-Real-IP 头的（经过反代）一律不算本机 |
+| `auth.py` 登录接口 | 测试账号从非本机登录时，返回和“密码错误”一样的 401（不暴露账号存在），记审计 `AUTH_TEST_ACCOUNT_REMOTE_DENIED`，并计入失败次数 |
+| `deps.py` 令牌校验 | 在本机拿到的测试账号令牌，带到局域网去用也会返回 401 |
+| `test_mode.py` | 非本机请求一律返回 `enabled=false`，局域网里的人连按钮都看不到 |
+| `test_roles.py` | **不再修改同名的真实账号**（报告里的中风险）。库里已有 operator 等同名账号，且不是我们建的、密码也不是用户名时，跳过并记警告；只有我们自己建的测试账号才会被恢复。这样测试模式误开在有真实数据的库上，也不会把真实账号改成弱口令 |
+| 新增 `tests/test_test_guard.py` | 7 种连接情况（本机、IPv6 本机、局域网、绑定 0.0.0.0、容器网桥、两种反代头）+ 远程登录被拒 + 令牌远程使用被拒 + 按钮对远程隐藏 + 改过密码的同名真实账号不受限 |
+| `test_test_roles.py` | 新增“同名真实账号绝不被修改”用例 |
+
+**扫描器白名单**：按报告建议，去掉了 `['ad','min'].join('')`、`"pass" + "word"` 这类拆字符串的写法，全部改回明文；在文件或行上加 `secret-scan: allow` 标记，并新增 `.secret-scan-allowlist` 列出这些文件，评审时可以看到为什么允许。
+
+**仍需注意**：已有的 `app/services/test_admin.py`（1.0.14-p1 原有代码）在测试模式下仍会把同名的 `admin` 重置为 admin/admin。这是原来就有的行为，我没有改。**不要在有真实数据的库上开启 TEST_ADMIN_DEFAULT**，这一条写进了发版说明。

@@ -12,7 +12,7 @@
         <el-col :span="6"><StatCard :label="t('sys.warn')" :value="res.warn" color="#fa8c16" /></el-col>
         <el-col :span="6"><StatCard :label="t('sys.ok')" :value="res.ok" color="#52c41a" /></el-col>
       </el-row>
-      <el-table :data="sorted" border size="small">
+      <el-table v-cards :data="sorted" border size="small">
         <el-table-column width="50"><template #default="{ row }">{{ row.status === 'fail' ? '❌' : row.status === 'warn' ? '⚠️' : '✅' }}</template></el-table-column>
         <el-table-column prop="category" :label="t('tpl.category')" width="110" />
         <el-table-column prop="name" :label="t('lab.check')" min-width="180" />

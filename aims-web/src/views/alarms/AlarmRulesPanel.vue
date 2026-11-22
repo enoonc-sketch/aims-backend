@@ -5,7 +5,7 @@
       <div class="grow" />
       <el-button v-if="auth.can.ruleWrite()" type="primary" @click="open = true">{{ t('alarm.addRule') }}</el-button>
     </div>
-    <el-table v-loading="loading" :data="rows" border size="small">
+    <el-table v-cards v-loading="loading" :data="rows" border size="small">
       <el-table-column :label="t('dev.code')" width="120"><template #default="{ row }">{{ devices.byId(row.device_id)?.device_code ?? t('alarm.allDevices') }}</template></el-table-column>
       <el-table-column prop="component_name" :label="t('dev.component')" width="110" />
       <el-table-column prop="rule_type" :label="t('alarm.ruleType')" width="100" />
@@ -21,7 +21,7 @@
     </el-table>
 
     <h4>{{ t('alarm.shelves') }}</h4>
-    <el-table :data="shelves" border size="small">
+    <el-table v-cards :data="shelves" border size="small">
       <el-table-column :label="t('alarm.rule')" width="200"><template #default="{ row }">{{ ruleLabel(row.rule_id) }}</template></el-table-column>
       <el-table-column prop="component_name" :label="t('dev.component')" width="120" />
       <el-table-column prop="reason" :label="t('alarm.reason')" min-width="160" />

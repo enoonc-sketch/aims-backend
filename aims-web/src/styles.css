@@ -73,3 +73,44 @@ body {
   .el-drawer { width: 100% !important; border-radius: 28px 28px 0 0; }
   .el-col { margin-bottom: 12px; }
 }
+
+/* 手机：表格 → 卡片列表（配合 v-cards 指令，见 directives/cards.ts） */
+@media (max-width: 599px) {
+  .el-table.m-cards { background: transparent; --el-table-tr-bg-color: transparent; overflow: visible; }
+  .el-table.m-cards .el-table__header-wrapper,
+  .el-table.m-cards colgroup,
+  .el-table.m-cards .el-table__border-left-patch,
+  .el-table.m-cards .el-table__inner-wrapper::before { display: none !important; }
+  .el-table.m-cards,
+  .el-table.m-cards .el-table__inner-wrapper,
+  .el-table.m-cards .el-table__body-wrapper,
+  .el-table.m-cards .el-scrollbar__wrap { height: auto !important; max-height: none !important; }
+  .el-table.m-cards table,
+  .el-table.m-cards tbody { display: block; width: 100% !important; }
+  .el-table.m-cards tr.el-table__row {
+    display: block; margin: 0 0 10px; padding: 10px 14px; border-radius: var(--md-radius-sm);
+    background: var(--md-surface-1); border: 1px solid var(--el-border-color-lighter);
+  }
+  .el-table.m-cards tr.el-table__row > td.el-table__cell {
+    display: flex; gap: 12px; align-items: flex-start; justify-content: space-between;
+    border: none !important; padding: 3px 0 !important; background: transparent !important;
+    position: static !important; left: auto !important; right: auto !important; width: auto !important;
+  }
+  .el-table.m-cards td.el-table__cell::before {
+    content: attr(data-label); flex: 0 0 38%; color: var(--el-text-color-secondary); font-size: 12px; line-height: 22px;
+  }
+  .el-table.m-cards td.el-table__cell > .cell { flex: 1; padding: 0 !important; text-align: right; white-space: normal; word-break: break-word; line-height: 22px; }
+  /* 第一列当标题 */
+  .el-table.m-cards td.el-table__cell:first-child:not(.el-table-column--selection):not(.el-table__expand-column) > .cell { text-align: left; font-weight: 600; font-size: 15px; }
+  .el-table.m-cards td.el-table__cell:first-child:not(.el-table-column--selection):not(.el-table__expand-column)::before { display: none; }
+  /* 空表头的格（操作列、选择框、展开箭头）不显示标签 */
+  .el-table.m-cards td.el-table__cell[data-label=""]::before { display: none; }
+  .el-table.m-cards td.el-table__cell[data-label=""] > .cell { text-align: left; }
+  .el-table.m-cards td.el-table-column--selection, .el-table.m-cards td.el-table__expand-column { justify-content: flex-start; }
+  /* 展开行（如设备组分）：整宽显示 */
+  .el-table.m-cards tr:not(.el-table__row) { display: block; }
+  .el-table.m-cards tr:not(.el-table__row) > td { display: block; border: none !important; padding: 0 0 10px !important; }
+  .el-table.m-cards .el-table__empty-block { width: 100% !important; min-height: 80px; }
+  .el-table.m-cards .el-table__body-wrapper .el-scrollbar__bar.is-horizontal { display: none; }
+  .el-pagination { flex-wrap: wrap; justify-content: center; row-gap: 8px; }
+}

@@ -8,7 +8,7 @@
         <el-button v-can="['admin', 'maintainer']" type="primary" @click="openForm()">{{ t('gw.add') }}</el-button>
       </div>
       <el-alert v-if="error" type="error" :title="error" show-icon class="mb" />
-      <el-table v-loading="loading" :data="rows" border stripe>
+      <el-table v-cards v-loading="loading" :data="rows" border stripe>
         <el-table-column prop="gateway_code" :label="t('gw.code')" width="150" sortable />
         <el-table-column prop="name" :label="t('dev.name')" min-width="140" />
         <el-table-column prop="protocol" :label="t('dev.protocol')" width="120" />
@@ -39,7 +39,7 @@
       </div>
       <el-alert v-if="scanResult" type="info" :closable="true" show-icon class="mb" @close="scanResult = null"
         :title="t('gw.scanResult', [scanResult.checked_tags, scanResult.stale_tags.length, scanResult.comm_alarms_created, scanResult.gateways_marked_offline.length, scanResult.devices_marked_offline.length])" />
-      <el-table v-loading="syncLoading" :data="sync" border size="small">
+      <el-table v-cards v-loading="syncLoading" :data="sync" border size="small">
         <el-table-column prop="gateway_code" :label="t('gw.code')" width="140" />
         <el-table-column :label="t('dev.status')" width="100"><template #default="{ row }"><StatusTag :status="row.gateway_status || 'offline'" /></template></el-table-column>
         <el-table-column prop="batches" :label="t('gw.batches')" width="90" />

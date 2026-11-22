@@ -11,6 +11,9 @@
 
 安全：
   - 测试模式开着时：账号存在、启用、密码 = 用户名、不要求改密；
+    **库里已有同名的真实账号（不是这里建的、密码也不是用户名）时不动它**，登录页上该角色按钮会登录失败，属预期；
+  - 测试账号只能从本机用：请求级再校验一次连接两端都是回环地址（见 test_guard.py），
+    防止 Docker / 手工 --host 0.0.0.0 时配置项 HOST 与真实绑定地址不一致；
   - 测试模式关掉后（每次启动都会检查）：仍在用“密码 = 用户名”的这几个账号会被**停用**，会话吊销，记审计。
     免得测试库直接拿去当正式库时留下弱口令账号。改过密码的同名账号不受影响。
 """
@@ -35,6 +38,20 @@ TEST_ROLE_ACCOUNTS: tuple[tuple[str, str, str], ...] = (
     ("engineer", "engineer", "测试工程师"),
     ("viewer", "viewer", "测试只读用户"),
 )
+
+
+_MARK = "测试"   # 我们建的账号 full_name 以"测试"开头（TEST_ROLE_ACCOUNTS 的中文名）
+
+
+def _is_ours(db, user: User) -> bool:
+    """这个同名账号是不是测试账号：密码仍是用户名，或者是我们创建的（有 TEST_ROLE_ACCOUNT_ENSURE 审计记录 / 测试名）。"""
+    from app.models.system import AuditLog
+    if verify_password(user.username, user.hashed_password):
+        return True
+    if (user.full_name or "").startswith(_MARK) and db.scalar(
+            select(AuditLog.id).where(AuditLog.action == "TEST_ROLE_ACCOUNT_ENSURE", AuditLog.entity_id == str(user.id)).limit(1)) is not None:
+        return True
+    return False
 
 
 def public_list() -> list[dict]:
@@ -70,15 +87,21 @@ def _enable(db) -> dict[str, str]:
         action = "ok"
         if user is None:
             user = User(username=username, full_name=name, is_active=True, is_superuser=False,
-                        **{"hashed_" + "password": hash_password(username)})
+                        hashed_password=hash_password(username))
             db.add(user)
             db.flush()
             action = "created"
-        elif not verify_password(username, user.hashed_password) or not user.is_active or user.is_superuser \
-                or getattr(user, "must_change_password", False):
-            setattr(user, "hashed_" + "password", hash_password(username))
+        elif not _is_ours(db, user):
+            # 复测报告"中风险"：库里已有同名的真实账号（不是我们建的，密码也不是用户名）——一律不碰。
+            # 以前这里会把它重置成弱口令、去掉超管和其他角色；现在跳过并记一条警告。
+            logger.warning("Test mode: user %r already exists and is not a test account; left untouched", username)
+            out[username] = "skipped-real-account"
+            continue
+        elif not user.is_active or user.is_superuser or getattr(user, "must_change_password", False) \
+                or not verify_password(username, user.hashed_password):
+            user.hashed_password = hash_password(username)
             user.is_active = True
-            user.is_superuser = False           # 测试角色账号必须是普通账号，否则测不出权限差异
+            user.is_superuser = False
             if hasattr(user, "must_change_password"):
                 user.must_change_password = False
             action = "reset"

@@ -12,7 +12,7 @@
           <el-button v-can="['admin', 'maintainer', 'operator']" @click="importOpen = true">{{ t('dev.import') }}</el-button>
           <el-button v-can="['admin', 'maintainer', 'operator']" type="primary" :disabled="!sel.deviceId" @click="openSample">{{ t('lab.newSample') }}</el-button>
         </div>
-        <el-table v-loading="sLoading" :data="samples" border stripe size="small" height="calc(100vh - 300px)">
+        <el-table v-cards v-loading="sLoading" :data="samples" border stripe size="small" height="calc(100vh - 300px)">
           <el-table-column prop="sample_no" :label="t('lab.sampleNo')" width="140" />
           <el-table-column :label="t('lab.sampledAt')" width="170"><template #default="{ row }">{{ fmtTime(row.sampled_at) }}</template></el-table-column>
           <el-table-column :label="t('dev.code')" width="120"><template #default="{ row }">{{ devices.byId(row.device_id)?.device_code ?? '—' }}</template></el-table-column>
@@ -51,7 +51,7 @@
                   <span class="sub">{{ cert.valid_until ? t('lab.validUntil', [fmtTime(cert.valid_until)]) : '' }}</span>
                 </div>
               </template>
-              <el-table :data="cert.checks" size="small">
+              <el-table v-cards :data="cert.checks" size="small">
                 <el-table-column width="40"><template #default="{ row }">{{ row.ok ? '✅' : row.hard ? '❌' : '⚠️' }}</template></el-table-column>
                 <el-table-column :label="t('lab.check')"><template #default="{ row }">{{ zh ? row.zh : row.en }}</template></el-table-column>
                 <el-table-column :label="t('lab.value')" width="110"><template #default="{ row }">{{ fmtVal(row.value) }}</template></el-table-column>
@@ -61,7 +61,7 @@
               <div class="sub mt">{{ zh ? cert.disclaimer.zh : cert.disclaimer.en }}</div>
             </el-card>
             <el-card :header="t('lab.pairs', [result.pairs.length, result.sample_count])">
-              <el-table :data="result.pairs" size="small" max-height="320">
+              <el-table v-cards :data="result.pairs" size="small" max-height="320">
                 <el-table-column prop="sample_no" :label="t('lab.sampleNo')" width="110" />
                 <el-table-column prop="sampled_at" :label="t('lab.sampledAt')" width="150" />
                 <el-table-column :label="t('lab.labValue')" width="90" align="right"><template #default="{ row }">{{ fmtNum(row.lab, 4) }}</template></el-table-column>
@@ -77,7 +77,7 @@
       </el-tab-pane>
 
       <el-tab-pane :label="t('lab.certs')" name="certs" lazy>
-        <el-table v-loading="certsLoading" :data="certs" border size="small">
+        <el-table v-cards v-loading="certsLoading" :data="certs" border size="small">
           <el-table-column prop="device_code" :label="t('dev.code')" width="120" />
           <el-table-column prop="component_name" :label="t('dev.component')" width="120" />
           <el-table-column :label="t('dev.status')" width="110">

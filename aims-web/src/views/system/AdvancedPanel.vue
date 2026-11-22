@@ -31,7 +31,7 @@
         <el-button @click="previewRetention">{{ t('sys.retPreview') }}</el-button>
         <el-button type="danger" @click="runRetention">{{ t('sys.retRun') }}</el-button>
       </div>
-      <el-table v-if="g.id === 'retention' && retention.length" :data="retention" size="small" border>
+      <el-table v-cards v-if="g.id === 'retention' && retention.length" :data="retention" size="small" border>
         <el-table-column v-for="c in Object.keys(retention[0])" :key="c" :prop="c" :label="c" />
       </el-table>
     </el-card>

@@ -14,7 +14,7 @@
 
     <el-tab-pane :label="t('ai.installed')" name="cores" lazy>
       <div class="toolbar"><el-button @click="loadCores">{{ t('common.refresh') }}</el-button><el-button :loading="scanning" @click="scan">{{ t('ai.scanLocal') }}</el-button></div>
-      <el-table v-loading="coresLoading" :data="cores" border size="small">
+      <el-table v-cards v-loading="coresLoading" :data="cores" border size="small">
         <el-table-column prop="name" :label="t('dev.name')" min-width="180" />
         <el-table-column prop="kind" :label="t('ai.kind')" width="100" />
         <el-table-column :label="t('ai.size')" width="100"><template #default="{ row }">{{ fmtBytes(row.size_bytes) }}</template></el-table-column>
@@ -48,7 +48,7 @@
         </el-col>
       </el-row>
       <h4>{{ t('ai.packages') }}</h4>
-      <el-table :data="packages" size="small" border>
+      <el-table v-cards :data="packages" size="small" border>
         <el-table-column :label="t('dev.name')" min-width="150"><template #default="{ row }">{{ zh ? row.name : row.name_en }}</template></el-table-column>
         <el-table-column :label="t('ai.desc')" min-width="240"><template #default="{ row }">{{ zh ? row.description : row.description_en }}</template></el-table-column>
         <el-table-column :label="t('dev.status')" width="130"><template #default="{ row }">{{ row.installed ? '✓ ' + (row.version ?? '') : (row.bundled ? t('ai.bundled') : '—') }}</template></el-table-column>

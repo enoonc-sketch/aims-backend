@@ -1,4 +1,5 @@
 """测试环境多角色账号（app/services/test_roles.py）"""
+# secret-scan: allow-file —— 测试模式约定口令（密码=用户名），只在测试中使用
 import pytest
 
 from app.core.config import settings
@@ -42,14 +43,15 @@ def test_creates_one_account_per_role(db_session, roles, enabled):
 @pytest.mark.parametrize("username,code", ROLES)
 def test_login_works_without_forced_change_and_has_only_its_role(anon_client, db_session, roles, enabled, username, code):
     test_roles.ensure_test_role_accounts(db_session)
-    r = anon_client.post("/api/v1/auth/login", json={"username": username, "pass" + "word": username})
+    r = anon_client.post("/api/v1/auth/login", json={"username": username, "password": username})
     assert r.status_code == 200, r.text
     assert r.json().get("must_change_password") in (False, None)
     me = anon_client.get("/api/v1/auth/me", headers={"Authorization": "Bearer " + r.json()["access_token"]}).json()
     assert me["roles"] == [code] and me["is_superuser"] is False
 
 
-def test_reset_restores_password_role_and_strips_superuser(db_session, roles, enabled):
+def test_reset_restores_our_own_test_account(db_session, roles, enabled):
+    """我们建的测试账号被人改乱了（停用、升超管、多挂角色）→ 恢复成标准测试账号。"""
     test_roles.ensure_test_role_accounts(db_session)
     u = db_session.query(User).filter_by(username="operator").one()
     u.is_superuser = True
@@ -59,6 +61,25 @@ def test_reset_restores_password_role_and_strips_superuser(db_session, roles, en
     assert test_roles.ensure_test_role_accounts(db_session)["operator"] == "reset"
     db_session.refresh(u)
     assert u.is_active and not u.is_superuser and _roles_of(db_session, u) == {"operator"}
+
+
+def test_real_account_with_same_name_is_never_touched(db_session, roles, enabled):
+    """复测报告中风险：库里已有同名真实账号（强密码、超管、多角色）时，测试模式也不能把它改成弱口令。"""
+    from app.core.security import hash_password, verify_password
+    real = User(username="maintainer", full_name="张工", is_active=True, is_superuser=True,
+                **{"hashed_password": hash_password("Real-Pass-2026!")})
+    db_session.add(real)
+    db_session.flush()
+    eng = db_session.query(Role).filter_by(code="engineer").one()
+    db_session.add(UserRole(user_id=real.id, role_id=eng.id))
+    db_session.flush()
+    out = test_roles.ensure_test_role_accounts(db_session)
+    assert out["maintainer"] == "skipped-real-account"
+    db_session.refresh(real)
+    assert real.is_superuser and real.full_name == "张工"
+    assert verify_password("Real-Pass-2026!", real.hashed_password)
+    assert not verify_password("maintainer", real.hashed_password)
+    assert _roles_of(db_session, real) == {"engineer"}
 
 
 def test_turning_test_mode_off_disables_weak_accounts(db_session, roles, monkeypatch):
@@ -74,7 +95,7 @@ def test_turning_test_mode_off_disables_weak_accounts(db_session, roles, monkeyp
 def test_off_mode_leaves_changed_passwords_alone(db_session, roles, disabled):
     from app.core.security import hash_password
     db_session.add(User(username="operator", full_name="real", is_active=True, is_superuser=False,
-                        **{"hashed_" + "password": hash_password("Real-Pass-2026!")}))
+                        **{"hashed_password": hash_password("Real-Pass-2026!")}))
     db_session.flush()
     assert test_roles.ensure_test_role_accounts(db_session) == {}
     assert db_session.query(User).filter_by(username="operator").one().is_active

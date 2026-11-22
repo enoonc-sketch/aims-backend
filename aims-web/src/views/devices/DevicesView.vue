@@ -13,11 +13,11 @@
     </div>
 
     <el-alert v-if="error" type="error" :title="error" show-icon class="mb" />
-    <el-table v-loading="loading" :data="rows" stripe border height="calc(100vh - 220px)" row-key="id"
+    <el-table v-cards v-loading="loading" :data="rows" stripe border height="calc(100vh - 220px)" row-key="id"
       :default-sort="{ prop: 'device_code', order: 'ascending' }">
       <el-table-column type="expand">
         <template #default="{ row }">
-          <el-table :data="row.components" size="small" class="inner">
+          <el-table v-cards :data="row.components" size="small" class="inner">
             <el-table-column prop="component_name" :label="t('dev.component')" />
             <el-table-column prop="unit" :label="t('dev.unit')" width="90" />
             <el-table-column :label="t('dev.range')" width="160">

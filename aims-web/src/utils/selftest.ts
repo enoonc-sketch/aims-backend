@@ -6,7 +6,7 @@
  *  - 需要参数的接口会自动带上真实参数（取第一台设备、第一个组分），不会因为缺参数返回 422 被误判为失败；
  *  - 压测只给管理员用，并发和轮数都有上限；429（限流）单独统计，不算错误。
  */
-import { apiBase } from '@/api/http'
+import { apiBase, authHeaders, credentialsMode } from '@/api/http'
 import { tokens } from '@/api/tokens'
 import { appFetch } from '@/platform'
 
@@ -74,7 +74,7 @@ export async function timedGet(path: string, token: string | null, timeout = 150
   const timer = setTimeout(() => ctl.abort(), timeout)
   const tok = token ?? tokens.access()
   try {
-    const r = await appFetch(base + path, { headers: tok ? { Authorization: 'Bearer ' + tok } : {}, signal: ctl.signal, cache: 'no-store' })
+    const r = await appFetch(base + path, { headers: tok ? { Authorization: 'Bearer ' + tok } : authHeaders('GET'), credentials: tok ? 'omit' : credentialsMode(), signal: ctl.signal, cache: 'no-store' })
     const ms = Math.round(now() - t0)
     let json: unknown
     try { json = await r.json() } catch { /* 非 JSON */ }

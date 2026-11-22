@@ -3,7 +3,7 @@
     <el-tab-pane :label="t('ext.sources')" name="sources">
       <el-alert type="info" :title="t('ext.tip')" :closable="false" class="mb" />
       <div class="toolbar"><el-button @click="loadSources">{{ t('common.refresh') }}</el-button><div class="grow" /><el-button type="primary" @click="openSource()">{{ t('ext.newSource') }}</el-button></div>
-      <el-table v-loading="sLoading" :data="sources" border size="small">
+      <el-table v-cards v-loading="sLoading" :data="sources" border size="small">
         <el-table-column prop="name" :label="t('dev.name')" min-width="140" />
         <el-table-column prop="base_url" label="URL" min-width="200" show-overflow-tooltip />
         <el-table-column prop="username" :label="t('login.user')" width="120" />
@@ -22,7 +22,7 @@
 
     <el-tab-pane :label="t('ext.databases')" name="dbs" lazy>
       <div class="toolbar"><el-button @click="loadDbs">{{ t('common.refresh') }}</el-button><div class="grow" /><el-button type="primary" :disabled="!sources.length" @click="openDb()">{{ t('ext.newDb') }}</el-button></div>
-      <el-table v-loading="dLoading" :data="dbs" border size="small">
+      <el-table v-cards v-loading="dLoading" :data="dbs" border size="small">
         <el-table-column prop="name" :label="t('dev.name')" min-width="140" />
         <el-table-column :label="t('ext.source')" width="120"><template #default="{ row }">{{ sources.find(s => s.id === row.source_id)?.name ?? row.source_id }}</template></el-table-column>
         <el-table-column prop="data_format" :label="t('data.format')" width="80" />
@@ -47,7 +47,7 @@
         <el-checkbox v-model="gapOpenOnly">{{ t('ext.openOnly') }}</el-checkbox>
         <el-button @click="loadGaps">{{ t('common.refresh') }}</el-button>
       </div>
-      <el-table v-loading="gLoading" :data="gaps" border size="small">
+      <el-table v-cards v-loading="gLoading" :data="gaps" border size="small">
         <el-table-column :label="t('dev.code')" width="120"><template #default="{ row }">{{ devices.byId(row.device_id)?.device_code ?? row.device_id }}</template></el-table-column>
         <el-table-column prop="component_name" :label="t('dev.component')" width="120" />
         <el-table-column :label="t('alarm.start')" width="160"><template #default="{ row }">{{ fmtTime(row.gap_start) }}</template></el-table-column>
@@ -104,7 +104,7 @@
   </el-dialog>
 
   <el-drawer v-model="logsOpen" :title="t('ext.logs')" size="50%">
-    <el-table :data="logs" size="small" border>
+    <el-table v-cards :data="logs" size="small" border>
       <el-table-column :label="alarmTime" width="160"><template #default="{ row }">{{ fmtTime(row.started_at) }}</template></el-table-column>
       <el-table-column prop="triggered_by" :label="t('ext.by')" width="90" />
       <el-table-column :label="t('dev.status')" width="80"><template #default="{ row }"><el-tag size="small" :type="tagOf(row.status)">{{ row.status }}</el-tag></template></el-table-column>

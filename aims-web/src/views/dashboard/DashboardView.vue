@@ -22,7 +22,7 @@
           <el-empty v-if="!distribution.length" :image-size="60" />
         </el-card>
         <el-card :header="t('dash.lowest')" class="mt">
-          <el-table :data="lowest" size="small" @row-click="(r: any) => router.push({ path: '/devices', query: { q: r.device_code } })">
+          <el-table v-cards :data="lowest" size="small" @row-click="(r: any) => router.push({ path: '/devices', query: { q: r.device_code } })">
             <el-table-column prop="device_code" :label="t('dev.code')" />
             <el-table-column :label="t('dev.health')" width="90">
               <template #default="{ row }"><b :style="{ color: healthColor(row.health_score) }">{{ row.health_score.toFixed(0) }}</b></template>

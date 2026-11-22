@@ -20,7 +20,7 @@
               </el-select>
             </div>
           </template>
-          <el-table v-loading="dueLoading" :data="due" size="small" max-height="300" highlight-current-row @row-click="(r: CalibrationDue) => deviceId = r.device_id">
+          <el-table v-cards v-loading="dueLoading" :data="due" size="small" max-height="300" highlight-current-row @row-click="(r: CalibrationDue) => deviceId = r.device_id">
             <el-table-column prop="device_code" :label="t('dev.code')" />
             <el-table-column prop="next_due" :label="t('calib.nextDue')" width="110" />
             <el-table-column :label="t('calib.left')" width="90">
@@ -57,7 +57,7 @@
         </el-select>
       </div>
       <el-alert v-if="listErr" type="error" :title="listErr" show-icon class="mb" />
-      <el-table v-loading="listLoading" :data="records" border stripe size="small">
+      <el-table v-cards v-loading="listLoading" :data="records" border stripe size="small">
         <el-table-column :label="t('calib.time')" width="160">
           <template #default="{ row }">{{ fmtTime(row.calibrated_at) }}</template>
         </el-table-column>

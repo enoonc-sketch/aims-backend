@@ -1,7 +1,7 @@
 <template>
   <div>
     <div class="toolbar"><el-button @click="load">{{ t('common.refresh') }}</el-button><div class="grow" /><el-button type="primary" @click="openNew">{{ t('sys.newUser') }}</el-button></div>
-    <el-table v-loading="loading" :data="users" border size="small">
+    <el-table v-cards v-loading="loading" :data="users" border size="small">
       <el-table-column prop="username" :label="t('login.user')" width="130" />
       <el-table-column prop="full_name" :label="t('sys.fullName')" width="120" />
       <el-table-column prop="email" :label="t('sys.email')" min-width="160" />

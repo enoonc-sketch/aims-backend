@@ -22,31 +22,50 @@ test('空输入在前端拦截', async ({ page }) => {
   await expect(page.getByText('请输入用户名和密码')).toBeVisible()
 })
 
-test('刷新页面保持登录；退出后令牌清除', async ({ page }) => {
+test('刷新页面保持登录；令牌不在 localStorage 而在 HttpOnly Cookie；退出后 Cookie 清除', async ({ page, context }) => {
   await loginOk(page)
+  expect(await page.evaluate(() => [localStorage.getItem('aims_token'), localStorage.getItem('aims_refresh')])).toEqual([null, null])
+  const ck = await context.cookies()
+  const at = ck.find(c => c.name === 'aims_at')
+  expect(at?.httpOnly).toBe(true)
+  expect(at?.sameSite).toBe('Strict')
+  expect(ck.find(c => c.name === 'aims_rt')?.httpOnly).toBe(true)
+  // 页面脚本读不到会话令牌
+  expect(await page.evaluate(() => document.cookie)).not.toContain('aims_at')
   await page.reload()
   await expect(page).toHaveURL(/#\/dashboard/)
   await page.getByText(USER, { exact: false }).first().click()
   await page.getByText('退出登录').click()
   await expect(page).toHaveURL(/#\/login/)
-  expect(await page.evaluate(() => localStorage.getItem('aims_token'))).toBeNull()
+  expect((await context.cookies()).find(c => c.name === 'aims_at')).toBeUndefined()
 })
 
-test('access token 失效时自动刷新，不掉线', async ({ page }) => {
+test('access token 失效时自动刷新，不掉线', async ({ page, context }) => {
   await loginOk(page)
-  // 把 access token 改坏，下一次请求应 401 → 用 refresh token 换新 → 重放成功
-  await page.evaluate(() => localStorage.setItem('aims_token', 'broken.token.value'))
+  // 把访问令牌 Cookie 删掉，下一次请求应 401 → 用刷新 Cookie 换新 → 重放成功
+  await context.clearCookies({ name: 'aims_at' })
   await page.goto('#/devices')
   await expect(page.getByRole('button', { name: '新增设备' })).toBeVisible()
   await expect(page).toHaveURL(/#\/devices/)
-  expect(await page.evaluate(() => localStorage.getItem('aims_token'))).not.toBe('broken.token.value')
 })
 
-test('refresh token 也失效时跳回登录页并提示过期', async ({ page }) => {
+test('refresh token 也失效时跳回登录页并提示过期', async ({ page, context }) => {
   await loginOk(page)
-  await page.evaluate(() => { localStorage.setItem('aims_token', 'x.y.z'); localStorage.setItem('aims_refresh', 'bad') })
+  await context.clearCookies({ name: 'aims_at' })
+  await context.clearCookies({ name: 'aims_rt' })
   await page.goto('#/devices')
   await expect(page).toHaveURL(/#\/login/)
+})
+
+test('缺少 CSRF 头的 Cookie 写请求被拒绝（403）', async ({ page }) => {
+  await loginOk(page)
+  const s = await page.evaluate(async () => (await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-AIMS-Cookie-Auth': '1' }, body: '{}' })).status)
+  // logout 不经 get_current_user：用一个需要登录的写接口验证
+  const s2 = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { method: 'PATCH', credentials: 'include',
+    headers: { 'Content-Type': 'application/json' }, body: '{}' })).status)
+  expect(s2).toBe(403)
+  expect([204, 401]).toContain(s)
 })
 
 test('改密页面的前端校验', async ({ page }) => {

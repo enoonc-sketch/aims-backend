@@ -44,7 +44,7 @@
       <el-col :span="6"><StatCard :label="t('st.skip')" :value="count.skip" color="#8c8c8c" /></el-col>
     </el-row>
 
-    <el-table :data="shown" border size="small" :empty-text="t('st.empty')" height="calc(100vh - 470px)">
+    <el-table v-cards :data="shown" border size="small" :empty-text="t('st.empty')" height="calc(100vh - 470px)">
       <el-table-column :label="t('tpl.category')" width="110"><template #default="{ row }">{{ t('st.cat.' + row.cat, row.cat) }}</template></el-table-column>
       <el-table-column prop="name" :label="t('lab.check')" min-width="320" show-overflow-tooltip />
       <el-table-column :label="t('st.result')" width="90">

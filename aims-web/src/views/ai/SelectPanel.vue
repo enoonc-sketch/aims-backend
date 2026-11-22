@@ -36,7 +36,7 @@
         </el-card>
         <el-empty v-if="!res.devices.length" :description="t('ai.selNone')" />
         <el-card v-if="res.models.length" :header="t('ai.selModels')">
-          <el-table :data="res.models" size="small">
+          <el-table v-cards :data="res.models" size="small">
             <el-table-column prop="model_name" :label="t('ai.selModel')" min-width="150" />
             <el-table-column prop="units" :label="t('ai.selUnits')" width="70" align="right" />
             <el-table-column :label="t('dev.health')" width="80" align="right"><template #default="{ row }">{{ row.avg_health.toFixed(0) }}</template></el-table-column>

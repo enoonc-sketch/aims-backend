@@ -33,7 +33,7 @@
                   </el-radio-group>
                 </div>
               </template>
-              <el-table v-loading="batchLoading" :data="batches" size="small" max-height="420">
+              <el-table v-cards v-loading="batchLoading" :data="batches" size="small" max-height="420">
                 <el-table-column :label="t('alarm.time')" width="150"><template #default="{ row }">{{ fmtTime(row.created_at) }}</template></el-table-column>
                 <el-table-column :label="t('data.file')" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.external_database_name ?? row.file_name }}</template></el-table-column>
                 <el-table-column prop="device_code" :label="t('dev.code')" width="100" />
@@ -73,7 +73,7 @@
           <div class="grow" />
           <el-button :disabled="!his.total" :loading="exporting" @click="exportHistory">{{ t('common.export') }}</el-button>
         </div>
-        <el-table v-loading="hisLoading" :data="his.items" border size="small" height="calc(100vh - 330px)">
+        <el-table v-cards v-loading="hisLoading" :data="his.items" border size="small" height="calc(100vh - 330px)">
           <el-table-column :label="t('alarm.time')" width="170"><template #default="{ row }">{{ fmtTime(row.time) }}</template></el-table-column>
           <el-table-column prop="device_code" :label="t('dev.code')" width="110" />
           <el-table-column prop="component_name" :label="t('dev.component')" width="120" />

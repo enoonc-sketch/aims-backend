@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { request, ApiError, detailText } from '@/api/http'
-import { tokens } from '@/api/tokens'
+import { tokens, setAuthMode } from '@/api/tokens'
 
 function jsonResp(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-describe('http', () => {
-  beforeEach(() => { localStorage.clear(); vi.restoreAllMocks() })
+describe('http（bearer 模式：Tauri 客户端）', () => {
+  beforeEach(() => { localStorage.clear(); vi.restoreAllMocks(); setAuthMode('bearer') })
 
   it('带上 Bearer 令牌', async () => {
     tokens.store({ access_token: 'A1' })

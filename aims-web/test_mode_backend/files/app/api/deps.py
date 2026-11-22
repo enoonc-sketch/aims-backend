@@ -14,8 +14,18 @@ from app.models.system import User, UserRole, Role, RolePermission, Permission
 security_scheme = HTTPBearer(auto_error=False)
 
 def get_current_user_optional(request: Request, db: Session = Depends(get_db), creds: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme)) -> Optional[User]:
-    if creds is None or not creds.credentials: return None
-    payload = decode_access_token(creds.credentials)
+    token = creds.credentials if (creds is not None and creds.credentials) else None
+    if token is None:
+        # 1.3：浏览器界面的访问令牌在 HttpOnly Cookie 里；写请求必须通过 CSRF 双提交校验
+        from app.core import auth_cookies
+        token = auth_cookies.access_from_cookie(request)
+        if token is None:
+            return None
+        if not auth_cookies.csrf_ok(request):
+            request.state.csrf_failed = True
+            return None
+        request.state.cookie_auth = True
+    payload = decode_access_token(token)
     if not payload or "sub" not in payload: return None
     # fix-3 的令牌标记：仍在用默认口令时签发方打上 pwd_default（见 auth._issue_tokens）。
     # 无标记的旧令牌 / 1.0.13 签发的令牌默认为 False，列检查仍会拦住默认口令账号。
@@ -30,6 +40,13 @@ def get_current_user_optional(request: Request, db: Session = Depends(get_db), c
 
 def get_current_user(request: Request, user: Optional[User] = Depends(get_current_user_optional)) -> User:
     if user is None:
+        if getattr(request.state, "csrf_failed", False):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="csrf_failed")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated", headers={"WWW-Authenticate":"Bearer"})
+    # 测试账号只能从本机用（复测报告：HOST 配置项不等于真实绑定地址，Docker / 手工 --host 0.0.0.0 时会漏）。
+    # 只在测试模式开着、且该账号仍是"密码=用户名"时生效；改过密码的同名真实账号不受影响。
+    from app.services.test_guard import test_account_allowed
+    if _is_weak_test_account(user) and not test_account_allowed(request, user.username):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated", headers={"WWW-Authenticate":"Bearer"})
     # fix-3 的令牌检查（与全局 enforce_password_change 并存）。
     # 1.0.14 修复：不再按令牌里的 pwd_default 快照拦人——令牌是签发时的快照，
@@ -46,6 +63,13 @@ def get_current_user(request: Request, user: Optional[User] = Depends(get_curren
 
 TEST_ADMIN_USERNAME = "admin"
 TEST_ADMIN_PASSWORD = TEST_ADMIN_USERNAME   # 测试默认口令与用户名相同：admin / admin
+
+
+def _is_weak_test_account(user: User) -> bool:
+    """测试模式开着，且这是"密码=用户名"的测试账号。bcrypt 校验只对 5 个固定用户名做，其余账号零开销。"""
+    from app.services.test_guard import TEST_USERNAMES
+    return (settings.test_admin_active and user is not None and user.username in TEST_USERNAMES
+            and verify_password(user.username, user.hashed_password))
 
 
 def is_test_admin(user: User) -> bool:

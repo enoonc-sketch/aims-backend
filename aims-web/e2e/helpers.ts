@@ -2,7 +2,7 @@ import { expect, type Page, type APIRequestContext } from '@playwright/test'
 
 export const USER = process.env.AIMS_E2E_USER || 'admin'
 // 没给密码时，如果后端开着测试模式（TEST_ADMIN_DEFAULT），就用 admin/admin
-export const PASS = process.env.AIMS_E2E_PASS || (process.env.AIMS_E2E_TEST_ADMIN === '1' ? ['ad', 'min'].join('') : '')
+export const PASS = process.env.AIMS_E2E_PASS || (process.env.AIMS_E2E_TEST_ADMIN === '1' ? 'admin' : '') // secret-scan: allow 测试模式约定口令
 export const uid = () => Date.now().toString(36).slice(-6).toUpperCase()
 
 /** 按 data-testid 定位：Element Plus 的 label 不一定和 input 关联，用 label 找不稳 */

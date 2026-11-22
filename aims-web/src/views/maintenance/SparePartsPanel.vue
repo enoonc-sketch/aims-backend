@@ -6,7 +6,7 @@
       <div class="grow" />
       <el-button v-can="['admin', 'maintainer']" type="primary" @click="openForm()">{{ t('mt.newPart') }}</el-button>
     </div>
-    <el-table v-loading="loading" :data="shown" border stripe>
+    <el-table v-cards v-loading="loading" :data="shown" border stripe>
       <el-table-column prop="part_code" :label="t('mt.partCode')" width="140" sortable />
       <el-table-column prop="name" :label="t('dev.name')" min-width="160" />
       <el-table-column prop="supplier" :label="t('mt.supplier')" width="140" />

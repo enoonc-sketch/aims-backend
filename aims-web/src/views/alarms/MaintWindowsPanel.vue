@@ -6,7 +6,7 @@
       <div class="grow" />
       <el-button v-can="['admin', 'maintainer']" type="primary" @click="open = true">{{ t('alarm.addWindow') }}</el-button>
     </div>
-    <el-table v-loading="loading" :data="rows" border size="small">
+    <el-table v-cards v-loading="loading" :data="rows" border size="small">
       <el-table-column :label="t('dev.code')" width="120"><template #default="{ row }">{{ row.device_code ?? devices.byId(row.device_id)?.device_code ?? row.device_id }}</template></el-table-column>
       <el-table-column prop="component_name" :label="t('dev.component')" width="110" />
       <el-table-column :label="t('alarm.kind')" width="100"><template #default="{ row }">{{ t('alarm.kinds.' + row.kind, row.kind) }}</template></el-table-column>

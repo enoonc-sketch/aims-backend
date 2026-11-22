@@ -7,7 +7,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { request } from '@/api/http'
-import { tokens } from '@/api/tokens'
+import { tokens, setAuthMode } from '@/api/tokens'
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', 'src')
 function walk(d: string): string[] {
@@ -43,7 +43,7 @@ describe('安全（原 test_security_hardening / test_frontend_escaping）', () 
 })
 
 describe('网络（原 test_network_fix_p1）', () => {
-  beforeEach(() => { localStorage.clear(); vi.restoreAllMocks() })
+  beforeEach(() => { localStorage.clear(); vi.restoreAllMocks(); setAuthMode('bearer') })
   it('默认超时 15 秒而不是 4 秒', () => {
     expect(readFileSync(join(SRC, 'api', 'http.ts'), 'utf8')).toMatch(/timeout = 15000/)
   })

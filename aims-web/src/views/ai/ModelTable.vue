@@ -1,5 +1,5 @@
 <template>
-  <el-table :data="rows" size="small" border class="mb">
+  <el-table v-cards :data="rows" size="small" border class="mb">
     <el-table-column :label="t('dev.name')" min-width="200">
       <template #default="{ row }">{{ row.name ?? row.id }} <el-tag v-if="row.recommended" type="success" size="small" effect="dark">{{ t('ai.recommended') }}</el-tag></template>
     </el-table-column>

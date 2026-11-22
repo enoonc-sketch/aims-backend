@@ -39,7 +39,7 @@
         </el-card>
 
         <el-card :header="t('mt.pdfLinesHit', [res.patterns.length])" class="mb">
-          <el-table :data="res.patterns" size="small" max-height="360">
+          <el-table v-cards :data="res.patterns" size="small" max-height="360">
             <el-table-column prop="line" :label="t('mt.pdfLine')" min-width="320" show-overflow-tooltip />
             <el-table-column :label="t('mt.pdfKw')" width="160"><template #default="{ row }">{{ row.keywords.join(', ') }}</template></el-table-column>
             <el-table-column :label="t('alarm.value')" width="140"><template #default="{ row }">{{ row.values.join(', ') }}</template></el-table-column>

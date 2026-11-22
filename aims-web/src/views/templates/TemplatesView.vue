@@ -12,7 +12,7 @@
         <el-button :loading="exporting" @click="exportCustom">{{ t('tpl.exportCustom') }}</el-button>
         <el-button type="primary" @click="openEditor()">{{ t('tpl.new') }}</el-button>
       </div>
-      <el-table v-loading="loading" :data="rows" border stripe highlight-current-row height="calc(100vh - 240px)" @row-click="showDetail">
+      <el-table v-cards v-loading="loading" :data="rows" border stripe highlight-current-row height="calc(100vh - 240px)" @row-click="showDetail">
         <el-table-column width="40"><template #default="{ row }"><span class="star" role="button" tabindex="0" :aria-label="t('tpl.favOnly')" :aria-pressed="row.is_favorite" @click.stop="toggleFav(row)" @keydown.enter.stop="toggleFav(row)">{{ row.is_favorite ? '★' : '☆' }}</span></template></el-table-column>
         <el-table-column prop="name" :label="t('dev.name')" min-width="200">
           <template #default="{ row }">{{ row.name }} <el-tag v-if="row.is_default" size="small" type="success">{{ t('tpl.default') }}</el-tag></template>
@@ -34,7 +34,7 @@
         <el-button :loading="previewing" :disabled="!files.length" @click="preview">{{ t('tpl.preview') }}</el-button>
         <el-button type="primary" :loading="importing" :disabled="!previewOk" @click="confirmImport">{{ t('tpl.confirmImport', [previewOk]) }}</el-button>
       </div>
-      <el-table v-if="previewRows.length" :data="previewRows" border size="small">
+      <el-table v-cards v-if="previewRows.length" :data="previewRows" border size="small">
         <el-table-column width="40"><template #default="{ row }">{{ row.ok ? '✅' : '❌' }}</template></el-table-column>
         <el-table-column prop="filename" :label="t('data.file')" min-width="200" />
         <el-table-column :label="t('dev.name')" min-width="140"><template #default="{ row }">{{ row.manifest?.name ?? '—' }}</template></el-table-column>
@@ -51,7 +51,7 @@
     </el-tab-pane>
 
     <el-tab-pane :label="t('tpl.logs')" name="logs" lazy>
-      <el-table :data="logs" border size="small">
+      <el-table v-cards :data="logs" border size="small">
         <el-table-column v-for="c in logCols" :key="c" :prop="c" :label="c" show-overflow-tooltip />
       </el-table>
     </el-tab-pane>

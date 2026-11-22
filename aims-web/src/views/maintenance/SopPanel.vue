@@ -12,7 +12,7 @@
         </el-form>
       </el-card>
       <el-card :header="t('mt.sopSaved')" class="mt">
-        <el-table :data="sops" size="small" highlight-current-row max-height="360" @row-click="(r: Sop) => (viewing = r)">
+        <el-table v-cards :data="sops" size="small" highlight-current-row max-height="360" @row-click="(r: Sop) => (viewing = r)">
           <el-table-column prop="title" :label="t('kb.title')" show-overflow-tooltip />
           <el-table-column :label="t('mt.sopType')" width="90"><template #default="{ row }">{{ t('mt.sopTypes.' + row.sop_type, row.sop_type) }}</template></el-table-column>
           <el-table-column prop="version" label="v" width="60" />

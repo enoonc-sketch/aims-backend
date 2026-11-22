@@ -12,7 +12,7 @@
       <el-button v-can="['admin', 'maintainer']" type="primary" @click="openForm()">{{ t('asset.add') }}</el-button>
     </div>
     <el-alert v-if="error" type="error" :title="error" show-icon class="mb" />
-    <el-table v-loading="loading" :data="rows" border stripe height="calc(100vh - 220px)">
+    <el-table v-cards v-loading="loading" :data="rows" border stripe height="calc(100vh - 220px)">
       <el-table-column prop="asset_code" :label="t('asset.code')" width="140" sortable />
       <el-table-column prop="name" :label="t('dev.name')" min-width="150" />
       <el-table-column prop="category" :label="t('asset.category')" width="110" />
