@@ -1,0 +1,3 @@
+{
+  "tests/test_release_chain.py::test_vendor_hash_baseline_cannot_be_auto_trusted": true
+}

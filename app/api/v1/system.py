@@ -31,6 +31,14 @@ from app.schemas.auth import (
 router = APIRouter(prefix="/system", tags=["System"])
 
 
+@router.get("/modules")
+def read_modules():
+    """前端据此隐藏被关闭的功能入口（DISABLED_MODULES）。"""
+    from app.core import modules
+
+    return {"disabled": sorted(modules.disabled()), "hidden_pages": modules.hidden_pages()}
+
+
 # ---------- Users ----------
 @router.get("/users", response_model=list[UserOut])
 def list_users(

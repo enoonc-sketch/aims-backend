@@ -12,15 +12,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import get_current_user, get_db, require_permission
+from app.api.deps import get_current_user, get_db
 from app.api.pagination import LimitQuery, SkipQuery
 from app.models.device import Gateway
 from app.models.system import User
 from app.schemas.communication import CommTestResult
-from app.schemas.gateway import GatewayCreate, GatewayCreateOut, GatewayOut, GatewayRotateKeyOut, GatewayUpdate
+from app.schemas.gateway import GatewayCreate, GatewayOut, GatewayUpdate
 from app.schemas.imports import TableImportResult
-from app.services import comm_test, gateway_keys, table_import
-from app.services.audit import record_audit
+from app.services import comm_test, table_import
 from app.services.upload_security import read_upload
 
 router = APIRouter(prefix="/gateways", tags=["Gateways"])
@@ -61,48 +60,20 @@ def get_gateway(gateway_id: int, db: Session = Depends(get_db)):
     return gateway
 
 
-@router.post("", response_model=GatewayCreateOut, status_code=201)
-def create_gateway(payload: GatewayCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("communication.write"))):
+@router.post("", response_model=GatewayOut, status_code=201)
+def create_gateway(payload: GatewayCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     existing = db.scalar(select(Gateway).where(Gateway.gateway_code == payload.gateway_code))
     if existing:
         raise HTTPException(status_code=409, detail="gateway_code already exists")
-    # Security report H-03: every gateway gets its own ingest key at creation.
-    # The plaintext key is returned exactly once in this response — only its
-    # hash is stored, so a lost key means rotating, not recovering.
-    ingest_key = gateway_keys.new_ingest_key()
-    gateway = Gateway(**payload.model_dump(),
-                      ingest_secret_hash=gateway_keys.hash_ingest_key(ingest_key))
+    gateway = Gateway(**payload.model_dump())
     db.add(gateway)
     db.commit()
     db.refresh(gateway)
-    # 注意：不能直接 GatewayCreateOut.model_validate(gateway)——ingest_key 是
-    # 必填字段而 ORM 对象上没有它，会报 Field required。先按 GatewayOut
-    # 校验，再补上这次唯一返回的明文密钥。
-    return GatewayCreateOut(**GatewayOut.model_validate(gateway).model_dump(),
-                            ingest_key=ingest_key)
-
-
-@router.post("/{gateway_id}/rotate-ingest-key", response_model=GatewayRotateKeyOut)
-def rotate_ingest_key(gateway_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("communication.write"))):
-    """Issue a fresh per-gateway ingest key; the old one stops working at once.
-
-    Security report H-03: the plaintext key is returned exactly once — hand
-    it to the edge forwarder now. Also the way to give a key to a gateway
-    created before H-03 (template / import / seed) or to recover from a leak.
-    """
-    gateway = db.get(Gateway, gateway_id)
-    if not gateway:
-        raise HTTPException(status_code=404, detail="Gateway not found")
-    ingest_key = gateway_keys.new_ingest_key()
-    gateway.ingest_secret_hash = gateway_keys.hash_ingest_key(ingest_key)
-    record_audit(db, user_id=user.id, action="GATEWAY_KEY_ROTATED", entity="gateways",
-                 entity_id=gateway.id, detail={"gateway_code": gateway.gateway_code})
-    db.commit()
-    return GatewayRotateKeyOut(gateway_code=gateway.gateway_code, ingest_key=ingest_key)
+    return gateway
 
 
 @router.patch("/{gateway_id}", response_model=GatewayOut)
-def update_gateway(gateway_id: int, payload: GatewayUpdate, db: Session = Depends(get_db), user: User = Depends(require_permission("communication.write"))):
+def update_gateway(gateway_id: int, payload: GatewayUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     gateway = db.get(Gateway, gateway_id)
     if not gateway:
         raise HTTPException(status_code=404, detail="Gateway not found")
@@ -114,7 +85,7 @@ def update_gateway(gateway_id: int, payload: GatewayUpdate, db: Session = Depend
 
 
 @router.delete("/{gateway_id}", status_code=204)
-def delete_gateway(gateway_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("communication.write"))):
+def delete_gateway(gateway_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """删除网关。被 TAG/设备引用时返回 409 并说明原因（与 devices.py 的
     删除保护一致，避免把正常的业务冲突抛成 500）。"""
     gateway = db.get(Gateway, gateway_id)
@@ -137,7 +108,7 @@ async def test_gateway_connection(
     gateway_id: int,
     timeout: float = Query(3.0, ge=0.5, le=15),
     db: Session = Depends(get_db),
-    user: User = Depends(require_permission("communication.write")),
+    user: User = Depends(get_current_user),
 ):
     """Test whether this gateway is actually reachable using its stored
     ip_address/port/protocol, and reflect the result in `status` +
@@ -181,7 +152,7 @@ def download_gateways_import_template():
 
 
 @router.post("/import", response_model=TableImportResult, status_code=201)
-async def import_gateways(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(require_permission("communication.write"))):
+async def import_gateways(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-import gateways from an uploaded CSV/Excel file (通讯管理 -> 批量导入).
 
     Auto-detects gateway_code/name/ip_address/port/protocol/status columns

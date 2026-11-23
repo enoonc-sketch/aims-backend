@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db, require_permission
+from app.api.deps import get_current_user, get_db
 from app.models.device import Device, DeviceComponent
 from app.models.maintenance import WorkOrder
 from app.models.maintenance_window import MAX_WINDOW_MINUTES  # noqa: F401
@@ -53,7 +53,7 @@ def _out(db: Session, w: MaintenanceWindow, now: datetime) -> WindowOut:
 
 
 @router.post("", response_model=WindowOut, status_code=201)
-def create_window(payload: WindowCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("maintenance.create"))):
+def create_window(payload: WindowCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     now = datetime.now(timezone.utc)
     device = db.get(Device, payload.device_id)
     if device is None:
@@ -106,17 +106,12 @@ def list_windows(
         stmt = stmt.where(MaintenanceWindow.device_id == device_id)
     if not include_ended:
         stmt = stmt.where(func.coalesce(MaintenanceWindow.ended_at, MaintenanceWindow.ends_at) > now)
-        # 1.0.14 修复：已取消的预约窗口（end_window 把 ended_at 置为 starts_at，
-        # 在未来）会被上一条条件放行，但 status_of 已报 ended——默认列表里不应出现。
-        stmt = stmt.where(
-            (MaintenanceWindow.ended_at.is_(None)) | (MaintenanceWindow.ended_at > MaintenanceWindow.starts_at)
-        )
     rows = db.scalars(stmt.order_by(MaintenanceWindow.starts_at.desc()).limit(limit)).all()
     return [_out(db, w, now) for w in rows]
 
 
 @router.post("/{window_id}/end", response_model=WindowOut)
-def end_window(window_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("maintenance.close"))):
+def end_window(window_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """提前结束（生效中）或取消（尚未开始）一个窗口；之后入库的读数恢复正常评估。"""
     w = db.get(MaintenanceWindow, window_id)
     if w is None:

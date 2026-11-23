@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import get_current_user, get_db, require_permission
+from app.api.deps import get_current_user, get_db
 from app.api.pagination import LimitQuery, SkipQuery
 from app.models.device import Device, DeviceComponent, DeviceModel, Gateway
 from app.models.system import User
@@ -71,7 +71,7 @@ def get_device(device_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=DeviceOut, status_code=201)
-def create_device(payload: DeviceCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("device.write"))):
+def create_device(payload: DeviceCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     existing = db.scalar(select(Device).where(Device.device_code == payload.device_code))
     if existing:
         raise HTTPException(status_code=409, detail="device_code already exists")
@@ -83,7 +83,7 @@ def create_device(payload: DeviceCreate, db: Session = Depends(get_db), user: Us
 
 
 @router.patch("/{device_id}", response_model=DeviceOut)
-def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(get_db), user: User = Depends(require_permission("device.write"))):
+def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     device = db.get(Device, device_id)
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
@@ -95,7 +95,7 @@ def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(g
 
 
 @router.delete("/{device_id}", status_code=204)
-def delete_device(device_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("device.write"))):
+def delete_device(device_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """删除设备。
 
     设备被资产台账、工单、测点等业务数据引用时，数据库会用外键拦住删除。
@@ -142,7 +142,7 @@ def list_components(device_id: int, db: Session = Depends(get_db)):
 
 @router.post("/{device_id}/components", response_model=dict, status_code=201)
 def configure_component(
-    device_id: int, payload: TagConfigIn, db: Session = Depends(get_db), user: User = Depends(require_permission("tag.write"))
+    device_id: int, payload: TagConfigIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)
 ):
     """创建/更新一个 TAG 并绑定通讯(网关 + tag_address)。
 
@@ -202,7 +202,7 @@ async def test_device_connection(
     port: Optional[int] = Query(None, description="覆盖默认端口（留空则按协议使用默认端口）"),
     timeout: float = Query(3.0, ge=0.5, le=15),
     db: Session = Depends(get_db),
-    user: User = Depends(require_permission("device.write")),
+    user: User = Depends(get_current_user),
 ):
     """Test whether this device is actually reachable using its stored
     ip_address + protocol, and reflect the result in `status` so the device
@@ -247,7 +247,7 @@ def download_devices_import_template():
 
 
 @router.post("/import", response_model=TableImportResult, status_code=201)
-async def import_devices(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(require_permission("device.write"))):
+async def import_devices(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-import devices from an uploaded CSV/Excel file (设备管理 -> 批量导入).
 
     Auto-detects columns for device_code/name/model/protocol/location/ip_address/
@@ -367,7 +367,7 @@ def download_tags_import_template():
 
 
 @router.post("/tags/import", response_model=TableImportResult, status_code=201)
-async def import_tags(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(require_permission("tag.write"))):
+async def import_tags(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-import TAGs (measured components) and wire the chain 设备 -> TAG ->
     通讯 in one step (设备管理 -> TAG批量导入).
 

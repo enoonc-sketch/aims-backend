@@ -271,7 +271,7 @@ def make_db_audit_writer() -> AuditWriter:
             try:
                 db.rollback()
             except Exception:  # pragma: no cover
-                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+                pass
         finally:
             gen.close()
 

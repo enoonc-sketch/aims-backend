@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, Up
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db, require_permission
+from app.api.deps import get_current_user, get_db
 from app.api.pagination import LimitQuery, SkipQuery
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
 from app.models.system import User
@@ -44,7 +44,7 @@ def list_documents(
 
 
 @router.post("/documents", response_model=KnowledgeDocumentOut, status_code=201)
-def create_document(payload: KnowledgeDocumentCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("knowledge.write"))):
+def create_document(payload: KnowledgeDocumentCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     doc = KnowledgeDocument(**payload.model_dump(), status="ready")
     db.add(doc)
     db.commit()
@@ -61,7 +61,7 @@ def get_document(doc_id: int, db: Session = Depends(get_db)):
 
 
 @router.delete("/documents/{doc_id}", status_code=204)
-def delete_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("knowledge.write"))):
+def delete_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     doc = db.get(KnowledgeDocument, doc_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -84,7 +84,7 @@ def download_documents_import_template():
 
 
 @router.post("/documents/import", response_model=TableImportResult, status_code=201)
-async def import_documents(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(require_permission("knowledge.write"))):
+async def import_documents(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-import knowledge documents from an uploaded CSV/Excel file
     (知识库 -> 批量导入). Each row becomes one KnowledgeDocument (title/doc_type)
     plus a single KnowledgeChunk holding that row's `content` column, embedded
@@ -158,7 +158,7 @@ async def import_documents(file: UploadFile = File(...), db: Session = Depends(g
 
 
 @router.post("/chunks", response_model=KnowledgeChunkOut, status_code=201)
-async def create_chunk(payload: KnowledgeChunkCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("knowledge.write"))):
+async def create_chunk(payload: KnowledgeChunkCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     doc = db.get(KnowledgeDocument, payload.document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")

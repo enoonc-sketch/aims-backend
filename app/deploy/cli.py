@@ -11,7 +11,6 @@ Exit codes (stable, the installer and the .ps1 scripts depend on them):
     3  PostgreSQL not available / not startable
     4  database or schema error
     5  restore refused (running app, bad archive, no safety copy)
-    6  precheck found a blocking problem (补丁 1.0.14-p1)
     9  unexpected error
 """
 from __future__ import annotations
@@ -38,7 +37,6 @@ EXIT_USAGE = 2
 EXIT_PG = 3
 EXIT_DB = 4
 EXIT_RESTORE = 5
-EXIT_PRECHECK = 6   # 补丁 1.0.14-p1：安装前检查有失败项
 EXIT_UNEXPECTED = 9
 
 
@@ -291,56 +289,8 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     return cmd_provision(args)
 
 
-def default_final_backup_dir() -> Path:
-    """卸载删数据前最终备份的默认存放处：公用文档（所有账户可见，卸载程序以管理员运行时也能找到），
-    取不到再退到用户主目录。"""
-    base = os.environ.get("PUBLIC")
-    root = Path(base) / "Documents" if base else Path.home()
-    return root / "AIMS-卸载备份"
-
-
-def _inside(child: Path, parent: Path) -> bool:
-    try:
-        child.resolve().relative_to(parent.resolve())
-        return True
-    except (ValueError, OSError):
-        return False
-
-
-def uninstall_plan(layout, *, purge: bool) -> dict[str, Any]:
-    """卸载会做什么（只读，不改任何东西）；`uninstall --dry-run` 与安装程序共用。"""
-    keep = [layout.pg_data, layout.backups_dir, layout.logs_dir, layout.uploads_dir,
-            layout.models_dir, layout.config_dir]
-    def _size(p: Path) -> int:
-        try:
-            return sum(x.stat().st_size for x in p.rglob("*") if x.is_file()) if p.is_dir() else 0
-        except OSError:
-            return 0
-    return {
-        "purge": purge,
-        "stop": ["AIMS 后端", "PostgreSQL" + ("（Windows 服务 AIMSPostgreSQL，并注销）" if IS_WINDOWS else "")],
-        "remove": ["计划任务 AIMS Backup / AIMS Autostart", "开机启动项"]
-                  + ([str(p) for p in (layout.pg_data, layout.backups_dir, layout.logs_dir)] if purge else []),
-        "keep": [] if purge else [str(p) for p in keep],
-        "data_size_bytes": sum(_size(p) for p in keep),
-        "final_backup_dir": str(default_final_backup_dir()) if purge else None,
-    }
-
-
 def cmd_uninstall(args: argparse.Namespace) -> int:
     layout = load_layout(Path(args.root) if getattr(args, "root", None) else None)
-    if getattr(args, "dry_run", False):
-        plan = uninstall_plan(layout, purge=args.purge)
-        if args.json:
-            print(json.dumps(plan, ensure_ascii=False, indent=2))
-        else:
-            print("将停止：" + "、".join(plan["stop"]))
-            print("将删除：" + ("；".join(plan["remove"]) or "无"))
-            print("将保留：" + ("；".join(plan["keep"]) or "无（--purge）"))
-            print(f"数据总量：{plan['data_size_bytes'] / 1e6:.1f} MB")
-            if plan["final_backup_dir"]:
-                print(f"删除前最终备份到：{plan['final_backup_dir']}")
-        return EXIT_OK
     pg = _pg(layout)
     print(f"停止数据库服务 {pg.service if IS_WINDOWS else ''} …")
     if IS_WINDOWS and pgservice.exists(pg.service):
@@ -358,29 +308,13 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
             print("--purge 会删除数据库与全部备份，需同时加 --yes 确认。", file=sys.stderr)
             return EXIT_USAGE
         # Final safety backup before destroying anything.
-        # 补丁 1.0.14-p1：以前这份备份写进 backups_dir，紧接着 backups_dir 就被整个删掉——
-        # 等于没备份。现在先备份、再把它复制到数据目录之外（默认 公用文档\AIMS-卸载备份），
-        # 复制成功才继续删。--no-final-backup 显式跳过。
-        if not args.no_final_backup:
-            dest_dir = Path(args.final_backup_dir) if args.final_backup_dir else default_final_backup_dir()
-            try:
-                if _inside(dest_dir, layout.base):
-                    raise RuntimeError(f"最终备份目录 {dest_dir} 在将被删除的数据目录内")
-                if not pg.is_ready():
-                    raise RuntimeError("数据库未运行，无法生成最终备份")
+        try:
+            if pg.is_ready():
                 meta = backup.create_backup(pg, password=_superuser_password(layout),
                                             reason="pre-uninstall", safety=True, layout=layout)
-                kept = backup.copy_to(layout.backups_dir / meta["file"], dest_dir / meta["file"])
-                meta_src = layout.backups_dir / (meta["file"] + backup.META_SUFFIX)
-                if meta_src.is_file():
-                    backup.copy_to(meta_src, dest_dir / meta_src.name)
-                print(f"  最终备份已保存到数据目录之外：{kept}")
-            except Exception as exc:  # noqa: BLE001
-                print(f"  ! 最终备份失败：{exc}", file=sys.stderr)
-                if not args.force:
-                    print("  已中止删除数据（数据完好）。确认不要备份请加 --no-final-backup，"
-                          "或加 --force 在备份失败时仍然删除。", file=sys.stderr)
-                    return EXIT_DB
+                print(f"  卸载前备份：{layout.backups_dir / meta['file']}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ! 卸载前备份失败：{exc}")
         for target in (layout.pg_data, layout.backups_dir, layout.logs_dir):
             print(f"  删除 {target}")
             shutil.rmtree(target, ignore_errors=True)
@@ -392,57 +326,15 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     else:
         print(f"数据已保留：{layout.pg_data}、{layout.data_dir}")
     if IS_WINDOWS:
-        import subprocess
+        try:
+            import subprocess
 
-        for task in ("AIMS Backup", "AIMS Autostart"):     # 补丁 1.0.14-p1：自启任务也清掉
-            try:
-                subprocess.run(["schtasks", "/Delete", "/TN", task, "/F"],
-                               capture_output=True, text=True, timeout=60,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            except Exception:  # noqa: BLE001
-                logging.getLogger(__name__).debug("schtasks delete %s failed", task, exc_info=True)
+            subprocess.run(["schtasks", "/Delete", "/TN", "AIMS Backup", "/F"],
+                           capture_output=True, text=True, timeout=60,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception:  # noqa: BLE001
+            pass
     print("卸载完成。程序目录本身由 Windows 的“应用和功能”或安装包卸载程序删除。")
-    return EXIT_OK
-
-
-def cmd_precheck(args: argparse.Namespace) -> int:
-    """安装前 / 修复前环境检查（补丁 1.0.14-p1）。只读；有 fail 项退出码 6。"""
-    from app.deploy import precheck
-
-    layout = load_layout(Path(args.root) if getattr(args, "root", None) else None)
-    result = precheck.run(layout, api_port=args.api_port)
-    if args.json:
-        Path(args.json).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.json).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(precheck.report_text(result))
-    return EXIT_OK if result["ok"] else EXIT_PRECHECK
-
-
-def cmd_engine(args: argparse.Namespace) -> int:
-    """内置模型引擎（补丁 1.0.14-p1）：status / install-bundled。"""
-    from app.services import engine_installer as ei
-
-    layout = load_layout(Path(args.root) if getattr(args, "root", None) else None)
-    if args.action == "status":
-        rows = ei.list_engines(layout.models_dir)
-        bundled = ei.bundled_engine_info(layout.root)
-        if args.json:
-            print(json.dumps({"bundled": bundled, "engines": rows}, ensure_ascii=False, indent=2))
-        else:
-            print("安装包内置引擎：" + (f"{bundled['id']} {bundled.get('tag') or ''}" if bundled else "无"))
-            for r in rows:
-                print(f"  {r['id']:<16}{'已安装' if r['installed'] else '未安装'}"
-                      f"{'（内置）' if r.get('source') == 'bundled' else ''} {r.get('tag') or ''}")
-        return EXIT_OK
-    try:
-        row = ei.install_bundled_engine(layout.root, models_root=layout.models_dir, force=args.force)
-    except ei.EngineInstallError as exc:
-        print(f"内置引擎安装失败：{exc}", file=sys.stderr)
-        return EXIT_UNEXPECTED
-    if row is None:
-        print("安装包未内置推理引擎（构建时未加 -BundleEngine），跳过。")
-    else:
-        print(f"内置引擎已就绪：{row['id']} {row.get('tag') or ''} → {row.get('server_path')}")
     return EXIT_OK
 
 
@@ -501,7 +393,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--pg-port", type=int, default=None, help="PostgreSQL 端口（默认 55432，被占用则自动顺延）")
         sp.add_argument("--api-port", type=int, default=8000, help="应用端口（写入配置）")
         sp.add_argument("--admin-user", default="admin", help="首个管理员用户名")
-        sp.add_argument("--admin-password", default=None, help="首个管理员密码（不填则随机生成并写入 first-login.txt；自定义须满足口令强度策略）")
+        sp.add_argument("--admin-password", default=None, help="首个管理员密码（默认 admin123；自定义须满足口令强度策略）")
         sp.add_argument("--mode", choices=["auto", "service", "process"], default="auto",
                         help="PostgreSQL 运行方式：service=Windows 服务，process=随程序启动")
         sp.add_argument("--no-service", action="store_true", help="不注册 Windows 服务")
@@ -551,24 +443,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("uninstall", help="停止服务并（可选）清除数据")
     sp.add_argument("--purge", action="store_true", help="删除数据库与备份")
     sp.add_argument("--yes", action="store_true")
-    sp.add_argument("--dry-run", action="store_true", help="只列出将停止/删除/保留什么，不改动")
-    sp.add_argument("--json", action="store_true", help="与 --dry-run 合用：输出 JSON")
-    sp.add_argument("--final-backup-dir", default=None,
-                    help="--purge 前最终备份的存放目录（必须在数据目录之外；默认 公用文档\\AIMS-卸载备份）")
-    sp.add_argument("--no-final-backup", action="store_true", help="--purge 时不做最终备份")
-    sp.add_argument("--force", action="store_true", help="最终备份失败时仍然删除数据")
     sp.set_defaults(func=cmd_uninstall)
-
-    sp = sub.add_parser("precheck", help="安装前环境检查（磁盘、端口、权限、版本、内置引擎）")
-    sp.add_argument("--api-port", type=int, default=8000)
-    sp.add_argument("--json", default=None, help="把结果写入该 JSON 文件")
-    sp.set_defaults(func=cmd_precheck)
-
-    sp = sub.add_parser("engine", help="内置模型引擎：查看状态 / 从安装包部署")
-    sp.add_argument("action", choices=["status", "install-bundled"])
-    sp.add_argument("--force", action="store_true", help="已安装也重新部署")
-    sp.add_argument("--json", action="store_true")
-    sp.set_defaults(func=cmd_engine)
 
     sp = sub.add_parser("version", help="显示版本")
     sp.set_defaults(func=cmd_version)

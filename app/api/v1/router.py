@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends
 
+from app.core import modules as _modules
 from app.api.deps import get_current_user, get_current_superuser
 from app.api.v1 import (
     ai,
@@ -54,21 +55,30 @@ api_router.include_router(communication.router, dependencies=_auth)
 api_router.include_router(communication.ingest_router)  # H-03: 网关密钥鉴权，不挂 _auth
 api_router.include_router(measurements.router, dependencies=_auth)
 api_router.include_router(alarms.router, dependencies=_auth)
-api_router.include_router(ai.router, dependencies=_auth)
-api_router.include_router(ai_devices.router, dependencies=_auth)
-api_router.include_router(ai_feedback.router, dependencies=_auth)
-api_router.include_router(ai_studio.router, dependencies=_auth)
-api_router.include_router(ai_studio.lab_router, dependencies=_auth)
+if _modules.is_enabled("ai"):
+    api_router.include_router(ai.router, dependencies=_auth)
+if _modules.is_enabled("ai"):
+    api_router.include_router(ai_devices.router, dependencies=_auth)
+if _modules.is_enabled("ai"):
+    api_router.include_router(ai_feedback.router, dependencies=_auth)
+if _modules.is_enabled("ai"):
+    api_router.include_router(ai_studio.router, dependencies=_auth)
+if _modules.is_enabled("ai"):
+    api_router.include_router(ai_studio.lab_router, dependencies=_auth)
 api_router.include_router(maintenance.router, dependencies=_auth)
 # fix-3 的维护窗口接口（/maintenance/windows），与 1.0.13 的 /alarms/maintenance-windows 并存
 api_router.include_router(maintenance_windows.router, dependencies=_auth)
 api_router.include_router(calibration.router, dependencies=_auth)
 api_router.include_router(assets.router, dependencies=_auth)
 api_router.include_router(analysis.router, dependencies=_auth)
-api_router.include_router(lab.router, dependencies=_auth)
-api_router.include_router(knowledge.router, dependencies=_auth)
-api_router.include_router(external_data.router, dependencies=_admin)
+if _modules.is_enabled("lab"):
+    api_router.include_router(lab.router, dependencies=_auth)
+if _modules.is_enabled("ai"):
+    api_router.include_router(knowledge.router, dependencies=_auth)
+if _modules.is_enabled("external"):
+    api_router.include_router(external_data.router, dependencies=_admin)
 api_router.include_router(system.router, dependencies=_auth)
 api_router.include_router(industrial.router, dependencies=_auth)
 api_router.include_router(import_validation.router, dependencies=_auth)
-api_router.include_router(templates.router, dependencies=_auth)
+if _modules.is_enabled("templates"):
+    api_router.include_router(templates.router, dependencies=_auth)

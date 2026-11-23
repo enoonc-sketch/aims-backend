@@ -7,7 +7,6 @@ machine later. Each check returns ok / warn / fail with a one-line remedy, so th
 output can be pasted into a ticket as-is.
 """
 from __future__ import annotations
-import logging
 
 import json
 import os
@@ -45,7 +44,7 @@ def disk_free_gb(path: Path) -> float:
         if usage:
             return round(usage.f_bavail * usage.f_frsize / 1024 ** 3, 1)
     except Exception:
-        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+        pass
     try:
         import shutil
 

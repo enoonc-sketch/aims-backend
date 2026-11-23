@@ -225,7 +225,6 @@ def set_default(template_id: int, db: Session = Depends(get_db),
                 user: User = Depends(get_current_user)):
     """设为该分类默认模板：同分类其它模板的 is_default 一并取消。"""
     tpl = _get_template(db, template_id)
-    _ensure_can_modify(tpl, user)  # 设默认是改模板（且会动同分类其它模板的标记），只限创建者或管理员
     for other in db.scalars(select(TemplateRegistry).where(
             TemplateRegistry.category == tpl.category, TemplateRegistry.is_default.is_(True))):
         other.is_default = False
