@@ -74,6 +74,9 @@ class Gateway(Base):
     ip_address = Column(String(64))
     port = Column(Integer)
     protocol = Column(String(30), default="MQTT")
+    # H-03: per-gateway ingest key hash (SHA-256 hex, VARCHAR(128) per init_db DDL).
+    # Plaintext is returned once at create/rotate time and never stored.
+    ingest_secret_hash = Column(String(128))
     status = Column(String(20), nullable=False, default="offline")
     last_heartbeat = Column(DateTime(timezone=True))
     created_at = Column(DateTime(timezone=True), server_default=func.now())

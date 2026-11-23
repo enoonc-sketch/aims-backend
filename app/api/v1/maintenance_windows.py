@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_permission
 from app.models.device import Device, DeviceComponent
 from app.models.maintenance import WorkOrder
 from app.models.maintenance_window import MAX_WINDOW_MINUTES  # noqa: F401
@@ -52,7 +52,7 @@ def _out(db: Session, w: MaintenanceWindow, now: datetime) -> WindowOut:
     )
 
 
-@router.post("", response_model=WindowOut, status_code=201)
+@router.post("", response_model=WindowOut, status_code=201, dependencies=[Depends(require_permission("maintenance.write"))])
 def create_window(payload: WindowCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     now = datetime.now(timezone.utc)
     device = db.get(Device, payload.device_id)
@@ -110,7 +110,7 @@ def list_windows(
     return [_out(db, w, now) for w in rows]
 
 
-@router.post("/{window_id}/end", response_model=WindowOut)
+@router.post("/{window_id}/end", response_model=WindowOut, dependencies=[Depends(require_permission("maintenance.write"))])
 def end_window(window_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """提前结束（生效中）或取消（尚未开始）一个窗口；之后入库的读数恢复正常评估。"""
     w = db.get(MaintenanceWindow, window_id)

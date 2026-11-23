@@ -6,20 +6,21 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_permission
 from app.api.pagination import LimitQuery, SkipQuery
 from app.models.device import Gateway
 from app.models.system import User
 from app.schemas.communication import CommTestResult
-from app.schemas.gateway import GatewayCreate, GatewayOut, GatewayUpdate
+from app.schemas.gateway import GatewayCreatedOut, GatewayCreate, GatewayKeyOut, GatewayOut, GatewayUpdate
 from app.schemas.imports import TableImportResult
-from app.services import comm_test, table_import
+from app.services import comm_test, gateway_keys, table_import
+from app.services.audit import record_audit
 from app.services.upload_security import read_upload
 
 router = APIRouter(prefix="/gateways", tags=["Gateways"])
@@ -60,19 +61,42 @@ def get_gateway(gateway_id: int, db: Session = Depends(get_db)):
     return gateway
 
 
-@router.post("", response_model=GatewayOut, status_code=201)
+@router.post("", response_model=GatewayCreatedOut, status_code=201, dependencies=[Depends(require_permission("communication.write"))])
 def create_gateway(payload: GatewayCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     existing = db.scalar(select(Gateway).where(Gateway.gateway_code == payload.gateway_code))
     if existing:
         raise HTTPException(status_code=409, detail="gateway_code already exists")
-    gateway = Gateway(**payload.model_dump())
+    # H-03：建网关即发采集密钥，明文只在本次响应返回一次，库里只存哈希。
+    plaintext_key = gateway_keys.new_ingest_key()
+    gateway = Gateway(**payload.model_dump(),
+                      ingest_secret_hash=gateway_keys.hash_ingest_key(plaintext_key))
     db.add(gateway)
     db.commit()
     db.refresh(gateway)
-    return gateway
+    out = GatewayOut.model_validate(gateway).model_dump()
+    out["ingest_key"] = plaintext_key
+    return GatewayCreatedOut(**out)
 
 
-@router.patch("/{gateway_id}", response_model=GatewayOut)
+@router.post("/{gateway_id}/rotate-ingest-key", response_model=GatewayKeyOut, dependencies=[Depends(require_permission("communication.write"))])
+def rotate_ingest_key(gateway_id: int, request: Request, db: Session = Depends(get_db),
+                      user: User = Depends(get_current_user)):
+    """轮换网关采集密钥（H-03）：新明文只返回这一次，旧密钥立即失效。
+    老网关（H-03 之前建的、没有密钥）也靠这里第一次领到密钥。"""
+    gateway = db.get(Gateway, gateway_id)
+    if not gateway:
+        raise HTTPException(status_code=404, detail="Gateway not found")
+    plaintext_key = gateway_keys.new_ingest_key()
+    gateway.ingest_secret_hash = gateway_keys.hash_ingest_key(plaintext_key)
+    record_audit(db, user_id=user.id, action="GATEWAY_KEY_ROTATED", entity="gateways",
+                 entity_id=gateway.gateway_code, detail={"gateway_id": gateway.id},
+                 ip_address=request.client.host if request.client else None)
+    db.commit()
+    return GatewayKeyOut(gateway_id=gateway.id, gateway_code=gateway.gateway_code,
+                         ingest_key=plaintext_key)
+
+
+@router.patch("/{gateway_id}", response_model=GatewayOut, dependencies=[Depends(require_permission("communication.write"))])
 def update_gateway(gateway_id: int, payload: GatewayUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     gateway = db.get(Gateway, gateway_id)
     if not gateway:
@@ -84,7 +108,7 @@ def update_gateway(gateway_id: int, payload: GatewayUpdate, db: Session = Depend
     return gateway
 
 
-@router.delete("/{gateway_id}", status_code=204)
+@router.delete("/{gateway_id}", status_code=204, dependencies=[Depends(require_permission("communication.write"))])
 def delete_gateway(gateway_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """删除网关。被 TAG/设备引用时返回 409 并说明原因（与 devices.py 的
     删除保护一致，避免把正常的业务冲突抛成 500）。"""
@@ -103,7 +127,7 @@ def delete_gateway(gateway_id: int, db: Session = Depends(get_db), user: User = 
         ) from None
 
 
-@router.post("/{gateway_id}/test-connection", response_model=CommTestResult)
+@router.post("/{gateway_id}/test-connection", response_model=CommTestResult, dependencies=[Depends(require_permission("communication.write"))])
 async def test_gateway_connection(
     gateway_id: int,
     timeout: float = Query(3.0, ge=0.5, le=15),
@@ -151,7 +175,7 @@ def download_gateways_import_template():
     )
 
 
-@router.post("/import", response_model=TableImportResult, status_code=201)
+@router.post("/import", response_model=TableImportResult, status_code=201, dependencies=[Depends(require_permission("communication.write"))])
 async def import_gateways(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-import gateways from an uploaded CSV/Excel file (通讯管理 -> 批量导入).
 

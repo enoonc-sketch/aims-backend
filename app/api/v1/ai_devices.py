@@ -10,7 +10,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_permission
 from app.models.system import User
 from app.schemas.device_search import (
     DeviceContextOut,
@@ -42,7 +42,7 @@ def search_devices(
     )
 
 
-@router.post("/select", response_model=DeviceSelectResponse)
+@router.post("/select", response_model=DeviceSelectResponse, dependencies=[Depends(require_permission("ai.run"))])
 def select_devices(payload: DeviceSelectRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """选型: rank existing devices — and the device models behind them — against
     a requirement (components to measure, analyzer type, protocol, online only...).

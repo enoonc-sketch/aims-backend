@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, Up
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db, has_permission
+from app.api.deps import get_current_user, get_db, has_permission, require_permission
 from app.api.pagination import LimitQuery, SkipQuery
 from app.models.device import Device, DeviceModel
 from app.models.maintenance import MaintenanceRecord, MaintenanceSOP, SparePart, WorkOrder
@@ -77,7 +77,7 @@ def get_work_order(work_order_id: int, db: Session = Depends(get_db)):
     return wo
 
 
-@router.post("/work-orders", response_model=WorkOrderOut, status_code=201)
+@router.post("/work-orders", response_model=WorkOrderOut, status_code=201, dependencies=[Depends(require_permission("maintenance.create"))])
 def create_work_order(payload: WorkOrderCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     # P0（1.0.13）：标定类工单是标定参数的写入口，须有 calibration.write
     # （maintainer/admin/超管）；维修、检查、更换类工单仍只要求登录，行为不变。
@@ -92,7 +92,7 @@ def create_work_order(payload: WorkOrderCreate, db: Session = Depends(get_db), u
     return wo
 
 
-@router.patch("/work-orders/{work_order_id}", response_model=WorkOrderOut)
+@router.patch("/work-orders/{work_order_id}", response_model=WorkOrderOut, dependencies=[Depends(require_permission("maintenance.write"))])
 def update_work_order(work_order_id: int, payload: WorkOrderUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     wo = db.get(WorkOrder, work_order_id)
     if not wo:
@@ -109,7 +109,7 @@ def update_work_order(work_order_id: int, payload: WorkOrderUpdate, db: Session 
     return wo
 
 
-@router.post("/work-orders/{work_order_id}/close", response_model=WorkOrderOut)
+@router.post("/work-orders/{work_order_id}/close", response_model=WorkOrderOut, dependencies=[Depends(require_permission("maintenance.close"))])
 def close_work_order(work_order_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """行政性关闭(不记录维修结果)。要走完 维修结果 -> AI反馈 闭环, 请用 /complete。
 
@@ -134,7 +134,7 @@ def close_work_order(work_order_id: int, db: Session = Depends(get_db), user: Us
     return wo
 
 
-@router.post("/work-orders/{work_order_id}/complete", response_model=WorkOrderCompleteOut)
+@router.post("/work-orders/{work_order_id}/complete", response_model=WorkOrderCompleteOut, dependencies=[Depends(require_permission("maintenance.close"))])
 def complete_work_order(
     work_order_id: int,
     payload: WorkOrderComplete,
@@ -229,7 +229,7 @@ def download_work_orders_import_template():
     )
 
 
-@router.post("/work-orders/import", response_model=TableImportResult, status_code=201)
+@router.post("/work-orders/import", response_model=TableImportResult, status_code=201, dependencies=[Depends(require_permission("maintenance.create"))])
 async def import_work_orders(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-import work orders from an uploaded CSV/Excel file (维护管理 -> 批量导入).
 
@@ -340,7 +340,7 @@ def list_records(
     return db.scalars(stmt).all()
 
 
-@router.post("/records", response_model=MaintenanceRecordOut, status_code=201)
+@router.post("/records", response_model=MaintenanceRecordOut, status_code=201, dependencies=[Depends(require_permission("maintenance.write"))])
 def create_record(payload: MaintenanceRecordCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     record = MaintenanceRecord(**payload.model_dump())
     db.add(record)
@@ -397,7 +397,7 @@ def generate_sop(
     return sop
 
 
-@router.post("/sop", response_model=MaintenanceSOPOut, status_code=201)
+@router.post("/sop", response_model=MaintenanceSOPOut, status_code=201, dependencies=[Depends(require_permission("maintenance.write"))])
 def create_sop(payload: MaintenanceSOPCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     if payload.device_model_id and not db.get(DeviceModel, payload.device_model_id):
         raise HTTPException(status_code=404, detail="Device model not found")
@@ -425,7 +425,7 @@ def list_spare_parts(
     return db.scalars(stmt).all()
 
 
-@router.post("/spare-parts", response_model=SparePartOut, status_code=201)
+@router.post("/spare-parts", response_model=SparePartOut, status_code=201, dependencies=[Depends(require_permission("maintenance.write"))])
 def create_spare_part(payload: SparePartCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     existing = db.scalar(select(SparePart).where(SparePart.part_code == payload.part_code))
     if existing:
@@ -437,7 +437,7 @@ def create_spare_part(payload: SparePartCreate, db: Session = Depends(get_db), u
     return part
 
 
-@router.patch("/spare-parts/{part_id}", response_model=SparePartOut)
+@router.patch("/spare-parts/{part_id}", response_model=SparePartOut, dependencies=[Depends(require_permission("maintenance.write"))])
 def update_spare_part(part_id: int, payload: SparePartUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     part = db.get(SparePart, part_id)
     if not part:
@@ -449,7 +449,7 @@ def update_spare_part(part_id: int, payload: SparePartUpdate, db: Session = Depe
     return part
 
 
-@router.post("/spare-parts/{part_id}/adjust-stock", response_model=SparePartOut)
+@router.post("/spare-parts/{part_id}/adjust-stock", response_model=SparePartOut, dependencies=[Depends(require_permission("maintenance.write"))])
 def adjust_stock(part_id: int, payload: SparePartStockAdjust, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     part = db.get(SparePart, part_id)
     if not part:
@@ -470,7 +470,7 @@ def adjust_stock(part_id: int, payload: SparePartStockAdjust, db: Session = Depe
 # 抽取位号/报警码/测量值/故障关键词 → 规则包给候选诊断（只建议、不落库）。
 # 扫描件无文本层时如实返回 422，不编造内容。
 # ---------------------------------------------------------------------------
-@router.post("/fault-pdf/analyze")
+@router.post("/fault-pdf/analyze", dependencies=[Depends(require_permission("ai.run"))])
 async def analyze_fault_pdf(
     file: UploadFile = File(...),
     component_name: str = Query("", description="可选：该 PDF 针对的测量组分，用于规则匹配"),

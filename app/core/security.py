@@ -80,9 +80,10 @@ def uses_default_password(username: str, hashed_password: str) -> bool:
 
     if not settings.dev_admin_allowed:
         return False
-    if not settings.DEV_ADMIN_FORCE_PASSWORD_CHANGE:
-        # 1.0.14：开关关掉时两套机制都不触发（1.0.13 的 user_must_change_password 同口径；
-        # 否则 test_switch_off_means_no_forced_change 会在令牌标记上漏拦/误拦）。
+    # H-01：强制改密无条件（旧开关已删）；唯一例外是 p1 测试默认账号
+    # admin/admin（TEST_ADMIN_DEFAULT 生效时不打 pwd_default 标记，
+    # 与 deps.user_must_change_password 同口径）。
+    if settings.test_admin_active and username == (settings.DEV_ADMIN_USERNAME.strip() or "admin"):
         return False
     if username != (settings.DEV_ADMIN_USERNAME.strip() or "admin"):
         return False

@@ -13,12 +13,20 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_permission
 from app.models.ai import AIDiagnosis, AIDiagnosisFeedback
 from app.models.maintenance import MaintenanceRecord, WorkOrder
 from app.models.system import User
-from app.schemas.ai import DiagnosisOut, FeedbackOut, FeedbackRateIn, FeedbackStats
-from app.services import repair_feedback
+from app.schemas.ai import (
+    DiagnosisConfirmStatus,
+    DiagnosisHumanFeedbackRequest,
+    DiagnosisOut,
+    DiagnosisResultSchema,
+    FeedbackOut,
+    FeedbackRateIn,
+    FeedbackStats,
+)
+from app.services import diagnosis_flow, repair_feedback
 
 router = APIRouter(prefix="/ai", tags=["AI Feedback"])
 
@@ -46,7 +54,7 @@ def get_diagnosis(diagnosis_id: int, db: Session = Depends(get_db)):
     return row
 
 
-@router.post("/diagnoses/{diagnosis_id}/feedback", response_model=FeedbackOut)
+@router.post("/diagnoses/{diagnosis_id}/feedback", response_model=FeedbackOut, dependencies=[Depends(require_permission("ai.feedback"))])
 def rate_diagnosis(
     diagnosis_id: int,
     payload: FeedbackRateIn,
@@ -82,6 +90,78 @@ def rate_diagnosis(
     db.commit()
     db.refresh(fb)
     return fb
+
+
+# 阶段 C：确认状态 -> 维修复盘 verdict 的映射（校准回路继续吃同一份统计）
+_CONFIRM_TO_VERDICT = {
+    DiagnosisConfirmStatus.CONFIRMED: "correct",
+    DiagnosisConfirmStatus.MODIFIED: "partially_correct",
+    DiagnosisConfirmStatus.REJECTED: "incorrect",
+}
+
+
+@router.get("/diagnoses/{diagnosis_id}/result", response_model=DiagnosisResultSchema)
+def get_diagnosis_result(diagnosis_id: int, db: Session = Depends(get_db)):
+    """按 DiagnosisResult 契约返回一条诊断（证据按来源分类、带确认状态）。"""
+    row = db.get(AIDiagnosis, diagnosis_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Diagnosis not found")
+    return diagnosis_flow.assemble_diagnosis_result(db, row)
+
+
+@router.post(
+    "/diagnoses/{diagnosis_id}/confirm",
+    response_model=DiagnosisOut,
+    dependencies=[Depends(require_permission("ai.feedback"))],
+)
+def confirm_diagnosis(
+    diagnosis_id: int,
+    payload: DiagnosisHumanFeedbackRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """工程师确认 / 修正 / 驳回 AI 诊断（阶段 C 人工闭环）。
+
+    确认字段写回 AIDiagnosis 本行；同时把 verdict 映射登记进维修复盘
+    （AIDiagnosisFeedback），置信度校准与案例写回知识库的既有回路不受影响。
+    MODIFIED 必须给出修正后的实际根因。
+    """
+    diagnosis = db.get(AIDiagnosis, diagnosis_id)
+    if not diagnosis:
+        raise HTTPException(status_code=404, detail="Diagnosis not found")
+    if payload.confirm_status == DiagnosisConfirmStatus.MODIFIED and not (payload.confirmed_cause or "").strip():
+        raise HTTPException(status_code=422, detail="MODIFIED 时必须填写 confirmed_cause（实际根因）")
+
+    diagnosis.confirm_status = payload.confirm_status.value
+    diagnosis.confirmed_by = user.username
+    if payload.confirmed_cause is not None:
+        diagnosis.confirmed_cause = payload.confirmed_cause
+    if payload.repair_verification_result is not None:
+        diagnosis.repair_verification_result = payload.repair_verification_result
+
+    verdict = _CONFIRM_TO_VERDICT.get(payload.confirm_status)
+    if verdict is not None:
+        wo = None
+        if diagnosis.alarm_id:
+            wo = db.scalar(
+                select(WorkOrder)
+                .where(WorkOrder.alarm_id == diagnosis.alarm_id)
+                .order_by(WorkOrder.id.desc())
+                .limit(1)
+            )
+        repair_feedback.record_feedback(
+            db,
+            diagnosis_id=diagnosis_id,
+            work_order=wo,
+            record=None,
+            verdict=verdict,
+            outcome=None,
+            root_cause=payload.confirmed_cause,
+            action_taken=payload.comment,
+        )
+    db.commit()
+    db.refresh(diagnosis)
+    return diagnosis
 
 
 @router.get("/feedback/pending", response_model=list[dict])

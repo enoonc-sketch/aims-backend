@@ -396,6 +396,7 @@ def me(request: Request, user: User = Depends(get_current_user), db: Session = D
     out.roles = access.role_codes_for(db, [user.id]).get(user.id, [])
     out.pages = access.allowed_pages(db, user)
     out.permission = access.permission_label(db, user)
+    out.permissions = access.permission_codes_for(db, user)
     return out
 
 
@@ -421,6 +422,7 @@ def update_me(
     out.roles = access.role_codes_for(db, [user.id]).get(user.id, [])
     out.pages = access.allowed_pages(db, user)
     out.permission = access.permission_label(db, user)
+    out.permissions = access.permission_codes_for(db, user)
     return out
 
 

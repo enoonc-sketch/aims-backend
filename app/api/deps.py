@@ -33,8 +33,7 @@ def get_current_user(request: Request, user: Optional[User] = Depends(get_curren
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated", headers={"WWW-Authenticate":"Bearer"})
     # fix-3 的令牌检查（与全局 enforce_password_change 并存）：令牌带 pwd_default 时，
     # 只放行改密码相关接口。其余一律 403，detail 与 1.0.13 统一为小写 password_change_required。
-    if (settings.DEV_ADMIN_FORCE_PASSWORD_CHANGE
-            and getattr(request.state, "pwd_default", False)
+    if (getattr(request.state, "pwd_default", False)
             and not _is_pwchange_allowed(request.url.path)):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PASSWORD_CHANGE_REQUIRED)
     return user
@@ -43,14 +42,17 @@ def user_must_change_password(user: User) -> bool:
     """这个账号是否必须先改密码才能用其他功能（登录 / 刷新 / /auth/me 与服务端拦截共用同一判定）。
 
     两条来源取“或”：
-      * 存着的标志：用默认口令建账号时打上（见 _bootstrap_admin，受
-        DEV_ADMIN_FORCE_PASSWORD_CHANGE 开关控制），用户自己改密码后清零；
-        别人替他重置密码不会清零——被别人给过密码的账号仍应自己改一次。
+      * 存着的标志：用默认口令建账号时打上（见 _bootstrap_admin），用户自己
+        改密码后清零；别人替他重置密码不会清零——被别人给过密码的账号仍应
+        自己改一次。
       * 现算的检查：开发管理员账号的口令哈希仍是内置默认口令。覆盖老库升级
         的情况——1.0.6 及更早的库没有这一列，管理员又一直没改过默认口令时，
         迁移只会补列（默认 False），没有这一条就漏拦了。
-    开关关掉时两条都不触发；生产环境下默认账号本就不放行，也不触发。"""
-    if not settings.DEV_ADMIN_FORCE_PASSWORD_CHANGE:
+    强制改密无条件生效（H-01：旧 DEV_ADMIN_FORCE_PASSWORD_CHANGE 开关已删除，
+    一个能静默关掉强制改密的开关本身就是漏洞）；唯一例外是 p1 测试默认账号
+    （TEST_ADMIN_DEFAULT 生效时的 admin/admin，见 settings.test_admin_active）。
+    生产环境下默认账号本就不放行，也不触发。"""
+    if settings.test_admin_active and user.username == (settings.DEV_ADMIN_USERNAME.strip() or "admin"):
         return False
     if getattr(user, "must_change_password", False):
         return True
@@ -91,8 +93,6 @@ def enforce_password_change(request: Request, user: Optional[User] = Depends(get
     列检查单独拦住，令牌标记不影响。"""
     if user is None:
         return
-    if not settings.DEV_ADMIN_FORCE_PASSWORD_CHANGE:
-        return  # 开关关掉时两套标记都不拦（与 user_must_change_password 同口径）
     if not user_must_change_password(user) and not getattr(request.state, "pwd_default", False):
         return
     if _is_pwchange_allowed(request.url.path):
@@ -115,6 +115,8 @@ def require_permission(code: str):
         if not has_permission(db,user,code):
             raise HTTPException(status_code=403, detail=f"Permission required: {code}")
         return user
+    # 阶段 A：给审计脚本（tools/audit_api_permissions.py）留识别标记，行为不变。
+    dependency._permission_code = code  # type: ignore[attr-defined]
     return dependency
 
 __all__=["get_db","get_current_user","user_must_change_password","enforce_password_change","PASSWORD_CHANGE_REQUIRED","get_current_user_optional","get_current_superuser","has_permission","require_permission"]

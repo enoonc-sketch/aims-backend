@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_permission
 from app.api.pagination import LimitQuery, SkipQuery
 from app.models.device import Device, DeviceComponent, DeviceModel, Gateway
 from app.models.system import User
@@ -70,7 +70,7 @@ def get_device(device_id: int, db: Session = Depends(get_db)):
     return device
 
 
-@router.post("", response_model=DeviceOut, status_code=201)
+@router.post("", response_model=DeviceOut, status_code=201, dependencies=[Depends(require_permission("device.write"))])
 def create_device(payload: DeviceCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     existing = db.scalar(select(Device).where(Device.device_code == payload.device_code))
     if existing:
@@ -82,7 +82,7 @@ def create_device(payload: DeviceCreate, db: Session = Depends(get_db), user: Us
     return device
 
 
-@router.patch("/{device_id}", response_model=DeviceOut)
+@router.patch("/{device_id}", response_model=DeviceOut, dependencies=[Depends(require_permission("device.write"))])
 def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     device = db.get(Device, device_id)
     if not device:
@@ -94,7 +94,7 @@ def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(g
     return device
 
 
-@router.delete("/{device_id}", status_code=204)
+@router.delete("/{device_id}", status_code=204, dependencies=[Depends(require_permission("device.write"))])
 def delete_device(device_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """删除设备。
 
@@ -140,7 +140,7 @@ def list_components(device_id: int, db: Session = Depends(get_db)):
     ]
 
 
-@router.post("/{device_id}/components", response_model=dict, status_code=201)
+@router.post("/{device_id}/components", response_model=dict, status_code=201, dependencies=[Depends(require_permission("device.write"))])
 def configure_component(
     device_id: int, payload: TagConfigIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)
 ):
@@ -196,7 +196,7 @@ def configure_component(
     }
 
 
-@router.post("/{device_id}/test-connection", response_model=CommTestResult)
+@router.post("/{device_id}/test-connection", response_model=CommTestResult, dependencies=[Depends(require_permission("device.write"))])
 async def test_device_connection(
     device_id: int,
     port: Optional[int] = Query(None, description="覆盖默认端口（留空则按协议使用默认端口）"),
@@ -246,7 +246,7 @@ def download_devices_import_template():
     )
 
 
-@router.post("/import", response_model=TableImportResult, status_code=201)
+@router.post("/import", response_model=TableImportResult, status_code=201, dependencies=[Depends(require_permission("device.write"))])
 async def import_devices(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-import devices from an uploaded CSV/Excel file (设备管理 -> 批量导入).
 
@@ -366,7 +366,7 @@ def download_tags_import_template():
     )
 
 
-@router.post("/tags/import", response_model=TableImportResult, status_code=201)
+@router.post("/tags/import", response_model=TableImportResult, status_code=201, dependencies=[Depends(require_permission("tag.write"))])
 async def import_tags(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-import TAGs (measured components) and wire the chain 设备 -> TAG ->
     通讯 in one step (设备管理 -> TAG批量导入).

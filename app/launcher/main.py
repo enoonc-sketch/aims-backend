@@ -21,45 +21,23 @@ from pathlib import Path
 
 from app.launcher import APP_NAME, PRODUCT_NAME
 from app.launcher import platform_win as win
+from app.launcher import process_manager, service_monitor, shutdown_manager
+from app.launcher.bootstrap import (  # noqa: F401  (re-export：原导入路径不变)
+    DEFAULT_TOGGLE_HOTKEY,
+    LAUNCHER_PREFS_NAME,
+    Splash,
+    _setup_logging,
+    _version,
+    load_launcher_prefs,
+    save_launcher_prefs,
+)
 from app.launcher.supervisor import Supervisor, SupervisorError, _default_root
 
 logger = logging.getLogger("aims.launcher")
 
 
-# --------------------------------------------------------------------------- #
-# 启动器偏好（aims_data/launcher.json）：托盘行为 + 显示/隐藏主窗口的热键
-# --------------------------------------------------------------------------- #
-LAUNCHER_PREFS_NAME = "launcher.json"
-DEFAULT_TOGGLE_HOTKEY = "ctrl+alt+a"
 
 
-def load_launcher_prefs(path: Path) -> dict:
-    """读启动器偏好：文件缺失/损坏/值非法时回默认值，绝不因偏好文件坏了而起不来。"""
-    prefs = {"close_to_tray_notified": False, "toggle_hotkey": DEFAULT_TOGGLE_HOTKEY, "alarm_notify": True}
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            if isinstance(data.get("close_to_tray_notified"), bool):
-                prefs["close_to_tray_notified"] = data["close_to_tray_notified"]
-            if isinstance(data.get("alarm_notify"), bool):
-                prefs["alarm_notify"] = data["alarm_notify"]
-            hotkey = data.get("toggle_hotkey")
-            if isinstance(hotkey, str) and win.parse_hotkey(hotkey):
-                prefs["toggle_hotkey"] = hotkey.strip().lower()
-    except Exception:  # noqa: BLE001
-        pass
-    return prefs
-
-
-def save_launcher_prefs(path: Path, prefs: dict) -> bool:
-    try:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_text(json.dumps(prefs, ensure_ascii=False, indent=2),
-                              encoding="utf-8")
-        return True
-    except Exception:  # noqa: BLE001
-        logger.warning("could not save launcher prefs: %s", path)
-        return False
 
 
 def show_shortcuts_window(app: "App") -> None:
@@ -126,74 +104,8 @@ def show_shortcuts_window(app: "App") -> None:
 
 
 # --------------------------------------------------------------------------- #
-def _setup_logging(root: Path) -> Path:
-    log_dir = root / "aims_data" / "logs"
-    log_path = log_dir / "launcher.log"
-    # main() 和 App() 都会调用：只装一次 handler，否则每行日志写两遍。
-    if getattr(_setup_logging, "_done", False):
-        return log_path
-    try:
-        log_dir.mkdir(parents=True, exist_ok=True)
-        handler = logging.FileHandler(log_path, encoding="utf-8")
-        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
-        root_logger = logging.getLogger()
-        root_logger.setLevel(logging.INFO)
-        root_logger.addHandler(handler)
-        if not getattr(sys, "frozen", False):
-            root_logger.addHandler(logging.StreamHandler(sys.stdout))
-        _setup_logging._done = True  # type: ignore[attr-defined]
-        return log_path
-    except Exception:  # noqa: BLE001
-        logging.basicConfig(level=logging.INFO)
-        return log_path
 
 
-class Splash:
-    """极简启动画面（tkinter 可用时）。没有 tk 就纯日志，不影响启动。"""
-
-    def __init__(self, title: str = PRODUCT_NAME) -> None:
-        self.root = None
-        self.label = None
-        try:
-            import tkinter as tk
-
-            self.root = tk.Tk()
-            self.root.title(title)
-            self.root.overrideredirect(True)
-            self.root.attributes("-topmost", True)
-            width, height = 460, 150
-            x = (self.root.winfo_screenwidth() - width) // 2
-            y = (self.root.winfo_screenheight() - height) // 2
-            self.root.geometry(f"{width}x{height}+{x}+{y}")
-            self.root.configure(bg="#0f172a")
-            tk.Label(self.root, text="AIMS 设备智能运维系统", bg="#0f172a", fg="#ffffff",
-                     font=("Microsoft YaHei UI", 15, "bold")).pack(pady=(28, 6))
-            self.label = tk.Label(self.root, text="正在启动……", bg="#0f172a", fg="#93c5fd",
-                                  font=("Microsoft YaHei UI", 9))
-            self.label.pack()
-            tk.Label(self.root, text="本窗口会在启动完成后自动关闭", bg="#0f172a", fg="#475569",
-                     font=("Microsoft YaHei UI", 8)).pack(pady=(18, 0))
-            self.root.update()
-        except Exception:  # noqa: BLE001
-            self.root = None
-
-    def set(self, text: str) -> None:
-        if self.root is None:
-            return
-        try:
-            self.label.config(text=text.strip())
-            self.root.update()
-        except Exception:  # noqa: BLE001
-            self.root = None
-
-    def close(self) -> None:
-        if self.root is None:
-            return
-        try:
-            self.root.destroy()
-        except Exception:  # noqa: BLE001
-            pass
-        self.root = None
 
 
 # --------------------------------------------------------------------------- #
@@ -431,21 +343,8 @@ class App:
 
     def _watch_browser_window(self, proc) -> None:
         """浏览器窗口模式：盯着浏览器进程，窗口关了（且不是启动后几秒内的
-        “交接退出”）就按“最小化到托盘”提醒一次。"""
-        def _wait() -> None:
-            started = time.time()
-            try:
-                proc.wait()
-            except Exception:  # noqa: BLE001
-                return
-            if self._exit.is_set():
-                return
-            if time.time() - started < 5.0:
-                return  # 新进程立刻退出 = 把请求交给已在跑的浏览器，不是用户关窗口
-            self._on_close_to_tray()
-
-        threading.Thread(target=_wait, name="aims-browser-window-watch",
-                         daemon=True).start()
+        “交接退出”）就按“最小化到托盘”提醒一次。盯守逻辑在 process_manager。"""
+        process_manager.watch_browser_window(proc, self._exit.is_set, self._on_close_to_tray)
 
     def _start_hotkey_listener(self) -> None:
         if self._hotkey_listener is not None:
@@ -527,23 +426,7 @@ class App:
             win.message_box("设置失败", "无法写入开机启动项（可能被安全软件拦截）。", error=True)
 
     def _menu_quit(self) -> None:
-        self._exit.set()
-        if self._hotkey_listener is not None:
-            try:
-                self._hotkey_listener.stop()
-            except Exception:  # noqa: BLE001
-                pass
-            self._hotkey_listener = None
-        if self.icon is not None:
-            try:
-                self.icon.stop()
-            except Exception:  # noqa: BLE001
-                pass
-        try:
-            self.supervisor.shutdown()
-        except Exception:  # noqa: BLE001
-            logger.exception("shutdown error")
-        logger.info("launcher exited")
+        shutdown_manager.shutdown_app(self)
 
     # ------------------------------------------------------ 后端异常退出监控
     #: 自动重启上限；超过即认为不是偶发崩溃，停止重试并告知用户（防止"崩溃-重启"死循环）
@@ -553,16 +436,15 @@ class App:
 
     @staticmethod
     def _restart_policy(restarts: int, since_last_start: float) -> tuple[str, float]:
-        """崩溃后的处置策略（纯函数，便于测试）。
+        """崩溃后的处置策略（纯函数，便于测试）。实现见 service_monitor.restart_policy。
 
         返回 ("restart", 延迟秒数) 或 ("give_up", 0)。
         """
-        if restarts >= App.MAX_BACKEND_RESTARTS:
-            return ("give_up", 0.0)
-        if since_last_start < App.QUICK_CRASH_SECONDS:
-            # 1.5s / 3s / 6s 退避：给瞬时故障（端口抢占、OOM 回收）留出恢复时间
-            return ("restart", 1.5 * (2 ** restarts))
-        return ("restart", 2.0)
+        return service_monitor.restart_policy(
+            restarts, since_last_start,
+            max_restarts=App.MAX_BACKEND_RESTARTS,
+            quick_crash_seconds=App.QUICK_CRASH_SECONDS,
+        )
 
     def _start_backend_watchdog(self) -> None:
         """所有界面模式通用的后端看门狗。
@@ -570,55 +452,47 @@ class App:
         以前只有 `--headless` 排障模式会轮询后端退出码；正式用户走的是
         浏览器窗口 / 托盘，后端一崩，窗口只会白屏，日志也没人看，启动器
         更不会把它拉起来——"后台服务异常"在需求里必须可发现、可恢复。
+        守护循环在 service_monitor.BackendWatchdog，这里只做守卫与接线。
         """
         if not self.supervisor.started_backend_here:
             return  # 后端起自别的进程/服务：不归本启动器管，避免误杀误启
         if getattr(self, "_watchdog_started", False):
             return  # 托盘「重启服务」会重新调用 start()：复用同一个看门狗线程
         self._watchdog_started = True
-        threading.Thread(target=self._watch_backend, name="aims-backend-watchdog",
-                         daemon=True).start()
+        watchdog = service_monitor.BackendWatchdog(
+            get_proc=lambda: self.supervisor.backend,
+            restart=self.supervisor.start_backend,
+            on_give_up=self._on_watchdog_give_up,
+            is_exit=self._exit.is_set,
+            notify=self._notify_backend_restarted,
+            max_restarts=self.MAX_BACKEND_RESTARTS,
+            quick_crash_seconds=self.QUICK_CRASH_SECONDS,
+        )
+        watchdog.start()
+
+    def _on_watchdog_give_up(self, restarts: int, code) -> None:
+        self._fail(
+            "AIMS 后端已停止",
+            f"后端服务连续 {restarts} 次异常退出（最后一次退出代码 {code}），已停止自动恢复。\n\n"
+            f"日志：{self.supervisor.layout.logs_dir / 'backend.log'}\n\n"
+            "可在托盘菜单「重启服务」手动重试，或运行「AIMS 诊断报告」查看原因。",
+        )
+
+    def _notify_backend_restarted(self) -> None:
+        if self.icon is not None:
+            win.notify(self.icon, PRODUCT_NAME, "后端服务已自动重启")
 
     def _watch_backend(self) -> None:
-        restarts = 0
-        started_at = time.time()
-        while not self._exit.is_set():
-            time.sleep(2.0)
-            if self._exit.is_set():
-                return
-            proc = self.supervisor.backend
-            if proc is None or proc.poll() is None:
-                continue
-            code = proc.returncode
-            action, delay = self._restart_policy(restarts, time.time() - started_at)
-            logger.error("backend exited unexpectedly (code=%s); policy=%s delay=%.1fs restarts=%s",
-                         code, action, delay, restarts)
-            if action == "give_up":
-                self._fail(
-                    "AIMS 后端已停止",
-                    f"后端服务连续 {restarts} 次异常退出（最后一次退出代码 {code}），已停止自动恢复。\n\n"
-                    f"日志：{self.supervisor.layout.logs_dir / 'backend.log'}\n\n"
-                    "可在托盘菜单「重启服务」手动重试，或运行「AIMS 诊断报告」查看原因。",
-                )
-                return
-            time.sleep(delay)
-            if self._exit.is_set():
-                return
-            try:
-                self.supervisor.start_backend()
-            except Exception as exc:  # noqa: BLE001  (SupervisorError 已含日志尾巴)
-                logger.error("backend auto-restart failed: %s", exc)
-                restarts += 1
-                started_at = time.time()
-                continue
-            restarts += 1
-            started_at = time.time()
-            logger.info("backend auto-restarted (attempt %s)", restarts)
-            if self.icon is not None:
-                try:
-                    win.notify(self.icon, PRODUCT_NAME, "后端服务已自动重启")
-                except Exception:  # noqa: BLE001
-                    pass
+        """兼容保留：同步跑一遍看门狗循环（正式路径走 _start_backend_watchdog）。"""
+        service_monitor.BackendWatchdog(
+            get_proc=lambda: self.supervisor.backend,
+            restart=self.supervisor.start_backend,
+            on_give_up=self._on_watchdog_give_up,
+            is_exit=self._exit.is_set,
+            notify=self._notify_backend_restarted,
+            max_restarts=self.MAX_BACKEND_RESTARTS,
+            quick_crash_seconds=self.QUICK_CRASH_SECONDS,
+        ).run()
 
     # ------------------------------------------------------------------ 运行
     def run(self) -> int:
@@ -644,18 +518,9 @@ class App:
 
     def _run_headless(self) -> int:
         """无托盘：前台守到用户 Ctrl+C，或在后端异常退出时结束。"""
-        # Windows 上服务管理器/taskkill 发的是 SIGTERM（TerminateProcess 则是硬杀），
-        # 这里统一转成 KeyboardInterrupt，让 finally 里的收尾逻辑一定跑到——
+        # SIGTERM/SIGINT → KeyboardInterrupt（见 shutdown_manager），保证收尾跑到，
         # 否则关闭启动器会留下一个占着 8000 端口的孤儿后端进程。
-        def _graceful(_sig, _frm):
-            raise KeyboardInterrupt
-
-        for sig in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGINT", None)):
-            if sig is not None:
-                try:
-                    signal.signal(sig, _graceful)
-                except (ValueError, OSError):
-                    pass
+        shutdown_manager.install_graceful_signal_handlers()
         print(f"AIMS 已启动：{self.supervisor.ui_url()}（Ctrl+C 退出）", flush=True)
         try:
             while not self._exit.is_set():
@@ -674,13 +539,6 @@ class App:
         return 0
 
 
-def _version() -> str:
-    try:
-        from app.deploy import APP_VERSION
-
-        return APP_VERSION
-    except Exception:  # noqa: BLE001
-        return "0.0.0"
 
 
 # --------------------------------------------------------------------------- #

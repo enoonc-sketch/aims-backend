@@ -115,6 +115,11 @@ _SQLITE_CHAIN_COLUMNS: dict[str, dict[str, str]] = {
         "alarm_id": "INTEGER REFERENCES alarms(id) ON DELETE SET NULL",
         "source": "VARCHAR(20) DEFAULT 'manual'",
         "evidence": "JSON",
+        # 阶段 C（016）：人工确认闭环字段，空 = 待审核
+        "confirm_status": "VARCHAR(20)",
+        "confirmed_by": "VARCHAR(100)",
+        "confirmed_cause": "TEXT",
+        "repair_verification_result": "TEXT",
     },
     "work_orders": {
         "description": "TEXT",
@@ -132,6 +137,24 @@ _SQLITE_CHAIN_COLUMNS: dict[str, dict[str, str]] = {
     # 安全报告 H-03：每网关采集密钥的 SHA-256（明文只在创建/轮换时返回一次）。
     "gateways": {
         "ingest_secret_hash": "VARCHAR(128)",
+    },
+    # RAG 2.0（阶段 B）：knowledge_chunks 结构化工业元数据列。DDL 必须匹配
+    # _DDL_RE（无点号），所以 authority_weight 用 DEFAULT 1（REAL 亲和性读回 1.0）、
+    # document_version 不带默认值（ORM 侧 default 兜底）。
+    "knowledge_chunks": {
+        "device_family": "VARCHAR(64)",
+        "device_model": "VARCHAR(64)",
+        "component": "VARCHAR(64)",
+        "alarm_code": "VARCHAR(64)",
+        "fault_type": "VARCHAR(64)",
+        "symptom": "TEXT",
+        "cause": "TEXT",
+        "solution": "TEXT",
+        "document_source": "VARCHAR(128)",
+        "document_version": "VARCHAR(32)",
+        "applicable_condition": "VARCHAR(256)",
+        "authority_weight": "FLOAT NOT NULL DEFAULT 1",
+        "is_active": "INTEGER NOT NULL DEFAULT 1",
     },
 }
 
@@ -157,6 +180,33 @@ def _ensure_sqlite_chain_columns(engine) -> None:
             logger.warning("Could not add chain columns to %s.", table, exc_info=True)
 
 
+def _backfill_chunk_device_model(engine) -> None:
+    """RAG 2.0 回填：把文档挂的设备型号名回填到 chunk.device_model（幂等，
+    只填 NULL）。与 Alembic 015 迁移内的回填 SQL 一致；SQLite 独立 EXE
+    没有 Alembic，所以这里也要做一份。失败只告警，不阻断启动。"""
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(
+                """
+                UPDATE knowledge_chunks
+                SET device_model = (
+                    SELECT dm.model_name
+                    FROM knowledge_documents kd
+                    JOIN device_models dm ON dm.id = kd.device_model_id
+                    WHERE kd.id = knowledge_chunks.document_id
+                )
+                WHERE device_model IS NULL
+                  AND EXISTS (
+                    SELECT 1 FROM knowledge_documents kd2
+                    WHERE kd2.id = knowledge_chunks.document_id
+                      AND kd2.device_model_id IS NOT NULL
+                  )
+                """
+            ))
+    except Exception:
+        logger.warning("Could not backfill knowledge_chunks.device_model.", exc_info=True)
+
+
 def create_tables() -> None:
     """Create all tables defined in ORM models (idempotent)."""
     logger.info("Creating database tables (if not exist)...")
@@ -168,6 +218,7 @@ def create_tables() -> None:
         _ensure_sqlite_knowledge_fts(engine)
     else:
         _ensure_postgres_extras(engine)
+    _backfill_chunk_device_model(engine)
     logger.info("Tables ready.")
 
 
@@ -482,11 +533,22 @@ def _seed_demo_data_if_empty(db: Session) -> None:
     db.flush()
     db.add_all([
         KnowledgeChunk(document_id=kdoc.id, chunk_index=0,
-            content="If Methane reading is high, check sample line leak and calibration gas purity."),
+            content="If Methane reading is high, check sample line leak and calibration gas purity.",
+            device_family="GC", component="sample line", fault_type="high reading",
+            symptom="Methane reading is high",
+            solution="Check sample line leak and calibration gas purity.",
+            document_source="GC-2000 Troubleshooting Guide", document_version="1.0"),
         KnowledgeChunk(document_id=kdoc.id, chunk_index=1,
-            content="GC-2000 column replacement procedure: cool down, isolate carrier gas, replace column, leak check."),
+            content="GC-2000 column replacement procedure: cool down, isolate carrier gas, replace column, leak check.",
+            device_family="GC", component="column", fault_type="maintenance",
+            solution="Cool down, isolate carrier gas, replace column, leak check.",
+            document_source="GC-2000 Troubleshooting Guide", document_version="1.0"),
         KnowledgeChunk(document_id=kdoc.id, chunk_index=2,
-            content="Common alarm: Flame Ionization Detector flame out — verify hydrogen and air supply pressures."),
+            content="Common alarm: Flame Ionization Detector flame out — verify hydrogen and air supply pressures.",
+            device_family="GC", component="FID", alarm_code="FID_FLAME_OUT",
+            fault_type="detector alarm", symptom="Flame Ionization Detector flame out",
+            solution="Verify hydrogen and air supply pressures.",
+            document_source="GC-2000 Troubleshooting Guide", document_version="1.0"),
     ])
 
     # Lab samples for correlation demo

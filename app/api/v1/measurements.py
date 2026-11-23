@@ -55,7 +55,7 @@ def _chain_summary(out: data_chain.ChainOutcome) -> dict:
     }
 
 
-@router.post("", response_model=MeasurementOut, status_code=201)
+@router.post("", response_model=MeasurementOut, status_code=201, dependencies=[Depends(require_permission("measurement.write"))])
 def ingest_measurement(payload: MeasurementIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     device = db.get(Device, payload.device_id)
     if not device:
@@ -73,7 +73,7 @@ def ingest_measurement(payload: MeasurementIn, db: Session = Depends(get_db), us
     return row
 
 
-@router.post("/batch", status_code=201)
+@router.post("/batch", status_code=201, dependencies=[Depends(require_permission("measurement.write"))])
 def ingest_batch(payload: MeasurementBatchIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-insert readings for a device, e.g. from a CSV/Excel import (Data page)."""
     device = db.get(Device, payload.device_id)
@@ -227,7 +227,7 @@ def _dataframe_to_measurements(df, device_id: int, import_id: int, time_column: 
     return rows, columns_detected, str(time_col), fmt, warnings
 
 
-@router.post("/import", response_model=ImportResult, status_code=201)
+@router.post("/import", response_model=ImportResult, status_code=201, dependencies=[Depends(require_permission("measurement.import"))])
 async def import_measurements_file(
     device_id: int = Form(...),
     file: UploadFile = File(...),

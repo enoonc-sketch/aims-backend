@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_permission
 from app.api.pagination import LimitQuery, SkipQuery
 from app.models.analysis import DataAnalysisDataset
 from app.models.device import Device, DeviceComponent
@@ -52,7 +52,7 @@ def _stats(values: list[float], name: str) -> SeriesStats:
     )
 
 
-@router.post("/cores", response_model=AnalysisCoresResponse)
+@router.post("/cores", response_model=AnalysisCoresResponse, dependencies=[Depends(require_permission("analysis.write"))])
 def compute_cores(payload: AnalysisCoresRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Compute statistical cores (min/max/mean/std/sum) for analyzer components.
 
@@ -116,7 +116,7 @@ def compute_cores(payload: AnalysisCoresRequest, db: Session = Depends(get_db), 
     )
 
 
-@router.post("/multi-trend", response_model=MultiTrendResponse)
+@router.post("/multi-trend", response_model=MultiTrendResponse, dependencies=[Depends(require_permission("analysis.write"))])
 def multi_trend(payload: MultiTrendRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Return multi-series time-series for charting (Data Analysis curves)."""
     if not db.get(Device, payload.device_id):
@@ -199,7 +199,7 @@ def download_analysis_import_template():
     )
 
 
-@router.post("/import", response_model=DatasetOut, status_code=201)
+@router.post("/import", response_model=DatasetOut, status_code=201, dependencies=[Depends(require_permission("analysis.write"))])
 async def import_analysis_file(
     device_id: int = Form(...),
     file: UploadFile = File(...),
@@ -301,7 +301,7 @@ def list_datasets(db: Session = Depends(get_db), skip: int = SkipQuery, limit: i
     ).all()
 
 
-@router.post("/datasets", response_model=DatasetOut, status_code=201)
+@router.post("/datasets", response_model=DatasetOut, status_code=201, dependencies=[Depends(require_permission("analysis.write"))])
 def create_dataset(payload: DatasetCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     row = DataAnalysisDataset(**payload.model_dump())
     db.add(row)
@@ -318,7 +318,7 @@ def get_dataset(dataset_id: int, db: Session = Depends(get_db)):
     return row
 
 
-@router.delete("/datasets/{dataset_id}", status_code=204)
+@router.delete("/datasets/{dataset_id}", status_code=204, dependencies=[Depends(require_permission("analysis.write"))])
 def delete_dataset(dataset_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     row = db.get(DataAnalysisDataset, dataset_id)
     if not row:

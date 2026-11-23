@@ -58,6 +58,40 @@ def _find_frontend() -> Path | None:
 FRONTEND_PATH = _find_frontend()
 
 
+# --- 阶段 D 第一期：Vue 3 新前端双挂载 -------------------------------------
+# 判定方式：文件存在性（不看环境变量）。在与 frontend.html 相同的候选根目录下
+# 找 frontend/dist/index.html（Vite 构建产物）：
+#   * 存在 -> /ui 优先服务新前端（静态资源在 /ui/assets，SPA 路由回退 index.html）；
+#   * 不存在 -> /ui 保持原有单文件 frontend.html 逻辑，完全不变（回退路径）。
+# 每次请求都重新探一次存在性，所以删掉 dist 后无需重启即可回退旧界面；
+# 但 /ui/assets 的静态挂载只在启动时按当时是否存在 dist/assets 注册一次。
+def _find_vue_dist_dir() -> Path | None:
+    candidates = []
+    import sys
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).parent)
+        if hasattr(sys, "_MEIPASS"):
+            candidates.append(Path(sys._MEIPASS))
+    import os as _os
+    if _os.environ.get("AIMS_ROOT"):
+        candidates.append(Path(_os.environ["AIMS_ROOT"]).expanduser())
+    candidates.append(Path(__file__).resolve().parent.parent)  # project root
+    candidates.append(Path.cwd())
+    for base in candidates:
+        d = base / "frontend" / "dist"
+        if (d / "index.html").is_file():
+            return d
+    return None
+
+
+def _vue_index_path() -> Path | None:
+    d = _find_vue_dist_dir()
+    return (d / "index.html") if d is not None else None
+
+
+VUE_DIST_DIR = _find_vue_dist_dir()
+
+
 def _find_icon() -> Path | None:
     """assets/aims.ico (tab / window icon). Optional: Docker images may not ship it."""
     import sys
@@ -137,6 +171,7 @@ async def lifespan(app: FastAPI):
             schedule_comm_stale_scan,
             schedule_disk_watch,
             schedule_retention,
+            schedule_spool_replay,
         )
         init_all_jobs()
         # 审计项 F-6：通讯中断巡检以前没有任何调度者调用它，独立部署时永远
@@ -149,6 +184,8 @@ async def lifespan(app: FastAPI):
         schedule_disk_watch()
         # 1.0.13 P2：标定到期每日扫描（08:00 UTC），到期清单见 GET /calibration/due。
         schedule_calibration_due(hour=8)
+        # 阶段 F：ingest 本地缓冲每分钟重放（主库恢复后自动补传，upsert 幂等）。
+        schedule_spool_replay(interval_minutes=1)
     except Exception as e:
         logger.exception("External data scheduler init failed: %s", e)
     # 审计项 D-2：启动时回收崩溃后停留在 processing 的导入批次。
@@ -160,6 +197,13 @@ async def lifespan(app: FastAPI):
             recover_orphan_imports(_s)
     except Exception as e:
         logger.exception("Orphan import recovery failed: %s", e)
+    # 阶段 F：启动时恢复上次崩溃遗留的后台任务执行记录（Running/Retry 标记重跑或终止）。
+    try:
+        from app.services.task_scheduler import get_runner
+
+        get_runner().recover_interrupted_tasks_on_startup()
+    except Exception as e:
+        logger.exception("Background task recovery failed: %s", e)
     if FRONTEND_PATH:
         logger.info("Frontend prototype found: %s", FRONTEND_PATH)
     yield
@@ -242,6 +286,12 @@ if CORES_DIR is not None:
     app.mount("/cores", StaticFiles(directory=str(CORES_DIR)), name="cores")
     logger.info("Cores vendor mounted at /cores from %s", CORES_DIR)
 
+# 阶段 D：Vue 构建产物的静态资源（JS/CSS）挂在 /ui/assets；只有启动时 dist/assets
+# 真实存在才注册，旧单文件模式下不占任何路径。SPA 页面路由由下方 /ui/{path} 回退。
+if VUE_DIST_DIR is not None and (VUE_DIST_DIR / "assets").is_dir():
+    app.mount("/ui/assets", StaticFiles(directory=str(VUE_DIST_DIR / "assets")), name="vue-assets")
+    logger.info("Vue frontend assets mounted at /ui/assets from %s", VUE_DIST_DIR / "assets")
+
 
 
 @app.get("/health", tags=["System"])
@@ -256,7 +306,7 @@ def health_check():
 def root():
     body = {
         "message": f"{settings.APP_NAME} is running",
-        "ui": "/ui" if FRONTEND_PATH else None,
+        "ui": "/ui" if (_vue_index_path() is not None or FRONTEND_PATH) else None,
         "api_prefix": settings.API_V1_PREFIX,
         "login": "POST /api/v1/auth/login",
     }
@@ -275,7 +325,14 @@ def favicon():
 
 @app.get("/ui", tags=["System"], include_in_schema=False)
 def serve_ui():
-    """Serve the AIMS HTML prototype for standalone / EXE mode."""
+    """Serve the AIMS UI for standalone / EXE mode.
+
+    阶段 D 双挂载：frontend/dist/index.html 存在时优先服务 Vue 新前端，
+    否则保持原有单文件 frontend.html 逻辑不变。
+    """
+    vue_index = _vue_index_path()
+    if vue_index is not None:
+        return FileResponse(vue_index, media_type="text/html")
     if FRONTEND_PATH is None or not FRONTEND_PATH.is_file():
         from fastapi.responses import JSONResponse
         return JSONResponse(
@@ -283,3 +340,18 @@ def serve_ui():
             content={"detail": "Frontend HTML not found. Place AIMS_完整版.html next to the EXE."},
         )
     return FileResponse(FRONTEND_PATH, media_type="text/html")
+
+
+@app.get("/ui/{full_path:path}", tags=["System"], include_in_schema=False)
+def serve_ui_spa_fallback(full_path: str):
+    """SPA history 路由回退：/ui/<页面路由> 一律回 index.html 交给 Vue Router。
+
+    只在 Vue 构建产物存在时生效；旧单文件模式下 /ui/* 子路径保持 404（旧界面
+    是单页 showPage 切换，没有子路径）。/ui/assets/* 由上方静态挂载优先处理，
+    不会落到这里。
+    """
+    vue_index = _vue_index_path()
+    if vue_index is None:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=404, content={"detail": "Not found"})
+    return FileResponse(vue_index, media_type="text/html")

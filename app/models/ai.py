@@ -31,6 +31,15 @@ class AIDiagnosis(Base):
     model_version = Column(String(50))
     rule_pack_version = Column(String(50))
 
+    # --- 阶段 C：人工确认闭环（DiagnosisResult 契约的确认字段，016 迁移）---
+    # confirm_status: PENDING_REVIEW / CONFIRMED / MODIFIED / REJECTED，空 = 待审核（旧行）。
+    # 与 AIDiagnosisFeedback（维修复盘评价）互补：这里记工程师对诊断本身的确认动作，
+    # 接口同时把 verdict 映射写回反馈表，置信度校准回路不受影响。
+    confirm_status = Column(String(20))
+    confirmed_by = Column(String(100))
+    confirmed_cause = Column(Text)
+    repair_verification_result = Column(Text)
+
 
 class AIDiagnosisFeedback(Base):
     """维修结果 -> AI反馈: 一次诊断 + 一张工单的复盘。verdict 由工程师给出(不由系统猜);
