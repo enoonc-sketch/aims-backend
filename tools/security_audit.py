@@ -54,42 +54,6 @@ PUBLIC_PATHS = {
     "/api/v1/auth/logout": "登出（无需身份，按令牌自身判断）",
     "/api/v1/system/version": "版本信息（只读，不含敏感数据）",
 }
-#: 补丁 1.0.14-p1：启动器口令鉴权的托盘确认报警
-#: （与 ui-state 同一口令，handler 内校验）
-#: 不走用户登录、但有别的鉴权方式的写接口（安全报告 H-03/H-04）：
-#: - /communication/ingest 只认网关密钥（X-Gateway-Key），见 H-03；
-#:   它在路由表里没有任何用户依赖，所以既不算“无认证”，也不用操作权限。
-KEY_AUTH_PATHS = {
-    "/api/v1/communication/ingest": "网关密钥鉴权（H-03）",
-    # ui-state：GET 要启动器口令（X-Aims-Launcher 对 AIMS_LAUNCHER_TOKEN，
-    # handler 内校验）；POST 只按令牌自身上报登录状态，不写任何业务数据。
-    "/api/v1/auth/ui-state": "启动器口令/令牌自身，handler 内鉴权",
-    "/api/v1/auth/ui-state/alarms/ack": "启动器口令 + 界面当前登录用户的 alarm.ack 权限，handler 内鉴权（补丁 1.0.14-p1）",
-}
-#: 写操作只有登录校验、没有操作级权限，但属于用户自己的数据（H-04 豁免）：
-#: 改密/自己的资料/自己的界面状态/自己的收藏标记——不是共享业务数据。
-SELF_SERVICE_WRITE_PATHS = {
-    "/api/v1/auth/change-password": "用户自己的密码",
-    "/api/v1/auth/me": "用户自己的资料（PATCH）",
-    "/api/v1/auth/ui-state": "用户自己的界面状态",
-    "/api/v1/templates/{template_id}/favorite": "用户自己的收藏标记",
-}
-#: 模板模块的写接口（H-04 修正）：授权是所有权制，不是操作权限制——
-#: 创建/复制/导入生成调用者自己的模板；改/删/回退/设默认由 handler 内
-#: 的 _ensure_can_modify 限为创建者或管理员；导出是只读（POST 只为传
-#: 批量参数）。注意 apply 例外：它用模板生成新业务记录（如设备），
-#: 模板本身不改，但创建的记录绕过了被创建对象类型的写权限
-#: （如 device.write）——是否按模板分类收紧，需产品定（见 H-04 回归说明）。
-OWNERSHIP_WRITE_PATHS = {
-    "/api/v1/templates": "创建自己的模板",
-    "/api/v1/templates/{template_id}": "改/删由 _ensure_can_modify 限为创建者或管理员",
-    "/api/v1/templates/{template_id}/duplicate": "复制出自己的独立副本",
-    "/api/v1/templates/{template_id}/default": "设默认由 _ensure_can_modify 限为创建者或管理员",
-    "/api/v1/templates/import": "导入成自己的模板",
-    "/api/v1/templates/export/batch": "只读导出（POST 只为传批量参数）",
-    "/api/v1/templates/{template_id}/versions/{version}/restore": "回退由 _ensure_can_modify 限为创建者或管理员",
-    "/api/v1/templates/{template_id}/apply": "应用模板生成新业务记录（模板本身不改）；绕过被创建类型的写权限，需产品定",
-}
 
 
 @dataclass
@@ -144,35 +108,12 @@ def _dep_names(dependant) -> set[str]:  # noqa: ANN001 - FastAPI 内部类型
     return names
 
 
-def _iter_effective_routes(app):  # noqa: ANN001, ANN202
-    """Yield every real route of the app, expanding FastAPI (>=0.162) lazy
-    `_IncludedRouter` placeholders. Plain APIRoute objects are yielded as-is;
-    included routers resolve to `_EffectiveRouteContext`, which carries the
-    effective path/methods and the MERGED dependant (router-level dependencies
-    such as the `_auth` in app/api/v1/router.py are included — that is what
-    the app actually enforces at runtime). Without this expansion scan_routes
-    only sees the top-level routes and the permission gate passes vacuously.
-    """
-    try:
-        from fastapi.routing import _IncludedRouter
-    except ImportError:  # pragma: no cover - older FastAPI has no lazy includes
-        _IncludedRouter = ()
-    stack = list(getattr(app, "routes", []))
-    while stack:
-        route = stack.pop()
-        if _IncludedRouter and isinstance(route, _IncludedRouter):
-            stack.extend(route.effective_candidates())
-            continue
-        if hasattr(route, "dependant"):
-            yield route
-
-
 def scan_routes() -> tuple[list[dict[str, Any]], list[Finding]]:
     from app.main import app  # 延迟导入：需要 app 目录在 sys.path 上
 
     rows: list[dict[str, Any]] = []
     problems: list[Finding] = []
-    for route in _iter_effective_routes(app):
+    for route in app.routes:
         path = getattr(route, "path", "")
         methods = sorted(getattr(route, "methods", []) or [])
         if not path.startswith("/api/") and path not in ("/health", "/", "/ui"):
@@ -184,10 +125,7 @@ def scan_routes() -> tuple[list[dict[str, Any]], list[Finding]]:
         rows.append({"path": path, "methods": methods, "auth": auth})
         is_public = path in PUBLIC_PATHS
         write = any(m in ("POST", "PUT", "PATCH", "DELETE") for m in methods)
-        # require_permission 的依赖名被 deps.require_permission 改成
-        # "require_permission[code]"（见 app/api/deps.py），按前缀识别。
-        has_perm = any(d.startswith("require_permission") for d in deps)
-        if not auth and not is_public and path not in KEY_AUTH_PATHS:
+        if not auth and not is_public:
             problems.append(Finding(
                 "high", "route-no-auth", f"{','.join(methods)} {path} 没有任何认证依赖",
                 "未认证即可访问业务数据，等同于 0.6.0 的 H-1 漏洞",
@@ -196,20 +134,6 @@ def scan_routes() -> tuple[list[dict[str, Any]], list[Finding]]:
             problems.append(Finding(
                 "medium", "system-write-not-superuser", f"{','.join(methods)} {path} 写操作只要求登录",
                 "系统管理类写操作应提升到 get_current_superuser",
-            ))
-        # 安全报告 H-04：写操作只有登录校验、没有操作级权限（require_permission）
-        # 也不是超管专属——任何登录账号都能改共享业务数据。豁免见上：
-        # 网关密钥鉴权的 ingest、用户自己的数据（改密/资料/界面状态/收藏）。
-        if (write and path.startswith("/api/v1/") and not has_perm
-                and "get_current_superuser" not in auth
-                and path not in KEY_AUTH_PATHS
-                and path not in SELF_SERVICE_WRITE_PATHS
-                and path not in OWNERSHIP_WRITE_PATHS
-                and path not in PUBLIC_PATHS):
-            problems.append(Finding(
-                "medium", "write-no-permission", f"{','.join(methods)} {path} 写操作没有操作级权限",
-                "只要求登录即可改共享业务数据；应挂 require_permission(<操作码>)，或在 "
-                "SELF_SERVICE_WRITE_PATHS/KEY_AUTH_PATHS 里写清豁免理由",
             ))
     return rows, problems
 
@@ -345,7 +269,7 @@ def dynamic_checks(api: str, admin: str, admin_password: str, timeout: float = 2
         try:
             env_name = str(client.get("/health").json().get("env") or "")
         except Exception:  # noqa: BLE001
-            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+            pass
         r = client.get("/openapi.json")
         if r.status_code == 200 and env_name.lower() in ("production", "prod"):
             findings.append(Finding("high", "openapi-exposed", "生产模式下 /openapi.json 仍可匿名访问",

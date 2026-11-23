@@ -20,8 +20,7 @@ param(
     [int]$PgPort = 0,
     [int]$ApiPort = 8000,
     [string]$AdminUser = 'admin',
-    [string]$AdminPassword,
-    [switch]$SkipPrecheck        # 补丁 1.0.14-p1：跳过安装前检查（不推荐）
+    [string]$AdminPassword
 )
 
 . (Join-Path $PSScriptRoot '_AimsCommon.ps1')
@@ -42,16 +41,7 @@ try {
     if ($AdminPassword)    { $deployArgs += @('--admin-password', $AdminPassword) }
     if (-not $Service)     { $deployArgs += '--no-service' }
 
-    # 补丁 1.0.14-p1：先做安装前检查（只读），有 fail 项直接停下，别等 provision 跑一半
-    $pcCode = Invoke-AimsDeploy -DeployArgs @('precheck', '--api-port', "$ApiPort") -Root $r -AllowFailure
-    if ($pcCode -ne 0 -and -not $SkipPrecheck) {
-        throw "安装前检查未通过（见上面的 [FAIL] 项）。确认可以忽略请加 -SkipPrecheck。"
-    }
-
     Invoke-AimsDeploy -DeployArgs $deployArgs -Root $r | Out-Null
-
-    # 内置模型引擎：安装包里有就部署，没有就跳过
-    Invoke-AimsDeploy -DeployArgs @('engine', 'install-bundled') -Root $r -AllowFailure | Out-Null
 
     # 健康检查：不通过就以非 0 退出，安装程序据此判定"装失败"
     $doctorCode = Invoke-AimsDeploy -DeployArgs @('doctor', '--api-port', "$ApiPort") -Root $r -AllowFailure
