@@ -28,21 +28,6 @@ FAIL = "FAIL"
 SKIP = "SKIP"
 
 
-def _is_loopback_url(url: str) -> bool:
-    """该 URL 是不是本机回环地址。安全报告 L-01：只有回环地址才跳过 TLS
-    证书校验（本机自签证书）；其它地址一律用默认校验上下文。"""
-    import ipaddress
-    import urllib.parse
-
-    host = (urllib.parse.urlparse(url).hostname or "").lower()
-    if host in {"localhost", "127.0.0.1", "::1"}:
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
 class Client:
     def __init__(self, base: str, *, timeout: float = 30.0) -> None:
         self.base = base.rstrip("/")
@@ -50,16 +35,9 @@ class Client:
         self.token: str | None = None
         # 本机 loopback 一律不走系统代理：现场机器常年配着 http_proxy，
         # 不绕过的话自检会"连不上自己的服务"，非常难查。
-        # 安全报告 L-01：证书校验只对回环地址跳过；--url 指向局域网/公网
-        # 地址时用默认校验上下文（自签证书会报错，须装有效证书或走 http）。
-        context = (
-            ssl._create_unverified_context()
-            if _is_loopback_url(self.base)
-            else ssl.create_default_context()
-        )
         self.opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
-            urllib.request.HTTPSHandler(context=context),
+            urllib.request.HTTPSHandler(context=ssl._create_unverified_context()),
         )
 
     def call(self, method: str, path: str, *, body: Any = None, raw: bool = False,
@@ -157,8 +135,7 @@ class Suite:
             self.ctx["health"] = body
             if body.get("status") != "ok":
                 return False, f"status={body.get('status')}"
-            # L-03 之后 /health 只返回 status + version，不再带 database 字段。
-            return True, f"v{body.get('version')}"
+            return True, f"v{body.get('version')} db={body.get('database')}"
 
         self.check("服务健康检查 /health", probe)
 

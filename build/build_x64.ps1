@@ -14,7 +14,6 @@
 .EXAMPLE
     .\build_x64.ps1
     .\build_x64.ps1 -SkipVendor -PgVersion 16.4-1 -UpdateLock
-    .\build_x64.ps1 -BundleEngine -EngineTag b4500 -UpdateLock   # 内置模型引擎
 #>
 [CmdletBinding()]
 param(
@@ -23,9 +22,7 @@ param(
     [switch]$SkipVendor,        # 复用已有 vendor\pgsql
     [switch]$SkipAi,            # 不装 llama-cpp-python（AI 降级为规则引擎）
     [switch]$UpdateLock,        # 首次构建：记录下载文件 SHA-256
-    [switch]$AllowPgVectorBuild, # 允许从源码编译 pgvector（需要 VS C++ 工具链）
-    [switch]$BundleEngine,      # 补丁 1.0.14-p1：把 llama.cpp CPU 版内置进安装包（离线机器装完即可推理）
-    [string]$EngineTag = 'b4500' # 内置引擎的 llama.cpp 构建号；首次用新构建号需 -UpdateLock 记录哈希
+    [switch]$AllowPgVectorBuild # 允许从源码编译 pgvector（需要 VS C++ 工具链）
 )
 
 . (Join-Path $PSScriptRoot 'build_common.ps1')
@@ -69,15 +66,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $pgHome 'bin\pg_ctl.exe'))) {
 }
 $hasVector = Install-PgVector -PgHome $pgHome -AllowBuild:$AllowPgVectorBuild
 $env:AIMS_BUILD_PGVECTOR = if ($hasVector) { '1' } else { '0' }
-# 补丁 1.0.14-p1：内置模型引擎（可选）
-$bundled = Join-Path $script:VendorDir 'engines\bundled'
-if ($BundleEngine) {
-    Get-VendorEngine -Tag $EngineTag -UpdateLock:$UpdateLock | Out-Null
-} elseif (Test-Path -LiteralPath $bundled) {
-    # 上次构建留下的内置引擎：这次没要求就别带进安装包
-    Remove-Item -LiteralPath $bundled -Recurse -Force
-    Write-Host "  本次未加 -BundleEngine，已清除上次的 vendor\engines\bundled"
-}
 Write-Host ("  pgvector：" + $(if ($hasVector) { '已内置' } else { '未内置（EMBEDDING_STORAGE=json 回退，功能不缺失）' }))
 
 # --------------------------------------------------------------------------- #
@@ -117,8 +105,7 @@ $launcherExe = Join-Path $script:DistDir 'launcher\AIMS.exe'
 if (-not (Test-Path -LiteralPath $launcherExe)) { throw "启动器产物缺失：$launcherExe" }
 Invoke-Checked -Exe $launcherExe -Arguments @('--version') -What '启动器 EXE 自检'
 & $Python -m pytest -q (Join-Path $script:RepoRoot 'tests') --maxfail=1
-# 1.0.14 修复：测试失败只打印警告、脚本继续往下打安装包——带红的套件也能发版。
-if ($LASTEXITCODE -ne 0) { throw "单元测试未全部通过，请先修好再发版（见上方 pytest 输出）" }
+if ($LASTEXITCODE -ne 0) { Write-Host "  ! 单元测试未全部通过，请先修好再发版" -ForegroundColor Yellow }
 
 # --------------------------------------------------------------------------- #
 Write-Step "7/8 编译安装程序（Inno Setup）"

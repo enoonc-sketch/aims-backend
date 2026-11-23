@@ -216,12 +216,8 @@ def scan_stale_tags(db: Session, stale_minutes: int = 15):
             continue
         age = now - lt
         is_stale = age >= threshold
-        # 1.0.14 修复：先判定窗口抑制，再决定这条"静默"算不算离线依据。
-        # 旧代码先把 is_stale 记进 gw_state/dev_state、后边才查窗口——维护期间
-        # 预期的静默也会把网关/设备打成 offline（报警虽然被抑制了，状态却自相矛盾）。
-        suppressed = maintenance_window.active_window(db, tag.device_id, tag.component_name, now) is not None
-        gw_state.setdefault(tag.gateway_id, []).append(is_stale and not suppressed)
-        dev_state.setdefault(tag.device_id, []).append(is_stale and not suppressed)
+        gw_state.setdefault(tag.gateway_id, []).append(is_stale)
+        dev_state.setdefault(tag.device_id, []).append(is_stale)
         if not is_stale:
             continue
         device, gw = devices[tag.device_id], gateways.get(tag.gateway_id)
@@ -231,7 +227,7 @@ def scan_stale_tags(db: Session, stale_minutes: int = 15):
             "gateway_code": gw.gateway_code if gw else None, "tag_address": tag.tag_address,
             "last_data_at": lt.isoformat(), "silent_minutes": minutes,
         }
-        if suppressed:
+        if maintenance_window.active_window(db, device.id, tag.component_name, now) is not None:
             # fix-3：维护/标定期间设备停止上报是预期的：不开通讯中断报警（仍计入 stale_tags 让人看得见）
             entry["suppressed_by_maintenance_window"] = True
             result.comm_alarms_suppressed += 1

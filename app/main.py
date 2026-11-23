@@ -114,10 +114,12 @@ async def lifespan(app: FastAPI):
             init_db(seed=True)
             logger.info("Database initialized (AUTO_INIT_DB=true).")
             from app.db.session import SessionLocal
+            from app.core import modules as _mods
             from app.services.template_center import seed_builtin_templates
 
-            with SessionLocal() as _s:
-                seed_builtin_templates(_s)  # 官方内置模板（幂等）
+            if _mods.is_enabled("templates"):
+                with SessionLocal() as _s:
+                    seed_builtin_templates(_s)  # 官方内置模板（幂等）
         except RuntimeError:
             raise  # security-relevant startup failure (e.g. weak bootstrap password): do not run
         except Exception as e:

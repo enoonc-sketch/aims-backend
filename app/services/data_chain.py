@@ -331,45 +331,6 @@ def _record_chatter_suppression(
     logger.info("chatter suppressed rule=%s component=%s count=%s limit=%s", rule.id, component_name, count, limit)
 
 
-def _count_window_breaches(out: ChainOutcome, counted: set, rule: AlarmRule, points: list,
-                         *, window_id: Optional[int] = None) -> None:
-    """把窗口内越限的读数记到窗口上（suppressed_breaches，可追溯）。
-
-    1.0.14 修复：同一条读数只记一次。_evaluate_component 是按规则循环的，
-    全局规则 + 设备规则同时命中同一测点时，旧代码会在每条规则里各记一次，
-    一条越限读数会被记成 2 次（甚至更多）。用 (window_id, assessment 对象)
-    去重——同一批读数的 Assessment 实例在各规则循环里是同一个对象。
-    window_id 给定时只记该窗口的读数（规则层短路分支用）；不给时按读数
-    自身的 window_id 记（逐点循环用）。"""
-    for _ts, _value, _a in points:
-        if _a.quality != data_quality.MAINTENANCE or _a.window_id is None:
-            continue
-        if window_id is not None and _a.window_id != window_id:
-            continue
-        if _breach_direction(rule, _value) is None:
-            continue
-        key = (_a.window_id, id(_a))
-        if key in counted:
-            continue
-        counted.add(key)
-        out.suppressed_breaches[_a.window_id] = out.suppressed_breaches.get(_a.window_id, 0) + 1
-
-
-def _persist_suppressed_breaches(db: Session, out: ChainOutcome) -> None:
-    """把 out.suppressed_breaches 写回窗口行（可追溯：屏蔽了什么）。
-
-    process_readings 与 evaluate_alarm_rules 共用——后者以前直接丢掉
-    ChainOutcome，窗口内越限次数永远落不了盘。"""
-    if not out.suppressed_breaches:
-        return
-    from app.models.maintenance_window import MaintenanceWindow
-
-    for wid, n in out.suppressed_breaches.items():
-        w = db.get(MaintenanceWindow, wid)
-        if w is not None:
-            w.suppressed_breaches = int(w.suppressed_breaches or 0) + n
-
-
 _LATE_AFTER = timedelta(minutes=15)     # fix-3：读数时间比"现在"早过这么久，报警信息里注明是补传/历史数据
 
 
@@ -401,21 +362,12 @@ def _evaluate_component(
         )
     ).all()
     now = datetime.now(timezone.utc)
-    # 1.0.14 修复：窗口内越限读数的去重集合（见 _count_window_breaches）——
-    # 同一批读数在多条规则下只记一次，不按规则数翻倍。
-    counted_breaches: set = set()
     for rule in rules:
         deadband = float(rule.deadband or 0)
         delay = float(rule.delay_seconds or 0)
         # 恢复自动关闭（只对 deadband > 0 的规则）：先处理，再看是否还有未结案报警
         _auto_resolve_on_recovery(db, device, rule, component_name, points, now)
         if open_alarm_exists(db, device.id, rule_id=rule.id):
-            # 1.0.14 修复：已有未结案报警时不开新报警，但窗口内的越限读数仍要
-            # 计数——旧代码直接 continue，故障持续期间窗口的屏蔽记录是瞎的。
-            win_open = alarm_suppression.active_maintenance_window(
-                db, device=device, component_name=component_name, now=now)
-            if win_open is not None:
-                _count_window_breaches(out, counted_breaches, rule, points, window_id=win_open.id)
             continue
         # 屏蔽 / 检修窗口：不新开报警，但要记一条 suppressed（不静默丢）
         reason = alarm_suppression.check_suppression(
@@ -427,14 +379,14 @@ def _evaluate_component(
             # fix-3：当前正处维护窗口内时规则层直接跳过，下面的逐点循环跑不到——但窗口内
             # 越限的读数仍要记到窗口上（suppressed_breaches，可追溯），否则
             # test_breach_inside_window_raises_no_alarm_but_is_counted 会得 0。
-            # 1.0.14 修复：只在"窗口抑制"时记——reason 以"检修窗口内"开头才是窗口
-            # 压的；屏蔽（shelf）压制的越限不算在窗口头上（旧代码只要此刻有窗口
-            # 在生效就记，屏蔽期间的越限也被算到窗口上）。
-            if reason.startswith("检修窗口内"):
-                win_now = alarm_suppression.active_maintenance_window(
-                    db, device=device, component_name=component_name, now=now)
-                if win_now is not None:
-                    _count_window_breaches(out, counted_breaches, rule, points, window_id=win_now.id)
+            # 只在"窗口抑制"时记：屏蔽（shelf）压制的越限不算在窗口头上。
+            win_now = alarm_suppression.active_maintenance_window(
+                db, device=device, component_name=component_name, now=now)
+            if win_now is not None:
+                for _ts, _value, _a in points:
+                    if (_a.quality == data_quality.MAINTENANCE and _a.window_id is not None
+                            and _breach_direction(rule, _value) is not None):
+                        out.suppressed_breaches[_a.window_id] = out.suppressed_breaches.get(_a.window_id, 0) + 1
             continue
         first_ts = points[0][0] if points else None
         # 延时要跨批次累计持续时间、死区要知道上一次读数是否已恢复：两者都要回溯历史
@@ -447,8 +399,8 @@ def _evaluate_component(
                 # fix-3：维护窗口内被压制的越限读数记到窗口上（可追溯），但不报警。
                 # 注意：1.0.13 的 check_suppression 已在规则层拦住"当前生效中"的窗口；
                 # 这里补的是 data_quality 按时间判定出的窗口内读数（窗口可能已过期）。
-                # 1.0.14：经 _count_window_breaches 去重，同一读数在多条规则下只记一次。
-                _count_window_breaches(out, counted_breaches, rule, [(ts, value, assessment)])
+                if assessment.window_id is not None and _breach_direction(rule, value) is not None:
+                    out.suppressed_breaches[assessment.window_id] = out.suppressed_breaches.get(assessment.window_id, 0) + 1
             if assessment.quality in data_quality.EXCLUDED_FROM_ALARMS:
                 continue
             direction = _breach_direction(rule, value)
@@ -495,9 +447,6 @@ def evaluate_alarm_rules(db: Session, device: Device, component_name: str, value
     新代码请用 process_readings, 它会先做数据质量评估。"""
     out = ChainOutcome()
     _evaluate_component(db, device, component_name, [(None, value, data_quality.Assessment())], out)
-    # 1.0.14 修复：以前直接丢掉 ChainOutcome，窗口内越限次数（suppressed_breaches）
-    # 永远落不了盘——分析导入走这条兼容入口时屏蔽不可追溯。
-    _persist_suppressed_breaches(db, out)
     return out.alarms
 
 
@@ -662,7 +611,13 @@ def process_readings(
                 a.resolved_at = now
                 out.comm_alarms_resolved += 1
 
-    _persist_suppressed_breaches(db, out)
+    if out.suppressed_breaches:      # fix-3：把被压制的越限次数记到窗口上（可追溯：屏蔽了什么）
+        from app.models.maintenance_window import MaintenanceWindow
+
+        for wid, n in out.suppressed_breaches.items():
+            w = db.get(MaintenanceWindow, wid)
+            if w is not None:
+                w.suppressed_breaches = int(w.suppressed_breaches or 0) + n
     return out
 
 

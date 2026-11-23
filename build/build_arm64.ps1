@@ -33,9 +33,7 @@ param(
     [string]$PgVersion = '16.4-1',
     [switch]$Native,
     [switch]$SkipAi,
-    [switch]$UpdateLock,
-    [switch]$BundleEngine,       # 补丁 1.0.14-p1：内置 llama.cpp CPU 版（x64 二进制，ARM64 上仿真运行）
-    [string]$EngineTag = 'b4500'
+    [switch]$UpdateLock
 )
 
 . (Join-Path $PSScriptRoot 'build_common.ps1')
@@ -45,15 +43,6 @@ $arch = 'arm64'
 Write-Step "AIMS $version / $arch 安装包构建" 'Green'
 
 # --------------------------------------------------------------------------- #
-# 补丁 1.0.14-p1：内置模型引擎（可选）。官方 Windows CPU 版只有 x64，ARM64 上经 Prism 仿真运行。
-$bundledDir = Join-Path $script:VendorDir 'engines\bundled'
-if ($BundleEngine) {
-    Get-VendorEngine -Tag $EngineTag -UpdateLock:$UpdateLock | Out-Null
-    Write-Host "  注意：内置引擎为 x64 版，在 ARM64 上仿真运行" -ForegroundColor Yellow
-} elseif (Test-Path -LiteralPath $bundledDir) {
-    Remove-Item -LiteralPath $bundledDir -Recurse -Force
-}
-
 Write-Step "1/7 依赖与架构检查"
 & (Join-Path $PSScriptRoot 'dependency_check.ps1') -ForBuild -Arch $arch
 $Python = Resolve-AimsPython -Preferred $Python

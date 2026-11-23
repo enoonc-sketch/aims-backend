@@ -48,7 +48,7 @@ def active_maintenance_window(
         effective_end = _aware(w.ends_at)
         if getattr(w, "ended_at", None) is not None:
             effective_end = min(effective_end, _aware(w.ended_at))
-        if not (_aware(w.starts_at) <= now < effective_end):
+        if not (_aware(w.starts_at) <= now <= effective_end):
             continue
         if w.device_id is not None and w.device_id != device.id:
             continue

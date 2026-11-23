@@ -344,7 +344,7 @@ class Supervisor:
             else:
                 proc.send_signal(signal.SIGINT)
         except Exception:  # noqa: BLE001
-            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+            pass
         try:
             proc.wait(timeout=grace)
             return

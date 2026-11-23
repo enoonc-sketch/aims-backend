@@ -163,7 +163,6 @@ class ModelRecommendResponse(BaseModel):
     recommended_embedding_id: Optional[str] = None
     prefer: str = "small"
     small_llm_ids: list[str] = []  # top small models for this machine, best first
-    smallest_llm_id: Optional[str] = None  # 补丁 1.0.14-p1：最小的可用模型
     llama_cpp_version: Optional[str] = None
 
 

@@ -203,10 +203,6 @@ def schedule_retention(hour: int = 3) -> None:
         coalesce=True,
     )
     logger.info("Scheduled daily retention job at %02d:30 UTC", hour)
-    # 1.0.14 修复：docstring 承诺"启动时也跑一次，让久未开机的机器追上来"，
-    # 旧代码只注册了定时任务、从没兑现——停机几天的机器要等到次日 03:30 才清理。
-    # _run_retention 内部已捕获异常，启动失败不影响主流程。
-    _run_retention()
 
 
 def _run_retention() -> None:
@@ -220,45 +216,6 @@ def _run_retention() -> None:
         logger.exception("Scheduled retention run failed")
     finally:
         db.close()
-
-
-# 安全报告 M-05：保留清理的水位触发。每日 03:30 的定时清理在重采集的日子
-# 里可能来不及——磁盘巡视每小时查一次数据卷剩余空间，低于 2 GiB 就立即
-# 跑一次保留清理（只按既有保留天数删），不等定时任务。
-DISK_WATCH_JOB_ID = "disk_watch_hourly"
-
-
-def _disk_watch() -> None:
-    from app.services.retention import run_retention_if_disk_low
-
-    SessionLocal = get_session_factory()
-    db = SessionLocal()
-    try:
-        run_retention_if_disk_low(db)
-    except Exception:
-        logger.exception("Disk watch failed")
-    finally:
-        db.close()
-
-
-def schedule_disk_watch() -> None:
-    """Register the hourly disk-pressure watch (M-05). Call once on app startup."""
-    scheduler = get_scheduler()
-    if scheduler is None:
-        return
-    if scheduler.get_job(DISK_WATCH_JOB_ID):
-        scheduler.remove_job(DISK_WATCH_JOB_ID)
-    from apscheduler.triggers.interval import IntervalTrigger
-
-    scheduler.add_job(
-        _disk_watch,
-        trigger=IntervalTrigger(hours=1),
-        id=DISK_WATCH_JOB_ID,
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-    )
-    logger.info("Scheduled hourly disk watch (retention watermark trigger)")
 
 
 # ---------------------------------------------------------------------------

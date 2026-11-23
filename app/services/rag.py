@@ -4,7 +4,6 @@
 - Optional: call OpenAI-compatible embeddings when AI_API_KEY is set, store vectors
 """
 from __future__ import annotations
-import logging
 
 import math
 import re
@@ -286,7 +285,7 @@ async def rag_answer(
                 answer = resp.json()["choices"][0]["message"]["content"]
                 return answer, sources
         except Exception:
-            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+            pass
 
     # offline extractive answer
     bullets = []

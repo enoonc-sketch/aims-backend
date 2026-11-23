@@ -196,7 +196,7 @@ def show_error(title: str, message: str) -> None:
             ctypes.windll.user32.MessageBoxW(None, message, title, 0x10)  # MB_ICONERROR
             return
         except Exception:  # noqa: BLE001
-            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+            pass
     print(f"\n{title}\n{message}\n", flush=True)
 
 

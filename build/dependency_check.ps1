@@ -53,8 +53,17 @@ function Find-Iscc {
 
 # --------------------------------------------------------------------------- #
 if ($ForBuild) {
-    $py = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $py) { $py = Get-Command py -ErrorAction SilentlyContinue }
+    # 原生命令往 stderr 输出时，Windows PowerShell 5.1 在 $ErrorActionPreference='Stop' 下会把它当成终止错误
+    # （例如 `python -c "import fastapi"` 缺包时打印 Traceback 就会让整个构建在这里中止）。这里只看退出码。
+    $ErrorActionPreference = 'Continue'
+    $py = $null
+    $pyl = Get-Command py -ErrorAction SilentlyContinue
+    if ($pyl) {
+        $p312 = (& $pyl.Source -3.12 -c "import sys;print(sys.executable)" 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $p312) { $py = [pscustomobject]@{ Source = ("$p312").Trim() } }
+    }
+    if (-not $py) { $py = Get-Command python -ErrorAction SilentlyContinue }
+    if (-not $py) { $py = $pyl }
     if ($py) {
         $ver = (& $py.Source -c "import sys;print('%d.%d'%sys.version_info[:2])" 2>$null)
         if ($ver -in @('3.10', '3.11', '3.12')) {

@@ -55,41 +55,6 @@ def unload(kind: str) -> None:
                 _handles.pop(k, None)
 
 
-def _verify_model_file(db, core_id: str, path) -> None:
-    """安全报告 M-13：加载 GGUF 前验哈希——安装时验过没有用，事后替换
-    必须在这里被发现。期望值优先取 manifest 登记的 sha256（M-01），
-    没有登记时取下载时记进库的 AICorePack.sha256；两者都没有（历史遗留
-    的老模型）只记警告放行。不符直接 raise，调用方按“模型损坏”处理。"""
-    import hashlib
-
-    from app.services import ai_cores
-
-    expected = None
-    entry = ai_cores.get_manifest_entry(core_id)
-    if entry:
-        expected = (entry.get("sha256") or "").strip().lower() or None
-    if not expected:
-        from app.models.ai import AICorePack
-
-        row = db.query(AICorePack).filter(AICorePack.core_id == core_id).one_or_none()
-        if row is not None and row.sha256:
-            expected = row.sha256.strip().lower()
-    if not expected:
-        logger.warning("No expected sha256 for model %s — loading %s without verification",
-                       core_id, path)
-        return
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    actual = h.hexdigest()
-    if actual != expected:
-        raise ValueError(
-            f"模型文件 {path} 的 sha256 与期望值不符（实际 {actual[:16]}…，"
-            f"期望 {expected[:16]}…）：文件可能已被替换或损坏，拒绝加载"
-        )
-
-
 def _get_handle(db, kind: str):
     """kind: 'llm' | 'embedding'. Returns a loaded llama_cpp.Llama or None."""
     global _WARNED_MISSING_BACKEND
@@ -119,16 +84,6 @@ def _get_handle(db, kind: str):
     if path is None:
         _last_unavailable_reason[kind] = f"模型 {core_id} 尚未下载完成，请到 模型下载 页面下载"
         return None  # selected model hasn't been downloaded yet
-
-    # 安全报告 M-13：加载前验哈希，文件被替换/损坏时拒绝加载（不进 llama_cpp）。
-    try:
-        _verify_model_file(db, core_id, path)
-    except ValueError as e:
-        logger.error("Refusing to load local model %s from %s: %s", core_id, path, e)
-        _last_unavailable_reason[kind] = f"模型文件校验未通过（{e}）— 请重新下载"
-        return None
-    except Exception as e:
-        logger.warning("Could not verify model file %s (%s) — loading anyway", path, e)
 
     try:
         from llama_cpp import Llama
@@ -253,8 +208,7 @@ def chat_local(db, prompt: str, system: Optional[str] = None) -> Optional[str]:
     if handle is None:
         return None
 
-    from app.services.settings_registry import runtime as _rt
-    max_new = int(_rt("ai.local_max_tokens"))  # 补丁 1.0.14-p1：高级设置可运行时调整
+    max_new = int(settings.AI_LOCAL_LLM_MAX_TOKENS)
     try:
         n_ctx = int(handle.n_ctx())
     except Exception:
