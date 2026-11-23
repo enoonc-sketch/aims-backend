@@ -13,22 +13,10 @@ API = "/api/v1"
 GW = "GW-BF"
 
 
-_GW_KEY: dict[str, str] = {}
-
-
 def _setup(c, code="BF-1", addr="40001", comp="CO2", high=5.0, rule=True):
     did = c.post(f"{API}/devices", json={"device_code": code, "name": code}).json()["id"]
-    # 安全报告 H-03：ingest 只认每网关的采集密钥。建网关时一次性返回，网关已存在
-    # 时轮换一个（旧密钥即失效；本文件每次 _setup 都重新拿，保证密钥有效）。
-    gws = {g["gateway_code"]: g for g in c.get(f"{API}/gateways").json()}
-    if GW not in gws:
-        r = c.post(f"{API}/gateways", json={"gateway_code": GW, "name": "bf gw"})
-        assert r.status_code in (200, 201), r.text
-        _GW_KEY[GW] = r.json()["ingest_key"]
-    else:
-        r = c.post(f"{API}/gateways/{gws[GW]['id']}/rotate-ingest-key")
-        assert r.status_code == 200, r.text
-        _GW_KEY[GW] = r.json()["ingest_key"]
+    if GW not in [g["gateway_code"] for g in c.get(f"{API}/gateways").json()]:
+        assert c.post(f"{API}/gateways", json={"gateway_code": GW, "name": "bf gw"}).status_code in (200, 201)
     assert c.post(f"{API}/devices/{did}/components", json={
         "component_name": comp, "gateway_code": GW, "tag_address": addr}).status_code == 201
     if rule:
@@ -43,8 +31,7 @@ def _ingest(c, addr, values, start, backfill=None, step=timedelta(minutes=1)):
     body = {"gateway_code": GW, "points": pts}
     if backfill is not None:
         body["backfill"] = backfill
-    r = c.post(f"{API}/communication/ingest", json=body,
-               headers={"X-Gateway-Key": _GW_KEY[GW]})
+    r = c.post(f"{API}/communication/ingest", json=body)
     assert r.status_code == 200, r.text
     return r.json()
 

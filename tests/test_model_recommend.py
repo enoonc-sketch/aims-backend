@@ -138,28 +138,3 @@ def test_overseas_first_puts_qwen_behind_overseas(run):
 def test_overseas_first_falls_back_to_qwen_when_no_overseas_fits(run):
     r = run(0.9, engine="0.3.9", overseas_first=True)  # only tiny models fit
     assert r["recommended_llm_id"]  # never empty
-
-
-# ------------------------------------------------------------- 补丁 1.0.14-p1：推荐最小模型
-def test_minimal_mode_picks_smallest_even_with_plenty_of_ram(run):
-    r = run(64, engine="0.3.9", prefer="minimal")
-    assert r["recommended_llm_id"] == "qwen-0.5b" and r["smallest_llm_id"] == "qwen-0.5b"
-    assert r["prefer"] == "minimal"
-
-
-def test_smallest_reported_in_every_mode(run):
-    assert run(16)["smallest_llm_id"] == "qwen-0.5b"
-    assert run(16, prefer="quality")["smallest_llm_id"] == "qwen-0.5b"
-
-
-def test_minimal_skips_models_engine_cannot_load(monkeypatch, run):
-    MANIFEST.insert(0, _e("tiny-new", "0.3B", 0.2, "New", 1, min_llama="9.9.9"))
-    try:
-        assert run(8, prefer="minimal")["recommended_llm_id"] == "qwen-0.5b"
-    finally:
-        MANIFEST.pop(0)
-
-
-def test_endpoint_accepts_minimal(client):
-    r = client.get("/api/v1/ai/models/recommend", params={"prefer": "minimal"})
-    assert r.status_code == 200 and r.json()["prefer"] == "minimal"

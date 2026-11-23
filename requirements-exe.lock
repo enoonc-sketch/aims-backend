@@ -24,10 +24,12 @@
 # 0.5.4: + pywebview==6.2.1 (desktop window) and its deps bottle / proxy_tools. pythonnet and
 # clr_loader are Windows-only deps of pywebview, so a Linux freeze does not show them; their
 # versions were resolved against win_amd64 / cp312 wheels (pip download --platform win_amd64).
-# 1.0.14 (security report L-10): pywebview/bottle/proxy_tools/pythonnet/clr_loader removed —
-# the UI uses the system Edge --app window instead (see tests/test_no_webview.py). The build
-# bats still list webview hidden imports; that is dead weight, clean them up separately.
 APScheduler==3.10.4
+bottle==0.13.4
+clr_loader==0.3.1 ; sys_platform == "win32"
+proxy_tools==0.1.0
+pythonnet==3.2.1 ; sys_platform == "win32"
+pywebview==6.2.1
 SQLAlchemy==2.1.8
 altgraph==0.17.5
 annotated-doc==0.0.5

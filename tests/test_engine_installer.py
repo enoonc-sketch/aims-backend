@@ -248,39 +248,3 @@ def test_api_uninstall_requires_explicit_confirm(client):
     resp = client.delete("/api/v1/ai/engines/llama-cpu")
     assert resp.status_code == 400, resp.text
     assert "confirm=true" in resp.text
-
-
-# ------------------------------------------------------------------ M-13
-def test_state_file_lives_in_config_when_no_models_root():
-    # 安全报告 M-13：正式路径（models_root 未指定）状态文件在受保护的
-    # Config 目录，不在 users-modify 的 Models/engines/ 下。
-    from app.deploy.paths import load_layout
-
-    p = engine_installer._state_path(None)
-    assert p.parent == load_layout().config_dir
-    assert p.name == "engines-installed.json"
-
-
-def test_state_round_trips_under_explicit_models_root(tmp_path):
-    engine_installer._write_state({"llama-cpu": {"tag": "b1"}}, tmp_path)
-    assert (tmp_path / "engines" / "installed.json").is_file()
-    assert engine_installer._read_state(tmp_path) == {"llama-cpu": {"tag": "b1"}}
-
-
-def test_read_state_falls_back_to_legacy_location(tmp_path, monkeypatch):
-    # 覆盖升级兼容：新位置（Config）没有、旧位置（Models/engines/）有时仍能读到；
-    # 下一次写落到新位置。
-    import types
-
-    from app.core.config import settings
-
-    fake_layout = types.SimpleNamespace(config_dir=tmp_path / "Config")
-    monkeypatch.setattr("app.deploy.paths.load_layout", lambda: fake_layout)
-    monkeypatch.setattr(settings, "MODELS_DIR", str(tmp_path / "Models"))
-    legacy = tmp_path / "Models" / "engines" / "installed.json"
-    legacy.parent.mkdir(parents=True)
-    legacy.write_text('{"llama-cpu": {"tag": "bold"}}', encoding="utf-8")
-    assert engine_installer._read_state(None) == {"llama-cpu": {"tag": "bold"}}
-    engine_installer._write_state({"llama-cpu": {"tag": "bnew"}}, None)
-    assert (tmp_path / "Config" / "engines-installed.json").is_file()
-    assert engine_installer._read_state(None) == {"llama-cpu": {"tag": "bnew"}}

@@ -77,7 +77,7 @@ def _wire_main(rs, monkeypatch, *, health, server_dies=False):
     monkeypatch.setattr(sys, "argv", ["run_standalone.py"])
     monkeypatch.setattr(rs, "_prepare_env", lambda base: None)
     monkeypatch.setattr(rs, "_backup_database", lambda *a, **k: None)
-    monkeypatch.setattr(rs, "_hold_app_mutex", lambda *a, **k: None)
+    monkeypatch.setattr(rs, "_hold_app_mutex", lambda *a, **k: (None, False))
     monkeypatch.setattr(rs, "_setup_file_logging", lambda *a, **k: None)
     seen = {"ran": 0, "opened": []}
 

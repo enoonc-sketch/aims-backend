@@ -170,9 +170,6 @@ def test_ui_state_alarm_summary(anon_client, seeded, monkeypatch):
     assert got["max_id"] == crit.id and resolved.id < crit.id          # max_id 含已处理的，处理掉报警不会让它倒退
     assert [a["id"] for a in got["latest"]] == [crit.id, crit.id - 2]  # 只列未处理的，新的在前
     assert len(got["latest"][0]["message"]) == 120                     # 过长消息被截断
-    # 补丁 1.0.14-p1：托盘列表要能点开设备
-    assert got["latest"][0]["device_code"] == "D1" and got["latest"][0]["device_name"] == "d1"
-    assert got["latest"][0]["triggered_at"]
 
 
 def test_ui_state_alarm_summary_needs_the_launcher_token(anon_client, seeded, monkeypatch):

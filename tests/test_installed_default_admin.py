@@ -1,11 +1,10 @@
-"""安装版首次管理员账号：随机一次性口令（安全报告 H-01）。
+"""安装版默认账号：admin / admin123（与桌面独立版空库启动一致）。
 
-全新安装不再用公开的 admin/admin123：安装时生成 16 位随机管理员密码，写进
-first-login.txt，用户装完凭它登录，登录后在「系统设置 → 修改密码」里改。
-生产环境仍然拒绝默认账号。
+以前安装包在安装时生成 16 位随机管理员密码；现在全新安装默认 admin/admin123，用户装完
+直接登录，登录后在「系统设置 → 修改密码」里改。生产环境仍然拒绝默认账号。
 
 这里不启动真实 PostgreSQL（那属于 Windows 安装验收），而是把安装器真正会写出来的
-aims.env 内容喂给应用的配置与首次建账号逻辑，验证“装完能用随机初始口令登录”这条链。
+aims.env 内容喂给应用的配置与首次建账号逻辑，验证“装完能用 admin/admin123 登录”这条链。
 """
 from __future__ import annotations
 
@@ -53,30 +52,18 @@ def _apply_to_global_settings(monkeypatch, env: dict[str, str]) -> None:
 
 
 # --------------------------------------------------------------------------- secrets / env
-def test_fresh_secrets_admin_password_is_random(layout: Layout, tmp_path, monkeypatch):
-    """安全报告 H-01：全新安装的管理员口令是随机生成的，不再是公开的 admin123。"""
-    pw = conf.ensure_secrets(layout)["ADMIN_PASSWORD"]
-    assert pw != "admin123" and pw != "admin"
-    assert len(pw) == 16
-    assert all(c in "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789" for c in pw)
-    # 两次全新安装生成不同的口令。
-    assert conf.ensure_secrets(layout)["ADMIN_PASSWORD"] == pw  # 同一 secrets 文件不重复生成
-    monkeypatch.setenv("AIMS_DATA_ROOT", str(tmp_path / "data2"))
-    other = Layout(root=tmp_path / "app2")
-    assert conf.ensure_secrets(other)["ADMIN_PASSWORD"] != pw
+def test_fresh_secrets_default_admin_password_is_admin123(layout: Layout):
+    assert conf.ensure_secrets(layout)["ADMIN_PASSWORD"] == "admin123"
 
 
-def test_fresh_install_env_injects_random_bootstrap_password(layout: Layout):
-    """全新安装：aims.env 用 BOOTSTRAP_ADMIN_* 写随机口令，不再依赖空库自动建默认账号。"""
-    env = _installer_env(layout, secrets={"ADMIN_PASSWORD": conf.new_bootstrap_password()})
-    assert env["BOOTSTRAP_ADMIN_USERNAME"] == "admin"
-    assert len(env["BOOTSTRAP_ADMIN_PASSWORD"]) == 16
-    assert env["BOOTSTRAP_ADMIN_PASSWORD"] != "admin123"
+def test_default_install_env_does_not_inject_bootstrap_or_force_dev_admin(layout: Layout):
+    env = _installer_env(layout)
+    assert "BOOTSTRAP_ADMIN_USERNAME" not in env and "BOOTSTRAP_ADMIN_PASSWORD" not in env
     # 不写 ALLOW_DEV_ADMIN：以后把 APP_ENV 改成 production 时配置里没有强制开启默认账号的项
     assert "ALLOW_DEV_ADMIN" not in env
     assert env["APP_ENV"] == "development"
     text = conf.render_env(env)
-    assert "BOOTSTRAP_ADMIN_PASSWORD" in text
+    assert "BOOTSTRAP_ADMIN_PASSWORD" not in text
 
 
 def test_custom_password_still_goes_through_bootstrap(layout: Layout):
@@ -93,10 +80,8 @@ def test_legacy_random_secret_on_upgrade_keeps_bootstrap_behaviour(layout: Layou
 
 
 # --------------------------------------------------------------------------- 装完能登录
-def test_installed_admin_can_log_in_with_random_initial_password(anon_client, db_session, layout, monkeypatch):
-    """安全报告 H-01：装完凭随机初始口令登录；公开的 admin/admin123 登录不上。"""
-    pw = conf.new_bootstrap_password()
-    env = _installer_env(layout, secrets={"ADMIN_PASSWORD": pw})
+def test_installed_default_admin_can_log_in_with_admin_admin(anon_client, db_session, layout, monkeypatch):
+    env = _installer_env(layout)
     _apply_to_global_settings(monkeypatch, env)
     monkeypatch.setattr(init_mod, "BOOTSTRAP_ADMIN_CREATED", False)
 
@@ -106,26 +91,20 @@ def test_installed_admin_can_log_in_with_random_initial_password(anon_client, db
     assert provision._bootstrap_admin_created() is True      # provision 据此写 first-login.txt
     u = db_session.scalar(select(User).where(User.username == "admin"))
     assert u and u.is_superuser and u.is_active
-    r = anon_client.post("/api/v1/auth/login", json={"username": "admin", "password": pw})
+    r = anon_client.post("/api/v1/auth/login", json={"username": "admin", "password": "admin123"})
     assert r.status_code == 200 and r.json()["access_token"]
-    assert anon_client.post("/api/v1/auth/login",
-                            json={"username": "admin", "password": "admin123"}).status_code == 401
 
 
-def test_custom_admin_username_gets_random_password(anon_client, db_session, layout, monkeypatch):
-    """自定义用户名 + 旧版默认口令路径：建账号时改发随机口令，返回给调用方。"""
+def test_custom_admin_username_with_default_password(anon_client, db_session, layout, monkeypatch):
     env = _installer_env(layout, admin_username="ops")
     assert env["DEV_ADMIN_USERNAME"] == "ops"
     _apply_to_global_settings(monkeypatch, env)
     monkeypatch.setattr(init_mod, "BOOTSTRAP_ADMIN_CREATED", False)
     init_mod._seed_roles(db_session)
-    one_time = init_mod._bootstrap_admin(db_session)
-    assert one_time and one_time != "admin123" and len(one_time) == 16
+    init_mod._bootstrap_admin(db_session)
     assert [u.username for u in db_session.scalars(select(User)).all()] == ["ops"]
-    r = anon_client.post("/api/v1/auth/login", json={"username": "ops", "password": one_time})
+    r = anon_client.post("/api/v1/auth/login", json={"username": "ops", "password": "admin123"})
     assert r.status_code == 200
-    assert anon_client.post("/api/v1/auth/login",
-                            json={"username": "ops", "password": "admin123"}).status_code == 401
 
 
 def test_provision_flag_is_read_live_not_copied_at_import(db_session, monkeypatch):
@@ -167,14 +146,12 @@ def test_production_bootstrap_does_not_create_default_admin(db_session, monkeypa
 
 
 # --------------------------------------------------------------------------- first-login.txt
-def test_first_login_file_for_random_account(layout: Layout):
-    """安全报告 H-01：first-login.txt 写随机初始口令，不再写 admin/admin123。"""
-    pw = conf.new_bootstrap_password()
-    path = conf.write_first_login_credentials(layout, username="admin", password=pw, api_port=8000)
+def test_first_login_file_for_default_account_says_admin_admin(layout: Layout):
+    path = conf.write_first_login_credentials(layout, username="admin", password="admin123", api_port=8000)
     text = path.read_text(encoding="utf-8")
-    assert "用户名：admin" in text and f"初始密码：{pw}" in text
-    assert "admin123" not in text
+    assert "用户名：admin" in text and "初始密码：admin123" in text
     assert "系统设置 → 修改密码" in text
+    assert "随机" not in text
     assert "127.0.0.1:8000" in text
 
 

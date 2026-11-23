@@ -105,7 +105,7 @@ def test_engineer_verdict_is_carried_through(client, db_session):
 def test_new_write_endpoints_require_auth_and_are_audited(anon_client, db_session):
     """chain's new writers (gateway ingest, stale scan, work-order completion, diagnosis rating)
     must be behind the hardened auth, and every denied attempt lands in the audit trail."""
-    calls = [("post", f"{API}/communication/ingest", {"gateway_code": "X", "points": [{"tag_address": "1", "value": 1}]}),
+    calls = [("post", f"{API}/communication/ingest", {"gateway_code": "X", "points": []}),
              ("post", f"{API}/communication/scan-stale", {}),
              ("post", f"{API}/maintenance/work-orders/1/complete", {"outcome": "fixed"}),
              ("post", f"{API}/ai/diagnoses/1/feedback", {"verdict": "correct"}),

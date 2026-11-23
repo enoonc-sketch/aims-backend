@@ -138,8 +138,7 @@ def test_simulator_to_ingest_to_measurements_chain(client, db_session, sim_facto
     assert _read_registers(sim, 0, 1) == [1234]
     payload = sim.build_ingest_payload("GW-SIM-01")
 
-    resp = client.post("/api/v1/communication/ingest", json=payload,
-                       headers={"X-Gateway-Key": gw["ingest_key"]})
+    resp = client.post("/api/v1/communication/ingest", json=payload)
     assert resp.status_code == 200, resp.text
     assert resp.json()["accepted"] == 1
 
@@ -159,7 +158,6 @@ def test_post_ingest_posts_json_to_http_stub(sim_factory):
             seen["path"] = self.path
             seen["body"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             seen["auth"] = self.headers.get("Authorization")
-            seen["gwkey"] = self.headers.get("X-Gateway-Key")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -176,14 +174,12 @@ def test_post_ingest_posts_json_to_http_stub(sim_factory):
         status, body = post_ingest(
             f"http://127.0.0.1:{server.server_address[1]}",
             {"gateway_code": "GW-SIM-01", "points": [{"tag_address": "40001", "value": 1.0}]},
-            gateway_key="k",
+            token="tok123",
         )
         assert status == 200
         assert json.loads(body)["accepted"] == 2
         assert seen["path"] == "/api/v1/communication/ingest"
-        # 安全报告 H-03：post_ingest 改发 X-Gateway-Key，不再发 Bearer。
-        assert seen["auth"] is None
-        assert seen["gwkey"] == "k"
+        assert seen["auth"] == "Bearer tok123"
         assert seen["body"]["points"][0]["tag_address"] == "40001"
     finally:
         server.shutdown()

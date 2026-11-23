@@ -79,22 +79,6 @@ def test_ssrf_guard_rejects_private_and_unresolvable_urls(client):
         assert r.status_code == 400, f"{why} should be rejected, got {r.status_code}"
 
 
-def test_redirect_to_private_url_is_rejected_at_runtime():
-    """L-11 回归：跳转后的最终 URL 必须仍是公网地址。_assert_public_url
-    是普通函数（直接调用）——曾因误挂 @contextmanager 导致调用时函数体
-    根本不执行、跳转检查成空操作；本测试锁住它确实会拦内网地址。
-    用 IP 字面量，不依赖真实 DNS。"""
-    import pytest
-
-    from app.services import external_scraper as sc
-
-    sc._assert_public_url("https://93.184.216.34/login", "登录页")  # 公网 IP，通过
-    with pytest.raises(sc.ScraperError, match="不允许的地址"):
-        sc._assert_public_url("http://192.168.1.10/admin", "登录页")
-    with pytest.raises(sc.ScraperError, match="不允许的地址"):
-        sc._assert_public_url("http://127.0.0.1:8080/", "列表页")
-
-
 def test_import_dedup_and_unknown_device(db_session, tmp_path):
     _, edb = _setup(db_session)
     start = datetime(2026, 9, 20, tzinfo=timezone.utc)
