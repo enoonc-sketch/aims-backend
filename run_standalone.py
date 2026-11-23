@@ -833,15 +833,15 @@ def main() -> int:
         server_thread.start()
         _watch_parent(server)
 
-        # Wait until the server really answers /health (max 15 s, no proxy:
+        # Wait until the server really answers /health (max 60 s, no proxy:
         # a system proxy would break localhost). Same pattern as sing-box
         # (app.py:285-296). /health needs no auth and is exempt from HTTPS
         # enforcement, so this also works in TLS mode.
         healthy = False
-        deadline = time.time() + 15
+        deadline = time.time() + 60
         while time.time() < deadline:
             if not server_thread.is_alive():
-                break  # uvicorn exited already (e.g. port in use): no point waiting 15 s
+                break  # uvicorn exited already (e.g. port in use): no point waiting 60 s
             if _probe_health(base_url, scheme) is not None:
                 healthy = True
                 break
@@ -851,10 +851,10 @@ def main() -> int:
                 print(f"The server stopped right after starting. Most likely port {port} is already in use "
                       "by another program: set PORT in .env or free the port. See the messages above.")
             else:
-                print("Server did not become ready in 15 s.")
+                print("Server did not become ready in 60 s.")
                 print(f"If it actually started, open manually: {base_url}/ui")
             server.should_exit = True
-            _diagnose(base, f"服务未能在 15 秒内就绪（端口 {port}）")
+            _diagnose(base, f"服务未能在 60 秒内就绪（端口 {port}）")
             if getattr(sys, "frozen", False):
                 _pause()  # keep the console open so a double-click user can read the message
             return 1
