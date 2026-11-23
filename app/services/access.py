@@ -52,6 +52,21 @@ def allowed_pages(db: Session, user: User) -> Optional[list[str]]:
     return [p for p in PAGE_IDS if p in allowed]
 
 
+def permission_codes_for(db: Session, user: User) -> list[str]:
+    """该用户经角色获得的全部权限码（/auth/me 下发给前端做菜单/按钮过滤用）。
+
+    超级管理员返回 ["*"]（前端 hasPermission 对 * 直接放行，与服务端
+    deps.has_permission 的超管短路口径一致）。没有角色的老账号返回 []。
+    注意这只是前端展示过滤的依据，服务端 require_permission 才是安全底线。
+    """
+    if user.is_superuser:
+        return ["*"]
+    codes = db.scalars(select(Permission.code).join(RolePermission, RolePermission.permission_id == Permission.id)
+                       .join(UserRole, UserRole.role_id == RolePermission.role_id)
+                       .where(UserRole.user_id == user.id)).all()
+    return sorted(set(codes))
+
+
 def permission_label(db: Session, user: User) -> str:
     if user.is_superuser:
         return "超级管理员（全部权限）"

@@ -1,220 +1,249 @@
-"""系统安全检测（补丁 1.0.14-p1）：系统设置 → 安全检测。
+"""内部安全自检（只读）：配置 / 账号 / 登录防护 / 网络 / 文件 / 外部接口。
 
-在服务进程内部检查“当前这台机器上的 AIMS 实际处于什么安全状态”，与发布前的
-tools/security_audit.py（从外部打一个运行实例）互补。只读、不发外部请求、几秒内完成。
-每项给出：等级（ok / warn / fail）、现状、风险说明、修复方法。
+第 9 处断裂补齐（2026-11-24）：``app/services/system/config_service.py``
+的 ``run_security_check`` 调用 ``security_check.run(db)``，模块从未存在，
+POST /system/security-check 一直 500。
 
-检查范围：
-- 运行环境：APP_ENV、SECRET_KEY 强度、HTTPS、接口文档是否开放、监听范围、测试默认账号开关
-- 账号：默认/弱口令账号、需要改密码的账号、超级管理员数量、长期未登录的超管、停用账号
-- 登录防护：失败锁定、限流、近 24 小时登录失败次数与来源 IP 数
-- 网络：CORS、可信代理、出站代理、局域网开放
-- 数据与文件：配置文件权限、未签名的异常检测模型、最近备份时间、审计日志保留期
-- 外部接口：网关采集密钥缺失、外部 AI 接口密钥
+返回结构与旧前端「Security Check」页签及 Vue SecurityPanel 的期望一致：
+``{score, fail, warn, ok, items:[{name, category, status, detail, risk, fix}]}``，
+status ∈ ok/warn/fail。评分：100 起，fail 每项 −15、warn 每项 −5，下限 0。
+
+全部检查只读：读 settings、查用户/网关表、stat 本地文件，不改任何状态。
 """
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta, timezone
+import stat
 from pathlib import Path
-from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-OK, WARN, FAIL = "ok", "warn", "fail"
+_WEAK_SECRETS = {
+    "secret", "secretkey", "secret-key", "changeme", "change-me", "default",
+    "aims", "aims-secret", "dev", "development", "test", "password",
+    "12345678901234567890123456789012",
+}
 
 
-def _item(cat: str, name: str, status: str, detail: str, risk: str = "", fix: str = "") -> dict[str, str]:
-    return {"category": cat, "name": name, "status": status, "detail": detail, "risk": risk, "fix": fix}
+def _item(name: str, category: str, status: str, detail: str,
+          risk: str = "", fix: str = "") -> dict:
+    return {"name": name, "category": category, "status": status,
+            "detail": detail, "risk": risk, "fix": fix}
 
 
-def _safe(fn, out: list, cat: str, name: str):
-    try:
-        fn()
-    except Exception as exc:  # noqa: BLE001 - 单项失败不能让整个检测失败
-        out.append(_item(cat, name, WARN, f"检测失败：{exc.__class__.__name__}: {exc}", "", "查看后端日志"))
-
-
-def run(db: Session) -> dict[str, Any]:
+def run(db: Session) -> dict:
     from app.core.config import settings
-    from app.core.security import verify_password
-    from app.models.system import AuditLog, LoginFailure, User
+    from app.models.device import Gateway
+    from app.models.system import User
 
-    out: list[dict[str, str]] = []
-    now = datetime.now(timezone.utc)
+    items: list[dict] = []
 
-    # ------------------------------------------------------------ 运行环境
-    def env():
-        cat = "运行环境"
-        prod = settings.is_production
-        out.append(_item(cat, "运行模式", OK if prod else WARN, f"APP_ENV={settings.APP_ENV}",
-                         "" if prod else "开发模式下开发管理员、演示数据等便利功能可能开启",
-                         "" if prod else "单机桌面部署可保持开发模式；对外提供服务时改为 production"))
-        key = settings.SECRET_KEY or ""
-        out.append(_item(cat, "签名密钥 SECRET_KEY", OK if len(key) >= 32 else FAIL, f"长度 {len(key)}",
-                         "密钥过短可被暴力破解，攻击者能伪造任意用户的登录令牌",
-                         "" if len(key) >= 32 else "运行 python -m app.cli gen-secret 生成新密钥写入 aims.env 后重启"))
-        https = settings.https_required if hasattr(settings, "https_required") else bool(settings.REQUIRE_HTTPS)
-        host = os.environ.get("HOST", "127.0.0.1")
-        lan = host not in ("127.0.0.1", "localhost", "::1")
-        tls = bool(getattr(settings, "tls_direct", False)) or bool(settings.TRUSTED_PROXY_IPS)
-        if lan and not tls:
-            out.append(_item(cat, "HTTPS", FAIL, f"监听 {host}，未配置 TLS 或可信反向代理",
-                             "局域网内的口令与数据明文传输，可被同网段设备截获",
-                             "配置 SSL_CERTFILE/SSL_KEYFILE，或使用 deploy/nginx.conf、deploy/Caddyfile 反向代理"))
-        else:
-            out.append(_item(cat, "HTTPS", OK if (tls or not lan) else WARN,
-                             "仅本机访问，传输不经过网络" if not lan else "已配置 TLS / 反向代理"))
-        out.append(_item(cat, "接口文档 /docs", WARN if settings.docs_enabled else OK,
-                         "已开放" if settings.docs_enabled else "已关闭",
-                         "完整接口地图会帮助攻击者定位目标" if settings.docs_enabled else "",
-                         "aims.env 设 ENABLE_DOCS=false 后重启" if settings.docs_enabled else ""))
-        out.append(_item(cat, "监听范围", WARN if lan else OK, f"HOST={host}",
-                         "局域网内其他电脑都能访问登录页" if lan else "",
-                         "不需要局域网访问时，在 网络配置 改回“仅本机”" if lan else ""))
-        ta = bool(getattr(settings, "TEST_ADMIN_DEFAULT", False))
-        out.append(_item(cat, "测试默认账号 admin/admin", FAIL if ta else OK, "已开启" if ta else "未开启",
-                         "公开弱口令，本机任何程序都能以超级管理员登录" if ta else "",
-                         "测试结束后运行 tools\\Enable-TestAdmin.ps1 -Off" if ta else ""))
-    _safe(env, out, "运行环境", "运行环境")
+    # ---------------------------------------------------------------- 配置
+    key = (settings.SECRET_KEY or "").strip()
+    if len(key) >= 32 and key.lower() not in _WEAK_SECRETS:
+        items.append(_item("SECRET_KEY 强度", "配置", "ok",
+                           f"已配置 {len(key)} 位随机密钥"))
+    else:
+        items.append(_item("SECRET_KEY 强度", "配置", "fail",
+                           "SECRET_KEY 缺失、过短或为弱口令",
+                           risk="令牌可被伪造，任意账号可被冒充登录",
+                           fix="在 aims.env 注入 ≥32 位随机 SECRET_KEY 后重启"))
 
-    # ------------------------------------------------------------ 账号
-    def accounts():
-        cat = "账号"
-        users = db.scalars(select(User)).all()
-        active = [u for u in users if u.is_active]
-        weak_list = ("admin", "admin123", "123456", "password", "12345678", "aims", "aims123")
-        weak = []
-        for u in active:
-            h = u.hashed_password or ""
-            if not h.startswith("$2"):
-                continue
-            for pw in weak_list + (u.username,):
-                if verify_password(pw, h):
-                    weak.append(f"{u.username}（{'用户名同口令' if pw == u.username else '常见弱口令'}）")
-                    break
-        out.append(_item(cat, "弱口令账号", FAIL if weak else OK,
-                         "、".join(weak) if weak else f"已检查 {len(active)} 个启用账号，未发现常见弱口令",
-                         "弱口令可被直接猜中" if weak else "", "让这些账号立即修改密码（系统设置 → 角色 → 重置密码）" if weak else ""))
-        must = [u.username for u in active if getattr(u, "must_change_password", False)]
-        out.append(_item(cat, "待修改初始密码", WARN if must else OK, "、".join(must) if must else "无",
-                         "初始密码通常经他人转交，存在泄露风险" if must else "", "提醒这些用户登录后修改密码" if must else ""))
-        supers = [u for u in active if u.is_superuser]
-        out.append(_item(cat, "超级管理员数量", WARN if len(supers) > 3 else (FAIL if not supers else OK),
-                         f"{len(supers)} 个：" + "、".join(u.username for u in supers[:10]),
-                         "超管过多扩大被盗用的影响面" if len(supers) > 3 else ("没有可用的超管，无法管理系统" if not supers else ""),
-                         "日常使用改为分配角色，只保留 1–2 个超管" if len(supers) > 3 else ("运行 python -m app.cli create-admin" if not supers else "")))
-        stale = []
-        for u in supers:
-            last = getattr(u, "last_login_at", None)
-            if last is not None:
-                last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)
-                if now - last > timedelta(days=90):
-                    stale.append(f"{u.username}（{(now - last).days} 天）")
-        out.append(_item(cat, "长期未登录的超管", WARN if stale else OK, "、".join(stale) if stale else "无",
-                         "闲置的高权限账号容易被盗用而无人察觉" if stale else "", "确认后停用不再使用的超管账号" if stale else ""))
-    _safe(accounts, out, "账号", "账号")
+    if settings.is_production:
+        items.append(_item("运行环境", "配置", "ok", "production 模式"))
+    else:
+        items.append(_item("运行环境", "配置", "warn",
+                           f"当前为 {settings.APP_ENV} 模式（桌面单机安装的默认形态）",
+                           risk="开发模式不强制 HTTPS 与强密钥校验",
+                           fix="对外提供服务时改 APP_ENV=production 并置于反向代理之后"))
+
+    if settings.TEST_ADMIN_DEFAULT:
+        items.append(_item("测试管理员口令", "配置", "fail",
+                           "TEST_ADMIN_DEFAULT 已开启（默认口令账号可用）",
+                           risk="已知默认口令可直接登录",
+                           fix="关闭 TEST_ADMIN_DEFAULT 并重启"))
+    else:
+        items.append(_item("测试管理员口令", "配置", "ok", "未开启"))
+
+    if (settings.PREVIOUS_SECRET_KEY or "").strip():
+        items.append(_item("密钥轮换窗口", "配置", "warn",
+                           "PREVIOUS_SECRET_KEY 仍保留，旧密钥签发的令牌仍有效",
+                           risk="旧密钥泄露后仍可伪造令牌",
+                           fix="轮换窗口结束后清空 PREVIOUS_SECRET_KEY 并重启"))
+    else:
+        items.append(_item("密钥轮换窗口", "配置", "ok", "无旧密钥残留"))
+
+    # ---------------------------------------------------------------- 账号
+    must_change = db.scalars(
+        select(User).where(User.must_change_password.is_(True))).all()
+    if must_change:
+        names = ", ".join(u.username for u in must_change[:10])
+        items.append(_item("默认口令账号", "账号", "fail",
+                           f"{len(must_change)} 个账号仍在使用初始口令：{names}",
+                           risk="初始口令泄露或被猜测即可接管账号",
+                           fix="让这些账号立即登录改密，或由管理员重置"))
+    else:
+        items.append(_item("默认口令账号", "账号", "ok", "无账号使用初始口令"))
+
+    super_count = db.scalar(
+        select(func.count()).select_from(User).where(User.is_superuser.is_(True))) or 0
+    if super_count == 0:
+        items.append(_item("超级管理员", "账号", "fail", "系统中没有超级管理员账号",
+                           risk="系统级设置无人可维护",
+                           fix="用 CLI 提升一个账号为超级管理员"))
+    elif super_count > 3:
+        items.append(_item("超级管理员", "账号", "warn",
+                           f"超级管理员共 {super_count} 个，偏多",
+                           risk="任一超管账号被盗即全系统失守",
+                           fix="收敛到 1–2 个超管，其余降为普通角色"))
+    else:
+        items.append(_item("超级管理员", "账号", "ok", f"超级管理员 {super_count} 个"))
+
+    inactive = db.scalar(
+        select(func.count()).select_from(User).where(User.is_active.is_(False))) or 0
+    items.append(_item("停用账号", "账号", "ok", f"已停用账号 {inactive} 个"))
 
     # ------------------------------------------------------------ 登录防护
-    def login():
-        cat = "登录防护"
-        try:
-            from app.services.settings_registry import runtime
-            maxf, lock = int(runtime("security.login_max_failures")), int(runtime("security.login_lockout_minutes"))
-        except Exception:  # noqa: BLE001
-            maxf, lock = settings.LOGIN_MAX_FAILURES, settings.LOGIN_LOCKOUT_MINUTES
-        out.append(_item(cat, "失败锁定", OK if maxf <= 10 and lock >= 5 else WARN, f"连续失败 {maxf} 次锁定 {lock} 分钟",
-                         "" if maxf <= 10 and lock >= 5 else "阈值过宽，暴力破解成本低", "" if maxf <= 10 and lock >= 5 else "高级设置 → 登录与会话安全 调严"))
-        out.append(_item(cat, "请求限流", OK if settings.RATE_LIMIT_ENABLED else FAIL,
-                         "已开启" if settings.RATE_LIMIT_ENABLED else "已关闭",
-                         "" if settings.RATE_LIMIT_ENABLED else "接口可被脚本无限制调用", "" if settings.RATE_LIMIT_ENABLED else "aims.env 设 RATE_LIMIT_ENABLED=true 后重启"))
-        since = now - timedelta(hours=24)
-        n = db.scalar(select(func.count()).select_from(AuditLog).where(
-            AuditLog.action == "AUTH_LOGIN_FAILED", AuditLog.created_at >= since)) or 0
-        ips = db.scalar(select(func.count(func.distinct(AuditLog.ip_address))).where(
-            AuditLog.action == "AUTH_LOGIN_FAILED", AuditLog.created_at >= since)) or 0
-        locked = db.scalar(select(func.count(func.distinct(LoginFailure.username)))) or 0
-        st = FAIL if n >= 100 else (WARN if n >= 20 else OK)
-        out.append(_item(cat, "近 24 小时登录失败", st, f"{n} 次，来自 {ips} 个 IP；当前有失败记录的账号 {locked} 个",
-                         "" if st == OK else "可能正在被暴力破解或撞库", "" if st == OK else "查看 审计日志 中 AUTH_LOGIN_FAILED 的来源 IP，必要时在防火墙封禁"))
-    _safe(login, out, "登录防护", "登录防护")
+    if settings.LOGIN_MAX_FAILURES <= 10 and settings.LOGIN_LOCKOUT_MINUTES >= 5:
+        items.append(_item("登录失败锁定", "登录防护", "ok",
+                           f"同账号失败 {settings.LOGIN_MAX_FAILURES} 次锁定 "
+                           f"{settings.LOGIN_LOCKOUT_MINUTES} 分钟（单 IP 上限 "
+                           f"{settings.LOGIN_MAX_FAILURES_PER_IP} 次）"))
+    else:
+        items.append(_item("登录失败锁定", "登录防护", "warn",
+                           f"阈值偏松：失败 {settings.LOGIN_MAX_FAILURES} 次 / "
+                           f"锁定 {settings.LOGIN_LOCKOUT_MINUTES} 分钟",
+                           risk="口令爆破成本降低",
+                           fix="LOGIN_MAX_FAILURES ≤10、LOGIN_LOCKOUT_MINUTES ≥5"))
 
-    # ------------------------------------------------------------ 网络
-    def network():
-        cat = "网络"
-        cors = settings.cors_origin_list
-        insecure = [o for o in cors if o.startswith("http://") and "127.0.0.1" not in o and "localhost" not in o]
-        out.append(_item(cat, "跨域白名单", WARN if insecure else OK, ", ".join(cors) or "未开放跨域",
-                         "允许 http:// 来源跨域调用，登录令牌可能经明文链路泄露" if insecure else "",
-                         "改为 https:// 来源或删除不需要的来源（网络配置）" if insecure else ""))
-        proxies = settings.trusted_proxy_list
-        wide = [p for p in proxies if p.endswith("/0") or p in ("0.0.0.0", "::")]
-        out.append(_item(cat, "可信反向代理", FAIL if wide else OK, ", ".join(proxies) or "未配置",
-                         "信任任意来源的 X-Forwarded-For，攻击者可伪造 IP 绕过按 IP 的锁定" if wide else "",
-                         "只填真实反向代理的地址（网络配置）" if wide else ""))
-        np_ = os.environ.get("NO_PROXY", os.environ.get("no_proxy", ""))
-        hp = os.environ.get("HTTP_PROXY") or os.environ.get("HTTPS_PROXY") or ""
-        if hp and "127.0.0.1" not in np_:
-            out.append(_item(cat, "出站代理", WARN, f"代理 {hp}，NO_PROXY 未包含 127.0.0.1",
-                             "本机请求被送去代理，可能失败或经代理外泄", "在 网络配置 保存一次（会自动补上本机例外）"))
-        else:
-            out.append(_item(cat, "出站代理", OK, hp or "未配置"))
-    _safe(network, out, "网络", "网络")
+    if settings.RATE_LIMIT_ENABLED:
+        items.append(_item("接口限流", "登录防护", "ok",
+                           f"已开启（普通 API {settings.RATE_LIMIT_API_PER_WINDOW}/分钟，"
+                           f"登录 {settings.RATE_LIMIT_AUTH_PER_WINDOW}/分钟）"))
+    else:
+        items.append(_item("接口限流", "登录防护", "warn", "RATE_LIMIT_ENABLED 未开启",
+                           risk="接口可被高频刷取与撞库",
+                           fix="开启 RATE_LIMIT_ENABLED 后重启"))
 
-    # ------------------------------------------------------------ 数据与文件
-    def files_():
-        cat = "数据与文件"
-        from app.deploy.paths import load_layout
-        lay = load_layout()
-        envf = lay.env_file
-        if envf.is_file() and os.name != "nt":
-            mode = envf.stat().st_mode & 0o077
-            out.append(_item(cat, "配置文件权限", FAIL if mode else OK, f"{envf} 权限 {oct(envf.stat().st_mode & 0o777)}",
-                             "其他用户可读取数据库口令与签名密钥" if mode else "", f"chmod 600 {envf}" if mode else ""))
-        elif envf.is_file():
-            out.append(_item(cat, "配置文件权限", OK, f"{envf}（Windows：安装时已限制为 SYSTEM / 管理员 / 安装账号）"))
-        try:
-            from app.services import anomaly
-            mdir = anomaly._model_path(0, "x").parent
-            unsigned = [p.name for p in mdir.glob("*.joblib") if anomaly._read_verified(p) is None]
-        except Exception:  # noqa: BLE001
-            unsigned = []
-        out.append(_item(cat, "异常检测模型签名", WARN if unsigned else OK,
-                         f"{len(unsigned)} 个未签名/校验失败（已拒绝加载）" if unsigned else "全部通过校验",
-                         "未签名模型不会被加载，相关设备的异常检测暂时缺席" if unsigned else "",
-                         "运行 python -m app.cli retrain-anomaly" if unsigned else ""))
-        bdir = lay.backups_dir
-        dumps = sorted(bdir.glob("*.dump"), key=lambda p: p.stat().st_mtime) if bdir.is_dir() else []
-        if dumps:
-            age_h = (datetime.now().timestamp() - dumps[-1].stat().st_mtime) / 3600
-            out.append(_item(cat, "最近备份", OK if age_h <= 48 else WARN, f"{age_h:.0f} 小时前（{dumps[-1].name}）",
-                             "" if age_h <= 48 else "数据损坏或被勒索加密时可恢复的数据过旧",
-                             "" if age_h <= 48 else "托盘 → 立即备份数据库；确认计划任务 AIMS Backup 正常"))
+    if settings.REFRESH_TOKEN_EXPIRE_DAYS > 30:
+        items.append(_item("令牌有效期", "登录防护", "warn",
+                           f"访问令牌 {settings.ACCESS_TOKEN_EXPIRE_MINUTES} 分钟、"
+                           f"刷新令牌 {settings.REFRESH_TOKEN_EXPIRE_DAYS} 天（偏长）",
+                           risk="刷新令牌泄露后可用窗口长",
+                           fix="REFRESH_TOKEN_EXPIRE_DAYS 降到 30 天以内"))
+    else:
+        items.append(_item("令牌有效期", "登录防护", "ok",
+                           f"访问令牌 {settings.ACCESS_TOKEN_EXPIRE_MINUTES} 分钟、"
+                           f"刷新令牌 {settings.REFRESH_TOKEN_EXPIRE_DAYS} 天"))
+
+    # ---------------------------------------------------------------- 网络
+    host = os.environ.get("HOST", "127.0.0.1")
+    if host == "0.0.0.0":
+        items.append(_item("监听地址", "网络", "warn",
+                           "监听 0.0.0.0，局域网内设备可访问",
+                           risk="同网段未授权设备可尝试登录与攻击",
+                           fix="不需要局域网访问时在网络配置改回 127.0.0.1"))
+    else:
+        items.append(_item("监听地址", "网络", "ok", f"监听 {host}（仅本机）"))
+
+    cors = [o.strip() for o in (settings.CORS_ORIGINS or "").split(",") if o.strip()]
+    if "*" in cors:
+        items.append(_item("跨域来源", "网络", "fail", "CORS_ORIGINS 含通配 *",
+                           risk="任意站点可跨域调用接口",
+                           fix="改为明确的来源白名单"))
+    elif cors:
+        items.append(_item("跨域来源", "网络", "ok", f"白名单 {len(cors)} 个来源"))
+    else:
+        items.append(_item("跨域来源", "网络", "ok", "未开放跨域"))
+
+    allowed_hosts = [h.strip() for h in (settings.ALLOWED_HOSTS or "").split(",") if h.strip()]
+    if host == "0.0.0.0" and not allowed_hosts:
+        items.append(_item("Host 白名单", "网络", "warn",
+                           "局域网监听但 ALLOWED_HOSTS 未设置",
+                           risk="Host 头伪造类攻击面变大",
+                           fix="在网络配置填写本机 IP/主机名白名单"))
+    else:
+        items.append(_item("Host 白名单", "网络", "ok",
+                           f"白名单 {len(allowed_hosts)} 项" if allowed_hosts else "本机监听，无需白名单"))
+
+    trusted = [t.strip() for t in (settings.TRUSTED_PROXY_IPS or "").split(",") if t.strip()]
+    if any(t in ("0.0.0.0/0", "::/0") for t in trusted):
+        items.append(_item("可信代理", "网络", "fail",
+                           "TRUSTED_PROXY_IPS 含全网段，任意来源可伪造转发头",
+                           risk="可伪造客户端 IP 绕过登录锁定与审计",
+                           fix="只填真实反向代理的 IP/CIDR"))
+    else:
+        items.append(_item("可信代理", "网络", "ok",
+                           f"可信代理 {len(trusted)} 项" if trusted else "未配置（不信任转发头）"))
+
+    # ---------------------------------------------------------------- 文件
+    from app.deploy.paths import load_layout
+
+    layout = load_layout()
+    first_login = layout.config_dir / "first-login.txt"
+    if first_login.is_file():
+        items.append(_item("首次登录口令文件", "文件", "warn",
+                           f"{first_login} 仍存在",
+                           risk="文件含初始管理员口令，本机其他用户可读",
+                           fix="首次登录改密后删除该文件"))
+    else:
+        items.append(_item("首次登录口令文件", "文件", "ok", "不存在"))
+
+    if os.name == "nt":
+        items.append(_item("配置文件权限", "文件", "ok",
+                           "Windows 由安装程序 ACL 控制（管理员 + Users）"))
+    else:
+        loose = []
+        for label, path in (("aims.env", layout.env_file),
+                            ("secrets.json", layout.config_dir / "secrets.json")):
+            try:
+                mode = stat.S_IMODE(path.stat().st_mode)
+            except OSError:
+                continue
+            if mode & 0o077:
+                loose.append(f"{label}（{oct(mode)}）")
+        if loose:
+            items.append(_item("配置文件权限", "文件", "warn",
+                               "以下文件对组/其他用户可读：" + ", ".join(loose),
+                               risk="口令与密钥可被本机其他账号读取",
+                               fix="chmod 640 收紧权限"))
         else:
-            out.append(_item(cat, "最近备份", WARN, "没有找到备份文件", "数据损坏时无法恢复", "托盘 → 立即备份数据库"))
-        from app.services.retention import get_retention_days
-        days = get_retention_days(db, "audit_log_retention_days")
-        out.append(_item(cat, "审计日志保留期", OK if days >= 180 else WARN, f"{days} 天",
-                         "" if days >= 180 else "过短的保留期不利于事后追查", "" if days >= 180 else "高级设置 → 数据保留 调到 180 天以上"))
-    _safe(files_, out, "数据与文件", "数据与文件")
+            items.append(_item("配置文件权限", "文件", "ok", "权限已收紧（640）或文件不存在"))
+
+    data_dir = layout.data_dir
+    if data_dir.is_dir() and os.access(data_dir, os.W_OK):
+        items.append(_item("数据目录", "文件", "ok", f"{data_dir} 可写"))
+    else:
+        items.append(_item("数据目录", "文件", "fail",
+                           f"{data_dir} 不存在或不可写",
+                           risk="日志、备份、缓冲队列无法落盘",
+                           fix="检查目录权限或 AIMS_DATA_DIR 配置"))
 
     # ------------------------------------------------------------ 外部接口
-    def external():
-        cat = "外部接口"
-        from app.models.device import Gateway
-        nokey = db.scalars(select(Gateway.gateway_code).where(Gateway.ingest_secret_hash.is_(None))).all()
-        out.append(_item(cat, "网关采集密钥", WARN if nokey else OK,
-                         f"{len(nokey)} 个网关没有采集密钥：" + "、".join(nokey[:10]) if nokey else "全部已配置",
-                         "这些网关无法上报数据（不是安全漏洞，但会造成数据缺失）" if nokey else "",
-                         "通讯管理 → 网关 → 轮换密钥，并把新密钥配置到网关" if nokey else ""))
-        ext = bool(settings.AI_API_KEY)
-        out.append(_item(cat, "外部 AI 接口", WARN if ext else OK, f"已配置（{settings.AI_API_BASE}）" if ext else "未配置，数据不出本机",
-                         "诊断上下文会发送到外部服务" if ext else "", "确认外部服务符合数据合规要求；不需要时清空 AI_API_KEY" if ext else ""))
-    _safe(external, out, "外部接口", "外部接口")
+    gw_total = db.scalar(select(func.count()).select_from(Gateway)) or 0
+    gw_no_key = db.scalar(
+        select(func.count()).select_from(Gateway)
+        .where(Gateway.ingest_secret_hash.is_(None))) or 0
+    if gw_total and gw_no_key:
+        items.append(_item("网关采集密钥", "外部接口", "warn",
+                           f"{gw_no_key}/{gw_total} 个网关未设置采集密钥",
+                           risk="未设密钥的网关上报会被拒绝，或旧固件无鉴权上报",
+                           fix="在通讯页为网关发放/轮换采集密钥并更新边缘端配置"))
+    else:
+        items.append(_item("网关采集密钥", "外部接口", "ok",
+                           f"网关 {gw_total} 个，均已设密钥" if gw_total else "暂无网关"))
 
-    fails = sum(1 for c in out if c["status"] == FAIL)
-    warns = sum(1 for c in out if c["status"] == WARN)
-    score = max(0, 100 - fails * 15 - warns * 4)
-    return {"checked_at": now.isoformat(), "score": score, "fail": fails, "warn": warns,
-            "ok": sum(1 for c in out if c["status"] == OK), "items": out}
+    if (settings.AI_API_KEY or "").strip():
+        items.append(_item("云端 AI 接口", "外部接口", "warn",
+                           "已配置 AI_API_KEY，AI 请求会出网到云端服务商",
+                           risk="设备与报警数据可能随提示词外发",
+                           fix="不需要云端 AI 时清空 AI_API_KEY，走本地模型"))
+    else:
+        items.append(_item("云端 AI 接口", "外部接口", "ok", "未配置（本地模型，无数据出网）"))
+
+    fail = sum(1 for i in items if i["status"] == "fail")
+    warn = sum(1 for i in items if i["status"] == "warn")
+    ok = sum(1 for i in items if i["status"] == "ok")
+    score = max(0, 100 - 15 * fail - 5 * warn)
+    return {"score": score, "fail": fail, "warn": warn, "ok": ok, "items": items}

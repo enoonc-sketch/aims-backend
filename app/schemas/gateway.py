@@ -30,3 +30,18 @@ class GatewayOut(GatewayBase):
     id: int
     last_heartbeat: Optional[datetime] = None
     created_at: datetime
+
+
+class GatewayCreatedOut(GatewayOut):
+    """建网关的响应（H-03）：多带一次性明文采集密钥，只在本次响应出现，
+    服务端只存哈希，之后任何接口都不会再返回它。"""
+
+    ingest_key: str
+
+
+class GatewayKeyOut(BaseModel):
+    """轮换密钥的响应（H-03）：新明文密钥只出现这一次，旧密钥立即失效。"""
+
+    gateway_id: int
+    gateway_code: str
+    ingest_key: str

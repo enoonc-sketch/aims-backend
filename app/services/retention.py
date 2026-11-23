@@ -18,9 +18,12 @@ dashboard_snapshots / external_sync_logs / login_failures 全部无限增长，
 from __future__ import annotations
 
 import logging
+import shutil
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-from sqlalchemy import delete, select
+from fastapi import HTTPException
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.models.analysis import DashboardSnapshot
@@ -153,3 +156,86 @@ def recover_orphan_imports(db: Session, *, stale_minutes: int = 60) -> int:
         db.commit()
         logger.warning("Marked %d orphan import batch(es) as failed", len(orphans))
     return len(orphans)
+
+
+# ---------------------------------------------------------------------------
+# 磁盘熔断（安全报告 M-05）：网关 ingest 是最大写入源，批量写库前先查剩余
+# 空间；不足 1 GiB 直接 429 拒绝，数据留在网关本地队列等下次重发，而不是
+# 把盘写满拖死整机。external_scheduler 的每小时磁盘巡视（schedule_disk_watch）
+# 用 2 GiB 阈值提前跑保留清理，两处阈值不要混：巡视是预警+清理，熔断是硬拒。
+# ---------------------------------------------------------------------------
+BULK_WRITE_MIN_FREE_BYTES = 1 * 1024 ** 3  # 1 GiB
+
+
+def _data_dir() -> Path:
+    """磁盘检查的落点：SQLite 库文件所在目录；非 SQLite 时退回当前目录。"""
+    from app.core.config import settings
+
+    url = settings.DATABASE_URL or ""
+    if url.startswith("sqlite:///"):
+        path = url[len("sqlite:///"):]
+        if path and path != ":memory:":
+            return Path(path).expanduser().resolve().parent
+    return Path.cwd()
+
+
+def disk_free_bytes(path: Path | None = None) -> int:
+    """剩余可用字节数；查不到（路径不存在等）时返回极大值——熔断宁可漏拦
+    一次也不能因探测失败把采集全打死（巡视任务仍会报警）。"""
+    try:
+        return shutil.disk_usage(str(path or _data_dir())).free
+    except OSError:
+        logger.warning("disk_usage probe failed for %s", path or _data_dir(), exc_info=True)
+        return 1 << 62
+
+
+def ensure_disk_room_for_bulk_write(min_free_bytes: int = BULK_WRITE_MIN_FREE_BYTES) -> None:
+    """批量写入前磁盘熔断（M-05）：剩余空间不足 min_free_bytes 时抛 429。"""
+    free = disk_free_bytes()
+    if free < min_free_bytes:
+        logger.error(
+            "Bulk write refused: only %.2f GiB free (< %.2f GiB floor)",
+            free / 1024 ** 3, min_free_bytes / 1024 ** 3,
+        )
+        raise HTTPException(
+            status_code=429,
+            detail="磁盘剩余空间不足，批量写入已熔断拒绝；请清理数据或扩容后重发",
+        )
+
+
+def _retention_targets():
+    """(key, model, 时间列) 清理目标表，与 run_retention 一一对应。"""
+    return [
+        ("data_retention_days", Measurement, Measurement.time),
+        ("acquisition_event_retention_days", AcquisitionEvent, AcquisitionEvent.event_time),
+        ("audit_log_retention_days", AuditLog, AuditLog.created_at),
+        ("snapshot_retention_days", DashboardSnapshot, DashboardSnapshot.snapshot_at),
+        ("sync_log_retention_days", ExternalSyncLog, ExternalSyncLog.started_at),
+        ("login_failure_retention_days", LoginFailure, LoginFailure.created_at),
+        ("ingest_log_retention_days", GatewayIngestLog, GatewayIngestLog.received_at),
+        ("maintenance_window_retention_days", MaintenanceWindow, MaintenanceWindow.ends_at),
+    ]
+
+
+def preview_retention(db: Session, *, overrides: dict[str, int] | None = None,
+                      now: datetime | None = None) -> list[dict]:
+    """只统计不删除：每张清理目标表在（拟修改的）保留天数下会删多少行。
+
+    供 system 高级设置的保留清理预览用（POST /system/advanced/retention/preview）。
+    overrides 里的天数优先于 system_settings 与默认值。
+    """
+    now = now or datetime.now(timezone.utc)
+    overrides = overrides or {}
+    items = []
+    for key, model, ts_col in _retention_targets():
+        days = overrides.get(key) or get_retention_days(db, key)
+        cutoff = now - timedelta(days=days)
+        count = db.scalar(select(func.count()).select_from(model).where(ts_col < cutoff)) or 0
+        items.append({
+            "key": key,
+            "description": RETENTION_KEYS[key][0],
+            "table": model.__tablename__,
+            "retention_days": days,
+            "rows_to_delete": int(count),
+        })
+    return items

@@ -130,6 +130,7 @@ def link_gateway(db: Session, device: Device, gateway: Gateway) -> None:
 _OPEN_STATUSES = ("active", "acknowledged")
 
 
+# ---------------------------------------------------------------- 结果对象 -----
 @dataclass
 class ChainOutcome:
     """一次入库经过整条链之后, 产出了什么。"""
@@ -169,6 +170,7 @@ def open_alarm_exists(
     return db.scalar(stmt.limit(1)) is not None
 
 
+# ---------------------------------------------------------- 报警后处理（诊断/工单）-----
 def on_alarm_created(db: Session, alarm: Alarm) -> tuple[Optional[AIDiagnosis], Optional[WorkOrder]]:
     """报警 -> AI诊断 -> 知识库 -> 工单。所有创建报警的路径(阈值 / 数据质量 / 通讯 / 手动 POST)都走这里,
     所以每条报警都带着诊断和知识库依据进工单, 而不是各路径各建各的。
@@ -179,9 +181,28 @@ def on_alarm_created(db: Session, alarm: Alarm) -> tuple[Optional[AIDiagnosis], 
         diagnosis = diagnosis_flow.diagnose_alarm(db, alarm, source="alarm_auto")
     except Exception:  # noqa: BLE001
         logger.exception("auto diagnosis failed for alarm %s; continuing without it", alarm.id)
-    wo = maybe_create_work_order_for_alarm(db, alarm, diagnosis=diagnosis)
-    if wo is not None:
+    # 阶段 C 守卫（任务书 7.4 节）：无依据（只有 AI_INFERENCE 纯推理）的诊断
+    # 只落库、不建工单，避免无证据结论直接派单；原因写回 evidence 快照可查。
+    # 诊断本身失败（diagnosis=None）维持旧语义：报警是安全相关的，工单照建。
+    if diagnosis is not None and not diagnosis_flow.has_grounding_evidence(diagnosis):
+        reason = "诊断无测量/规则/知识库依据（仅 AI 推理），按阶段 C 证据契约不生成工单"
+        logger.warning("alarm %s: %s (diagnosis #%s)", alarm.id, reason, diagnosis.id)
+        ev = dict(diagnosis.evidence or {})
+        ev["work_order_skipped_reason"] = reason
+        diagnosis.evidence = ev
         db.flush()
+        return diagnosis, None
+    # 阶段 F：工单创建失败同样不能吞掉报警本体（报警已 flush 落库）——
+    # 失败只记日志，报警照常返回，工单可由人工补建。
+    wo: Optional[WorkOrder] = None
+    try:
+        with db.begin_nested():  # savepoint：失败只回滚工单这一段，不毒化外层事务
+            wo = maybe_create_work_order_for_alarm(db, alarm, diagnosis=diagnosis)
+            if wo is not None:
+                db.flush()
+    except Exception:  # noqa: BLE001
+        logger.exception("work order creation failed for alarm %s; alarm kept", alarm.id)
+        wo = None
     return diagnosis, wo
 
 
@@ -206,6 +227,7 @@ def _new_alarm(
     return alarm
 
 
+# ---------------------------------------------------------- 越限判定与抖动抑制辅助 -----
 def _breach_direction(rule: AlarmRule, value: float) -> Optional[str]:
     if rule.low_limit is not None and value < float(rule.low_limit):
         return "低于下限"
@@ -334,6 +356,7 @@ def _record_chatter_suppression(
 _LATE_AFTER = timedelta(minutes=15)     # fix-3：读数时间比"现在"早过这么久，报警信息里注明是补传/历史数据
 
 
+# ---------------------------------------------------------------- 报警评估 -----
 def _evaluate_component(
     db: Session, device: Device, component_name: str, points: list, out: ChainOutcome,
 ) -> None:
@@ -455,6 +478,7 @@ def evaluate_alarm_rules(db: Session, device: Device, component_name: str, value
 _PG_EXECUTE_VALUES_THRESHOLD = 2_000
 
 
+# ---------------------------------------------------------------- 读数落库 -----
 def _pg_upsert_execute_values(db: Session, rows: list) -> None:
     """PostgreSQL 批量 upsert：一条多值 INSERT，比逐行 executemany 快数倍。
 
@@ -548,6 +572,7 @@ def _bulk_upsert_measurements(db: Session, rows: list[Measurement], chunk: int =
             db.bulk_save_objects(part)
 
 
+# ---------------------------------------------------------------- 主入口 -----
 def process_readings(
     db: Session, device: Device, rows: list[Measurement], *, realtime: bool,
 ) -> ChainOutcome:
