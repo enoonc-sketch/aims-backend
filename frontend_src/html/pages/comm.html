@@ -1,0 +1,20 @@
+<div class="page" id="page-comm">
+<div class="toolbar">
+<button class="btn btn-primary" onclick="addGateway()">Add Gateway</button>
+<button class="btn btn-gray" onclick="document.getElementById('gwImportInput').click()">批量导入</button>
+<button class="btn btn-link" onclick="downloadTemplate('/gateways/import/template')">下载模板</button>
+<input type="file" id="gwImportInput" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleTableImport(this,'/gateways/import','gwImportStatus',null,function(){loadGatewaysFromDatabase();})">
+</div>
+<div id="gwImportStatus" style="margin-bottom:12px"></div>
+<div class="table-wrap">
+<table><thead><tr><th>Gateway</th><th>Protocol</th><th>Host</th><th>Port</th><th>Status</th><th>Last Test</th><th>Actions</th></tr></thead>
+<tbody id="gwBody"></tbody></table>
+</div>
+<h3 style="margin:28px 0 4px;font-size:16px;color:#333">Backfill / Sync Status</h3>
+<p class="ai-muted" style="margin:0 0 10px">How far behind each gateway is. A lag that keeps growing means the collector still has data it could not deliver.</p>
+<div class="toolbar"><button class="btn btn-gray" onclick="syncLoad()">Refresh</button><span class="ai-muted">Last 24 hours</span></div>
+<div class="table-wrap">
+<table><thead><tr><th>Gateway</th><th>Batches</th><th>Backfill batches</th><th>Points backfilled</th><th>Last push</th><th>Data lag</th><th>Oldest backfilled point</th></tr></thead>
+<tbody id="syncBody"></tbody></table>
+</div>
+</div>

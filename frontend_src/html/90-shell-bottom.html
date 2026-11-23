@@ -1,0 +1,13 @@
+<div id="forcePwdOverlay" style="display:none;position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.6);align-items:center;justify-content:center">
+<div style="background:#fff;border-radius:10px;padding:24px 26px;width:min(440px,92vw);box-shadow:0 10px 40px rgba(0,0,0,.35)">
+<h3 style="margin:0 0 8px;font-size:18px" data-i18n="forcePwdTitle">Set a new password to continue</h3>
+<p style="margin:0 0 14px;font-size:13px;color:#666" data-i18n="forcePwdDesc">You signed in with the default password. For safety you must choose a new password before using AIMS.</p>
+<div class="form-group"><label data-i18n="curPwd">Current password</label><input type="password" id="fpCur" autocomplete="current-password"></div>
+<div class="form-group"><label data-i18n="newPwd">New password</label><input type="password" id="fpNew" autocomplete="new-password"></div>
+<div class="form-group"><label data-i18n="newPwd2">Confirm new password</label><input type="password" id="fpNew2" autocomplete="new-password" onkeydown="if(event.key==='Enter')aimsSubmitChangePassword('fp')"></div>
+<div style="font-size:12px;color:#999;margin-bottom:12px" data-i18n="pwdPolicy">At least 12 characters, with at least 3 of: lowercase, uppercase, digits, symbols. It must not contain your username or be a common password.</div>
+<div id="fpResult" class="login-result" style="display:none"></div>
+<div style="display:flex;gap:10px;margin-top:6px"><button class="btn btn-primary" style="flex:1" id="fpBtn" onclick="aimsSubmitChangePassword('fp')" data-i18n="changePwdBtn">Change password</button><button class="btn btn-gray" onclick="doLogout()" data-i18n="signOut">Sign out</button></div>
+</div>
+</div>
+<script>

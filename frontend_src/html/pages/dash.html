@@ -1,0 +1,16 @@
+<div class="page active" id="page-dash">
+<div id="demoBanner" class="alert-item alert-warning" style="display:none;margin-bottom:12px">⚠️ 当前展示的是演示数据（未连接后端）。配置 API 地址并登录后会自动切换为真实数据。</div>
+<div class="card-grid">
+<div class="stat-card"><div class="label">Total Devices</div><div class="value" id="stat1">0</div></div>
+<div class="stat-card online"><div class="label">Online</div><div class="value" id="stat2">0</div></div>
+<div class="stat-card warning"><div class="label">Alarms Today</div><div class="value" id="stat3">0</div></div>
+<div class="stat-card fault"><div class="label">Faults</div><div class="value" id="stat4">0</div></div>
+<div class="stat-card"><div class="label">Work Orders</div><div class="value" id="stat5">0</div></div>
+</div>
+<div class="toolbar">
+<button class="btn btn-primary" onclick="loadDemoData()">Load Demo Data</button>
+<button class="btn btn-success" onclick="refreshData()">Refresh</button>
+<button class="btn btn-gray" onclick="exportDevices()">Export CSV</button>
+</div>
+<div class="chart-area" id="healthChart"><div class="da-empty">Loading chart...</div></div>
+</div>

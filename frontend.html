@@ -1364,6 +1364,7 @@ function aimsShowExpiredToast(msg) {
   t.style.display = 'flex';
 }
 function aimsGoToLogin() {
+  aimsHidePageLock();
   var nav = document.querySelector('.nav-btn[onclick*="\'sys\'"]');
   if (nav && typeof showPage === 'function') showPage('sys', nav);
   var tab = document.querySelector('#page-sys .tab-btn[onclick*="\'login\'"]');
@@ -1384,12 +1385,26 @@ function aimsGoToChangePassword() {
   var bar = document.getElementById('sessionBanner');
   if (bar) { bar.style.display = ''; bar.textContent = t('pwMustChange'); }
 }
+var _aimsModulesFor = null;
+// 后端 DISABLED_MODULES 关闭的功能：隐藏侧栏入口（每个登录令牌只取一次）
+function aimsApplyModules() {
+  var tok = aimsTokens().access;
+  if (!tok || _aimsModulesFor === tok) return;
+  _aimsModulesFor = tok;
+  aimsFetch('/system/modules').then(function(r) {
+    ((r && r.hidden_pages) || []).forEach(function(pg) {
+      var b = document.querySelector('.nav-btn[onclick*="\'' + pg + '\'"]');
+      if (b) b.style.display = 'none';
+    });
+  }).catch(function() {});
+}
 function aimsRenderSession() {
   var box = document.getElementById('sessionInfo');
   var form = document.getElementById('loginFields');
   var bar = document.getElementById('sessionBanner');
   var signed = !!aimsTokens().access;
   if (signed && typeof aimsHidePageLock === 'function') aimsHidePageLock();  // 登录后锁定屏必须消失
+  if (signed) aimsApplyModules();
   if (box) {
     box.style.display = signed ? '' : 'none';
     var who = document.getElementById('sessionUser');
@@ -2784,6 +2799,7 @@ function showPage(id, btn) {
     alert(tf('pageDenied', ((translations[currentLang] || {})['pageTitle_' + id]) || id));
     return;
   }
+  if (typeof aimsHidePageLock === 'function') aimsHidePageLock();  // showPage: 通过所有守卫后统一隐藏锁定层
   document.querySelectorAll('.page').forEach(function(p) { p.classList.remove('active'); });
   document.querySelectorAll('.nav-btn').forEach(function(b) { b.classList.remove('active'); });
   var page = document.getElementById('page-' + id);

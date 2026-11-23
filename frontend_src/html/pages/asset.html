@@ -1,0 +1,16 @@
+<div class="page" id="page-asset">
+<div class="toolbar">
+<div class="upload-zone" onclick="document.getElementById('assetInput').click()" style="padding:16px;flex:1">
+<div style="font-size:32px;margin-bottom:8px">📊</div>
+<div>批量导入资产</div>
+<div style="font-size:11px;color:#999">支持 .csv / .xlsx / .xls，自动识别 资产编号/名称/类别/设备编号/采购金额</div>
+<input type="file" id="assetInput" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleTableImport(this,'/assets/import','assetImportStatus',null,function(){loadAssetsFromDatabase();})">
+<button class="btn btn-link" onclick="event.stopPropagation();downloadTemplate('/assets/import/template')">下载导入模板</button>
+</div>
+</div>
+<div id="assetImportStatus" style="margin-bottom:12px"></div>
+<div class="table-wrap">
+<table><thead><tr><th>Asset ID</th><th>Name</th><th>Type</th><th>Location</th><th>Status</th><th>Install Date</th></tr></thead>
+<tbody id="assetBody"></tbody></table>
+</div>
+</div>

@@ -1,0 +1,89 @@
+<div class="page" id="page-danal">
+<div class="da-layout">
+<aside class="da-left">
+<div class="da-section">
+<div id="daDrop" class="da-drop">
+<strong>Click or drag Excel file here</strong>
+</div>
+<input id="daFileInput" type="file" accept=".xlsx,.xls,.csv" style="display:none" />
+</div>
+<div class="da-section">
+<label class="da-label">批量导入到服务器（保存为数据集+实时数据）</label>
+<select id="daImportDevice" class="da-select"><option value="">Loading devices...</option></select>
+<button class="da-btn sec" style="margin-top:8px" onclick="document.getElementById('daImportInput').click()">选择文件并导入</button>
+<button class="btn btn-link" style="margin-top:8px" onclick="downloadTemplate('/analysis/import/template')">下载模板</button>
+<input type="file" id="daImportInput" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleTableImport(this,'/analysis/import','daImportStatus',daImportExtraFields,null)">
+<div id="daImportStatus" style="margin-top:8px"></div>
+</div>
+<div class="da-section">
+<label class="da-label">Worksheet</label>
+<select id="daSheetSelect" class="da-select"><option>Loading...</option></select>
+</div>
+<div class="da-section">
+<label class="da-label">X Axis Field</label>
+<select id="daXSelect" class="da-select"></select>
+</div>
+<div class="da-section">
+<label class="da-label">Curve Fields (Multi-select)</label>
+<input id="daColSearch" class="da-input" type="text" placeholder="Search indicators..." />
+<div id="daYChecks" style="max-height:200px;overflow-y:auto;margin-top:8px"></div>
+<div style="margin-top:8px">
+<button class="da-btn sec" id="daSelectAllBtn">Select All Numeric</button>
+<button class="da-btn sec" id="daClearBtn">Clear</button>
+</div>
+</div>
+<div class="da-section">
+<label class="da-label">Data Processing</label>
+<div class="da-check"><input type="checkbox" id="daDropEmpty" checked><span>Filter empty curve rows</span></div>
+<div class="da-check"><input type="checkbox" id="daSortX" checked><span>Sort by X axis</span></div>
+<div class="da-check"><input type="checkbox" id="daSmooth"><span>Smooth curves</span></div>
+<div style="display:flex;gap:8px;margin-top:8px">
+<div><label class="da-label">Start Time</label><input id="daStartTime" class="da-input" type="datetime-local"></div>
+<div><label class="da-label">End Time</label><input id="daEndTime" class="da-input" type="datetime-local"></div>
+</div>
+<div style="margin-top:8px"><label class="da-label">Max Points</label><input id="daMaxPoints" class="da-input" type="number" value="3000" min="100" step="100"></div>
+<div style="margin-top:8px"><label class="da-label">Type Filter</label><select id="daTypeFilter" class="da-select"><option value="">All</option></select></div>
+</div>
+<div class="da-section">
+<label class="da-label">Component Validation</label>
+<div class="da-check"><input type="checkbox" id="daEnableSumCheck" checked><span>Enable component sum check</span></div>
+<div class="da-check"><input type="checkbox" id="daShowMajorOnly" checked><span>Show major components only</span></div>
+</div>
+<div class="da-section" style="display:flex;gap:8px;flex-wrap:wrap">
+<button class="da-btn grn" id="daRenderBtn">Generate Curves</button>
+<button class="da-btn ora" id="daExportCsvBtn">Export CSV</button>
+<button class="da-btn sec" id="daDownloadPngBtn">Download Chart</button>
+<button class="da-btn gray" id="daResetBtn">Reset</button>
+</div>
+</aside>
+<section class="da-main">
+<div class="da-metrics">
+<div class="da-metric"><div class="k">File</div><div class="v" id="daMFile">Not Imported</div></div>
+<div class="da-metric"><div class="k">Original Rows</div><div class="v" id="daMRows">0</div></div>
+<div class="da-metric"><div class="k">Fields</div><div class="v" id="daMCols">0</div></div>
+<div class="da-metric"><div class="k">Processed</div><div class="v" id="daMFiltered">0</div></div>
+</div>
+<div class="da-tabs">
+<button class="da-tab active" data-da-tab="daChartPane">Curve</button>
+<button class="da-tab" data-da-tab="daPreviewPane">Preview</button>
+<button class="da-tab" data-da-tab="daStatsPane">Statistics</button>
+<button class="da-tab" data-da-tab="daSchemaPane">Schema</button>
+<button class="da-tab" data-da-tab="daAIPane" data-ai-i18n="daAiTab">AI Reading</button>
+</div>
+<div id="daStatus" class="da-status"></div>
+<div class="da-pane active" id="daChartPane"><div id="daChart" class="da-chart"><div class="da-empty"></div></div></div>
+<div class="da-pane" id="daPreviewPane"><div class="da-preview-table" id="daPreviewTable"></div></div>
+<div class="da-pane" id="daStatsPane"><div id="daStats"></div></div>
+<div class="da-pane" id="daSchemaPane"><div id="daSchema" class="da-statsgrid"></div></div>
+<div class="da-pane" id="daAIPane">
+<div class="ai-row">
+<select id="daAiSource" class="da-select" style="flex:2;min-width:240px"><option value="sheet" data-ai-i18n="daSrcSheet">Current sheet (selected curves)</option><option value="server" data-ai-i18n="daSrcServer">Server data (device chosen above, all TAGs)</option></select>
+<label class="ai-muted"><span data-ai-i18n="daHours">Hours</span> <input id="daAiHours" type="number" class="da-input" value="24" min="1" max="2160" style="width:80px"></label>
+<label class="ai-muted"><input type="checkbox" id="daAiSum"> <span data-ai-i18n="daSum">Component-sum check</span></label>
+<button class="btn btn-primary" onclick="daAiRead()" data-ai-i18n="daAiRead">AI Read</button>
+</div>
+<div id="daAiResult"></div>
+</div>
+</section>
+</div>
+</div>

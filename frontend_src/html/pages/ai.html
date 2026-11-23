@@ -1,0 +1,138 @@
+<div class="page" id="page-ai">
+<div class="tabs">
+<button class="tab-btn active" onclick="switchAiTab('diag',this)" data-ai-i18n="tabDiag">Diagnosis</button>
+<button class="tab-btn" onclick="switchAiTab('pred',this)" data-ai-i18n="tabPred">Prediction</button>
+<button class="tab-btn" onclick="switchAiTab('health',this)" data-ai-i18n="tabHealth">Health</button>
+<button class="tab-btn" onclick="switchAiTab('sel',this)" data-ai-i18n="tabSel">Selection</button>
+<button class="tab-btn" onclick="switchAiTab('chat',this)" data-ai-i18n="tabApply">Model Status</button>
+<button class="tab-btn" onclick="switchAiTab('models',this)" data-ai-i18n="tabModels">Model Download</button>
+<button class="tab-btn" onclick="switchAiTab('engine',this)" data-ai-i18n="tabEngine">Model Engine</button>
+</div>
+<div class="ai-picker" id="aiPickerBar">
+<div class="ai-row">
+<div class="ai-picker-box">
+<input id="aiPickInput" class="da-input" style="width:100%" autocomplete="off" data-ai-ph="pickPh" placeholder="Search devices: code, name, model, location, TAG… or e.g. &quot;online GC H2S&quot;" oninput="aiPickerInput()" onfocus="aiPickerInput()" onkeydown="aiPickerKey(event)">
+<div id="aiPickList" class="ai-picklist" style="display:none"></div>
+</div>
+<div id="aiPickSel" class="ai-picksel"><span class="ai-muted">No device selected — search above to pick one</span></div>
+</div>
+<div id="aiPickParsed" class="ai-parsed"></div>
+<div id="aiLinks" class="ai-links"></div>
+</div>
+<div class="tc active" id="ai-diag">
+<div class="ai-row">
+<select id="diagComp" class="da-select" style="flex:1" disabled><option value=""></option></select>
+<select id="diagSym" class="da-select" style="flex:1"><option value="" data-ai-i18n="diagSymAuto">Auto-detect symptom</option><option value="Drift">Drift</option><option value="Noise">Noise</option><option value="Response">Response</option></select>
+<button class="btn btn-primary" onclick="runDiagnosis()" data-ai-i18n="diagBtn">Diagnose</button>
+</div>
+<div id="diagResult"></div>
+</div>
+<div class="tc" id="ai-pred">
+<div class="ai-row">
+<select id="predComp" class="da-select" style="flex:1" disabled><option value=""></option></select>
+<label class="ai-muted"><span data-ai-i18n="hoursLbl">Horizon (h)</span> <input id="predHours" type="number" class="da-input" value="24" min="1" max="168" style="width:80px"></label>
+<button class="btn btn-primary" onclick="runPrediction()" data-ai-i18n="predBtn">Forecast</button>
+</div>
+<div id="predResult"></div>
+</div>
+<div class="tc" id="ai-health">
+<div class="ai-row">
+<button class="btn btn-primary" onclick="runHealth()" data-ai-i18n="healthBtn">Score</button>
+</div>
+<div id="healthResult"></div>
+</div>
+<div class="tc" id="ai-sel">
+<p class="ai-hint" data-ai-i18n="selHint"></p>
+<div class="ai-row"><input id="selQuery" class="da-input" style="flex:1;min-width:280px" data-ai-ph="selQueryPh" onkeydown="if(event.key==='Enter')runSelection()"></div>
+<div class="ai-row">
+<input id="selComps" class="da-input" style="flex:2;min-width:220px" list="selCompList" data-ai-ph="selCompsPh"><datalist id="selCompList"></datalist>
+<select id="selType" class="da-select" style="flex:1"><option value="" data-ai-i18n="anyType">Any type</option></select>
+<select id="selProto" class="da-select" style="flex:1"><option value="" data-ai-i18n="anyProto">Any protocol</option></select>
+<input id="selLoc" class="da-input" style="flex:1;min-width:140px" data-ai-ph="selLocPh">
+</div>
+<div class="ai-row">
+<label class="ai-muted"><input type="checkbox" id="selOnline"> <span data-ai-i18n="onlineOnly">Online only</span></label>
+<label class="ai-muted"><span data-ai-i18n="minHealth">Min health</span> <input id="selMin" type="number" class="da-input" value="0" min="0" max="100" style="width:70px"></label>
+<button class="btn btn-primary" onclick="runSelection()" data-ai-i18n="recommend">Recommend</button>
+</div>
+<div id="selResult"></div>
+</div>
+
+<div class="tc" id="ai-chat">
+<div id="aiModelStatusBox" style="border:1px solid #d9d9d9;border-radius:8px;padding:12px 14px;margin-bottom:14px;background:#fafafa">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+<strong style="font-size:14px;color:#333" data-ai-i18n="msTitle">Model status</strong>
+<button class="btn btn-gray" style="padding:2px 10px" onclick="loadChatModelOptions()" data-ai-i18n="msRefresh">Refresh</button>
+</div>
+<div id="aiModelStatusRows" style="margin-top:8px;font-size:13px;color:#444;line-height:1.9"></div>
+</div>
+<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">
+<label style="font-size:13px;color:#666;white-space:nowrap">Model:</label>
+<select id="chatModelSelect" class="da-select" style="flex:1" onchange="setChatModel(this.value)">
+<option value="">Loading models...</option>
+</select>
+<a href="#" class="ai-link" style="white-space:nowrap;font-size:13px" onclick="aiGoModelsTab();return false" data-ai-i18n="goModels">Download models / install engine ↗</a>
+</div>
+<div id="chatModelHint" style="font-size:12px;color:#999;margin-bottom:12px"></div>
+<div class="ai-row"><label class="ai-muted"><input type="checkbox" id="chatScope" checked> <span data-ai-i18n="chatScope">Chat about selected device:</span> <b id="chatScopeDev">(none)</b></label></div>
+<div class="ai-quick" id="chatQuick"></div>
+<div class="chat-box" id="chatBox"></div>
+<div class="chat-input">
+<input id="chatInput" placeholder="Ask about analyzer data..." onkeydown="if(event.key==='Enter')sendChat()">
+<button class="btn btn-primary" onclick="sendChat()">Send</button>
+</div>
+</div>
+<div class="tc" id="ai-models">
+<div id="aiSecModels" style="margin-bottom:16px">
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+<h3 style="margin:0;font-size:16px;color:#333" data-ai-i18n="secModelsTitle">Model Download</h3>
+<button class="btn btn-primary" onclick="refreshAiModels()">Refresh Status</button>
+</div>
+<p style="font-size:13px;color:#666;margin:0 0 12px" data-ai-i18n="secModelsDesc">Open-source offline cores used by Diagnosis / Prediction / Health / Model Status. Download packs for local use or offline EXE bundling. Data Analysis chart libraries (Chart.js / xlsx) are also listed.</p>
+</div>
+<div id="aiModelRecoBox" style="background:#f6faff;border:1px solid #bfe0ff;border-radius:8px;padding:14px;margin-bottom:16px;display:none">
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px">
+<strong id="aiRecoTitle" style="font-size:14px;color:#0958a8">⚡ Real-time model recommendation</strong>
+<span id="aiRecoSysLine" style="font-size:12px;color:#555"></span>
+</div>
+<label style="font-size:12px;color:#555;display:inline-flex;align-items:center;gap:4px;margin-bottom:6px;cursor:pointer"><input type="checkbox" id="aiRecoOverseas" onchange="setRecoOverseas(this.checked)"><span id="aiRecoOverseasLbl">Prefer overseas models</span></label>
+<div id="aiRecoSummary" style="font-size:13px;color:#333;margin-bottom:8px"></div>
+<div id="aiRecoRows" style="display:flex;flex-direction:column;gap:4px"></div>
+</div>
+<div id="aiModelsList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px"></div>
+<div id="aiModelsStatus" style="margin-top:16px;font-size:12px;color:#999"></div>
+<div id="aiModelsEngineSec" style="margin-top:24px;border-top:1px solid #eee;padding-top:16px">
+<h3 style="margin:0 0 4px;font-size:16px;color:#333" data-ai-i18n="secEngineTitle">Inference Engine</h3>
+<p style="font-size:13px;color:#666;margin:0 0 12px" data-ai-i18n="modelsEngineDesc">Local inference engine for the GGUF models above. Install one that matches your hardware, then restart the backend service.</p>
+<div id="aiNativeEngineSec" style="margin-bottom:16px">
+<h4 style="margin:0 0 4px;font-size:14px;color:#333" data-ai-i18n="natEngTitle">Standalone engine (works in the packaged EXE)</h4>
+<p style="font-size:13px;color:#666;margin:0 0 12px" data-ai-i18n="natEngDesc">Official prebuilt llama.cpp Windows binaries, downloaded from GitHub releases into the data directory. Works in the packaged EXE — no pip, no rebuild. CUDA needs its ~390 MB runtime companion too (about 710 MB total).</p>
+<div id="aiNativeEnginesList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px"></div>
+<div id="aiNativeEnginesStatus" style="margin-top:8px;font-size:12px;color:#999"></div>
+<h4 style="margin:16px 0 4px;font-size:14px;color:#333" data-ai-i18n="pipEngTitle">Python package install (source / dev mode only)</h4>
+<p style="font-size:13px;color:#666;margin:0 0 12px" data-ai-i18n="pipEngDesc">Installs llama-cpp-python with pip. Refused inside the packaged EXE — use the standalone engine above instead.</p>
+</div>
+<div id="aiModelsEngineList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px"></div>
+</div>
+</div>
+<div class="tc" id="ai-engine">
+<div id="aiEngineBanner" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;border:1px solid #d9d9d9;background:#fafafa;border-radius:8px;padding:10px 14px;margin-bottom:16px">
+<strong style="font-size:14px;color:#333" data-ai-i18n="engBannerTitle">Inference engine:</strong>
+<span id="aiEngineBannerState" style="font-size:13px;color:#555"></span>
+<span style="margin-left:auto;display:flex;gap:14px;font-size:13px">
+<a href="#" class="ai-link" onclick="aiGoModelsTab();return false" data-ai-i18n="linkModels">Model Download</a>
+<a href="#" class="ai-link" onclick="aiGoEngineTab();return false" data-ai-i18n="linkEngine">Model Engine</a>
+</span>
+</div>
+<div id="aiSecEngine" style="margin:28px 0 12px;border-top:1px solid #eee;padding-top:20px">
+<h3 style="margin:0 0 4px;font-size:16px;color:#333" data-ai-i18n="secEngineTitle">Inference Engine</h3>
+<p style="font-size:13px;color:#666;margin:0 0 12px" data-ai-i18n="secEngineDesc">To run the GGUF models downloaded above you first need to install a matching inference engine. Pick one for your hardware and restart the backend service afterwards. Installing needs an administrator account and is only available when running from source / dev mode — for a packaged EXE, edit requirements-exe-ai.txt and rerun build_exe.bat.</p>
+</div>
+<div id="pyPackagesList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px"></div>
+<div id="pyPackagesStatus" style="margin-top:12px;font-size:12px;color:#999"></div>
+<h4 style="margin:24px 0 4px;font-size:14px;color:#333" data-ai-i18n="depsTitle">Other analysis dependencies</h4>
+<p class="ai-muted" style="margin:0 0 12px" data-ai-i18n="depsDesc">Used by anomaly detection and trend forecasting.</p>
+<div id="pyDepsList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px"></div>
+</div>
+</div>
+

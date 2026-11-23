@@ -1,0 +1,66 @@
+<div class="page" id="page-ext">
+<div class="ai-row" style="background:#f0f7ff;border:1px solid #cfe4ff;border-radius:8px;padding:10px 14px">
+<span style="flex:1;font-size:13px;color:#333">☁ 云数据同步下来的数据会自动进入<b>「数据管理」</b>：在<b>历史数据</b>里可按云数据库筛选，在<b>趋势图</b>里可直接出曲线，并同步触发 TAG→报警→维护。</span>
+<button class="btn btn-primary" onclick="dmShowTab('cloud')">数据管理 · 云数据同步 ↗</button>
+<button class="btn btn-gray" onclick="dmOpenHistory({source:'cloud'})">查看已同步的数据 ↗</button>
+</div>
+<div class="tabs" style="margin-top:12px">
+<button class="tab-btn active" onclick="switchExtTab('src',this)">数据源(站点登录)</button>
+<button class="tab-btn" onclick="switchExtTab('db',this)">数据库(下载/刷新)</button>
+<button class="tab-btn" onclick="switchExtTab('gap',this)">数据连续性</button>
+</div>
+<div class="tc active" id="ext-src">
+<p class="ai-muted" style="margin-bottom:12px">填写厂商云平台的登录信息与 CSS 选择器（用浏览器 F12 检查登录页元素获得）。保存后点“测试登录”验证；密码加密存储，不会再显示。</p>
+<div class="table-wrap" style="margin-bottom:16px">
+<div class="form-group"><label>名称</label><input id="extSrcName" placeholder="如：XX分析仪云平台"></div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+<div class="form-group"><label>站点地址 base_url</label><input id="extSrcBase" placeholder="https://vendor.example.com"></div>
+<div class="form-group"><label>登录页 login_url</label><input id="extSrcLogin" placeholder="https://vendor.example.com/login"></div>
+<div class="form-group"><label>账号</label><input id="extSrcUser"></div>
+<div class="form-group"><label>密码</label><input id="extSrcPass" type="password" autocomplete="new-password"></div>
+<div class="form-group"><label>账号框选择器</label><input id="extSrcUsel" value="input[name='username']"></div>
+<div class="form-group"><label>密码框选择器</label><input id="extSrcPsel" value="input[name='password']"></div>
+<div class="form-group"><label>登录按钮选择器</label><input id="extSrcSsel" value="button[type='submit']"></div>
+<div class="form-group"><label>登录成功标志选择器（建议填）</label><input id="extSrcOk" placeholder="#nav-username"></div>
+</div>
+<button class="btn btn-primary" onclick="extCreateSource()">保存数据源</button>
+<span id="extSrcMsg" class="ai-muted" style="margin-left:8px"></span>
+</div>
+<div class="table-wrap"><table><thead><tr><th>ID</th><th>名称</th><th>登录页</th><th>账号</th><th>状态</th><th>最近登录</th><th>操作</th></tr></thead><tbody id="extSrcBody"></tbody></table></div>
+</div>
+<div class="tc" id="ext-db">
+<div class="table-wrap" style="margin-bottom:16px">
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+<div class="form-group"><label>所属数据源</label><select id="extDbSrc"></select></div>
+<div class="form-group"><label>数据库名称</label><input id="extDbName" placeholder="如：1号分析仪在线数据"></div>
+<div class="form-group"><label>数据页地址 list_url</label><input id="extDbUrl"></div>
+<div class="form-group"><label>下载按钮选择器</label><input id="extDbDl" value="text=下载"></div>
+<div class="form-group"><label>文件格式</label><select id="extDbFmt"><option>csv</option><option>xlsx</option><option>json</option></select></div>
+<div class="form-group"><label>期望采样间隔(分钟)</label><input id="extDbExp" type="number" value="60" min="1"></div>
+<div class="form-group"><label>设备编号列 / 默认设备编号</label><div style="display:flex;gap:6px"><input id="extDbDevCol" placeholder="列名"><input id="extDbDevDef" placeholder="默认编号"></div></div>
+<div class="form-group"><label>组分列 / 默认组分</label><div style="display:flex;gap:6px"><input id="extDbCompCol" placeholder="列名"><input id="extDbCompDef" placeholder="默认组分"></div></div>
+<div class="form-group"><label>时间列</label><input id="extDbTimeCol" placeholder="留空自动识别"></div>
+<div class="form-group"><label>数值列</label><input id="extDbValCol" placeholder="留空自动识别"></div>
+<div class="form-group"><label>自动刷新间隔(分钟，留空=仅手动)</label><input id="extDbInt" type="number" min="1"></div>
+<div class="form-group"><label>下载前步骤(JSON，可选)</label><input id="extDbSteps" placeholder='[{"action":"click","selector":"#query"}]'></div>
+</div>
+<button class="btn btn-primary" onclick="extCreateDatabase()">保存数据库</button>
+<span id="extDbMsg" class="ai-muted" style="margin-left:8px"></span>
+</div>
+<div class="toolbar"><button class="btn btn-gray" onclick="loadExtDatabases()">刷新列表</button><span class="ai-muted" id="extRefreshMsg"></span></div>
+<div class="table-wrap"><table><thead><tr><th>ID</th><th>名称</th><th>状态</th><th>最近同步</th><th>导入行数</th><th>自动刷新</th><th>成功率/连续失败</th><th>操作</th></tr></thead><tbody id="extDbBody"></tbody></table></div>
+<div id="extLogBox" style="margin-top:16px"></div>
+</div>
+<div class="tc" id="ext-gap">
+<div class="ai-row">
+<select id="extGapDev" class="da-select" style="flex:1"></select>
+<input id="extGapComp" class="da-input" placeholder="组分名，如 O2" style="flex:1">
+<label class="ai-muted">窗口(小时) <input id="extGapHours" type="number" class="da-input" value="168" style="width:80px"></label>
+<label class="ai-muted">期望间隔(分钟) <input id="extGapExp" type="number" class="da-input" value="60" style="width:80px"></label>
+<button class="btn btn-primary" onclick="extLoadCoverage()">查询覆盖率 + 化验挂钩</button>
+</div>
+<div id="extCovBox" style="margin:12px 0"></div>
+<div class="toolbar"><button class="btn btn-gray" onclick="loadExtGaps()">刷新断点列表</button><label class="ai-muted"><input type="checkbox" id="extGapUnres" checked onchange="loadExtGaps()"> 只看未处理</label></div>
+<div class="table-wrap"><table><thead><tr><th>设备</th><th>组分</th><th>断点开始</th><th>断点结束</th><th>时长(分)</th><th>级别</th><th>报警</th><th>操作</th></tr></thead><tbody id="extGapBody"></tbody></table></div>
+</div>
+</div>

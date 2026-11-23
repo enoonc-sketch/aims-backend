@@ -1,0 +1,43 @@
+<div class="page" id="page-alarm">
+<div class="tabs">
+<button class="tab-btn active" onclick="switchAlarmTab('list',this)">Alarm List</button>
+<button class="tab-btn" onclick="switchAlarmTab('rules',this)">Alarm Rules</button>
+</div>
+<div class="tc active" id="alarm-list">
+<div class="toolbar">
+<select id="alarmStatusFilter" class="da-select" style="width:auto" onchange="loadAlarms()">
+<option value="">全部状态</option><option value="active">未确认 (active)</option>
+<option value="acknowledged">已确认</option><option value="resolved">已解决</option>
+</select>
+<select id="alarmSeverityFilter" class="da-select" style="width:auto" onchange="loadAlarms()">
+<option value="">全部等级</option><option value="critical">严重</option>
+<option value="warning">警告</option><option value="normal">提示 (normal)</option>
+</select>
+<button class="btn btn-success" onclick="loadAlarms()">刷新</button>
+<span id="alarmSummary" style="margin-left:auto;font-size:13px;color:#666"></span>
+</div>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>触发时间</th><th>设备</th><th>组分</th><th>类型</th><th>等级</th><th>状态</th><th>描述</th><th>操作</th></tr></thead>
+<tbody id="alarmBody"><tr><td colspan="9" style="text-align:center;color:#999">Loading...</td></tr></tbody>
+</table></div>
+</div>
+<div class="tc" id="alarm-rules">
+<div class="toolbar"><button class="btn btn-success" onclick="loadAlarmRules()">刷新规则</button>
+<button class="btn btn-primary" id="ruleCreateBtn" onclick="ruleShowForm()">新建规则</button>
+<span style="margin-left:8px;color:#666">阈值报警规则；超过 high_limit_delta 时由数据链自动开报警</span></div>
+<div id="ruleForm" style="display:none;max-width:560px;margin:0 0 12px 0;padding:12px;border:1px solid #e8e8e8;border-radius:12px;background:#fff">
+<div class="form-group"><label>设备 ID</label><input type="number" id="ruleDeviceId" autocomplete="off"></div>
+<div class="form-group"><label>组分</label><input type="text" id="ruleComponent" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+<div class="form-group"><label>下限（可空）</label><input type="number" step="any" id="ruleLow" autocomplete="off"></div>
+<div class="form-group"><label>上限（可空）</label><input type="number" step="any" id="ruleHigh" autocomplete="off"></div>
+<div class="form-group"><label>等级</label><select id="ruleSeverity" class="da-select"><option value="warning">警告</option><option value="critical">严重</option><option value="normal">提示</option></select></div>
+<button class="btn btn-primary" onclick="ruleCreate()">保存规则</button>
+<button class="btn btn-gray" onclick="ruleHideForm()">取消</button>
+<div id="ruleFormMsg" style="margin-top:8px"></div>
+</div>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>规则/组分</th><th>类型</th><th>上下限</th><th>等级</th><th>启用</th><th>死区/延时/抖动</th></tr></thead>
+<tbody id="alarmRuleBody"><tr><td colspan="7" style="text-align:center;color:#999">Loading...</td></tr></tbody>
+</table></div>
+</div>
+</div>

@@ -1,0 +1,19 @@
+<div class="page" id="page-dev">
+<div class="toolbar">
+<input type="text" id="devSearch" placeholder="Search devices..." style="padding:8px 12px;border:1px solid #d9d9d9;border-radius:6px;width:200px" oninput="filterDevices()">
+<select id="devFilter" style="padding:8px;border:1px solid #d9d9d9;border-radius:6px" onchange="filterDevices()">
+<option value="">All Status</option><option value="online">Online</option><option value="offline">Offline</option><option value="warning">Warning</option><option value="fault">Fault</option>
+</select>
+<button class="btn btn-primary" onclick="openAddDevice()">Add Device</button> <button class="btn btn-gray" onclick="aiOpenSelection()" title="AI device selection / 选型">🤖 选型</button>
+<button class="btn btn-gray" onclick="document.getElementById('devImportInput').click()">批量导入</button>
+<button class="btn btn-link" onclick="downloadTemplate('/devices/import/template')">下载模板</button>
+<input type="file" id="devImportInput" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleTableImport(this,'/devices/import','devImportStatus',null,function(){loadFromDatabase();})">
+<button class="btn btn-gray" onclick="document.getElementById('devTagImportInput').click()">导入TAG</button>
+<button class="btn btn-link" onclick="downloadTemplate('/devices/tags/import/template')">下载TAG模板</button>
+<input type="file" id="devTagImportInput" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleTableImport(this,'/devices/tags/import','devImportStatus',null,function(){loadFromDatabase();})">
+</div>
+<div id="devImportStatus" style="margin-bottom:12px"></div>
+<div class="table-wrap">
+<table id="devTable"><thead><tr><th>ID</th><th>Name</th><th>Model</th><th>Protocol</th><th>Status</th><th>Health</th><th>AI</th></tr></thead><tbody id="devBody"></tbody></table>
+</div>
+</div>

@@ -1,0 +1,239 @@
+<div class="page" id="page-sys">
+<div class="tabs">
+<button class="tab-btn active" onclick="switchSysTab('login',this)" data-i18n="sysTabLogin">Login</button>
+<button class="tab-btn" onclick="switchSysTab('roles',this)" data-i18n="sysTabRoles">Roles</button>
+<button class="tab-btn" onclick="switchSysTab('settings',this)" data-i18n="sysTabSettings">Settings</button>
+<button class="tab-btn" onclick="switchSysTab('users',this)" data-i18n="sysTabUsers">Users</button>
+<button class="tab-btn" onclick="switchSysTab('audit',this)" data-i18n="sysTabAudit">Audit Log</button>
+<button class="tab-btn" onclick="switchSysTab('components',this)" data-i18n="sysTabComponents">Components</button>
+<button class="tab-btn" onclick="switchSysTab('advanced',this)" data-i18n="sysTabAdvanced">Advanced</button>
+<button class="tab-btn" onclick="switchSysTab('selftest',this)" data-i18n="sysTabSelftest">Function Test</button>
+<button class="tab-btn" onclick="switchSysTab('network',this)" data-i18n="sysTabNetwork">Network</button>
+<button class="tab-btn" onclick="switchSysTab('security',this)" data-i18n="sysTabSecurity">Security Check</button>
+<button class="tab-btn" onclick="switchSysTab('password',this)" data-i18n="sysTabPassword">Change Password</button>
+</div>
+<div class="tc active" id="sys-login">
+<div class="login-form">
+<h2>System Login</h2>
+<div id="sessionBanner" class="login-result error" style="display:none;margin:0 0 12px"></div>
+<div id="sessionInfo" style="display:none;text-align:center">
+<p style="margin:0 0 12px"><span data-i18n="signedInAs">Signed in as </span><strong id="sessionUser"></strong></p>
+<button class="btn btn-gray" style="width:100%;margin-bottom:8px" onclick="aimsOpenChangePassword()" data-i18n="pwOpen">Change password</button>
+<details id="changePwdBox" style="margin-top:6px;margin-bottom:8px;text-align:left">
+<summary style="cursor:pointer;font-size:13px;color:#1890ff" data-i18n="changePwdTitle">Change password</summary>
+<div style="margin-top:10px">
+<div class="form-group"><label data-i18n="curPwd">Current password</label><input type="password" id="cpCur" autocomplete="current-password"></div>
+<div class="form-group"><label data-i18n="newPwd">New password</label><input type="password" id="cpNew" autocomplete="new-password"></div>
+<div class="form-group"><label data-i18n="newPwd2">Confirm new password</label><input type="password" id="cpNew2" autocomplete="new-password" onkeydown="if(event.key==='Enter')aimsSubmitChangePassword('cp')"></div>
+<div style="font-size:12px;color:#999;margin-bottom:10px" data-i18n="pwdPolicy">At least 12 characters, with at least 3 of: lowercase, uppercase, digits, symbols. It must not contain your username or be a common password.</div>
+<div id="cpResult" class="login-result" style="display:none"></div>
+<button class="btn btn-primary" style="width:100%" id="cpBtn" onclick="aimsSubmitChangePassword('cp')" data-i18n="changePwdBtn">Change password</button>
+</div>
+</details>
+<button class="btn btn-gray" style="width:100%" onclick="doLogout()" data-i18n="signOut">Sign out</button>
+</div>
+<div id="loginFields">
+<div class="form-group"><label id="loginUserLabel">Username</label><input type="text" id="loginUser" value="admin" placeholder="Enter username" autocomplete="username" autocapitalize="off" spellcheck="false" onkeydown="if(event.key==='Enter')doLogin()"></div>
+<div class="form-group"><label id="loginPassLabel">Password</label>
+<div style="position:relative"><input type="password" id="loginPass" placeholder="Enter password" autocomplete="current-password" style="padding-right:64px" onkeydown="if(event.key==='Enter')doLogin();aimsCapsHint(event)" onkeyup="aimsCapsHint(event)">
+<button type="button" class="btn btn-gray" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);padding:2px 8px;font-size:12px" onclick="aimsTogglePass(this)" id="passToggleBtn" data-i18n="passShow">Show</button></div>
+<div id="capsHint" style="display:none;font-size:12px;color:#c07a00;margin-top:4px" data-i18n="capsLockOn">Caps Lock is on</div></div>
+<button id="loginBtn" class="btn btn-primary" style="width:100%" onclick="doLogin()">Login</button>
+<div id="loginDefaultHint" style="margin-top:10px;font-size:12px;color:#999;text-align:center" data-i18n="loginDefaultHint">First login: see first-login.txt in the install Config folder</div>
+</div>
+<div id="loginResult" class="login-result" style="display:none" role="alert" aria-live="polite"></div>
+</div>
+</div>
+<div class="tc" id="sys-password">
+<div class="login-form">
+<h2 data-i18n="pwTitle">Change Password</h2>
+<div id="pwForcedNote" role="alert" style="display:none;margin:0 0 12px;padding:10px 12px;background:#fffbe6;border:1px solid #ffe58f;border-radius:6px;color:#ad6800;font-size:13px" data-i18n="pwForced">First sign-in with the default account: you must change the password before using the rest of the system.</div>
+<p class="ai-muted" style="margin:0 0 12px" data-i18n="pwRules">At least 12 characters, mixing at least 3 of: lowercase, uppercase, digits, symbols. Must not be a common password or contain your username.</p>
+<div class="form-group"><label data-i18n="pwCurrent">Current password</label><input type="password" id="pwCurrent" autocomplete="current-password" onkeydown="if(event.key==='Enter')doChangePassword()"></div>
+<div class="form-group"><label data-i18n="pwNew">New password</label><input type="password" id="pwNew" autocomplete="new-password" onkeydown="if(event.key==='Enter')doChangePassword()"></div>
+<div class="form-group"><label data-i18n="pwConfirm">Confirm new password</label><input type="password" id="pwConfirm" autocomplete="new-password" onkeydown="if(event.key==='Enter')doChangePassword()"></div>
+<button id="pwBtn" class="btn btn-primary" style="width:100%" onclick="doChangePassword()" data-i18n="pwSubmit">Change password</button>
+<div id="pwResult" class="login-result" style="display:none" role="alert" aria-live="polite"></div>
+</div>
+</div>
+<div class="tc" id="sys-roles">
+<h3 style="margin-bottom:16px">Role Permissions</h3>
+<div id="roleMatrix"><div class="ai-muted">加载中…</div></div>
+<div id="roleAdmin" style="display:none;margin-top:24px;max-width:420px">
+<h3 style="margin-bottom:8px">新建角色</h3>
+<p class="ai-muted" style="margin:0 0 12px">新建的角色初始没有任何权限，建完后去「设置」标签页的权限设置里勾选。角色代号只允许小写字母、数字、下划线。</p>
+<div class="form-group"><label>角色代号</label><input type="text" id="roleCode" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="例如：auditor"></div>
+<div class="form-group"><label>角色名称</label><input type="text" id="roleName" autocomplete="off" placeholder="例如：审计员"></div>
+<div class="form-group"><label>说明（可选）</label><input type="text" id="roleDesc" autocomplete="off"></div>
+<button id="roleCreateBtn" class="btn btn-primary" onclick="doCreateRole()">新建角色</button>
+<div id="roleResult" class="login-result" style="display:none;margin-top:8px" role="alert" aria-live="polite"></div>
+</div>
+<div id="rpPanel" style="display:none;margin-top:24px;max-width:420px">
+<h3 style="margin-bottom:8px" data-i18n="rpTitle">Reset a user's password</h3>
+<p class="ai-muted" style="margin:0 0 12px" data-i18n="rpHint">Super administrators only. Sets a new password for another account and signs that user out everywhere. To change your own password use the Change Password tab.</p>
+<div class="form-group"><label data-i18n="rpUser">User</label><select id="rpUser" style="width:100%;padding:8px;border:1px solid #d9d9d9;border-radius:6px"></select></div>
+<div class="form-group"><label data-i18n="rpNew">New password</label><input type="password" id="rpNew" autocomplete="new-password"></div>
+<div class="form-group"><label data-i18n="rpConfirm">Confirm new password</label><input type="password" id="rpConfirm" autocomplete="new-password" onkeydown="if(event.key==='Enter')doResetUserPassword()"></div>
+<button id="rpBtn" class="btn btn-primary" onclick="doResetUserPassword()" data-i18n="rpSubmit">Reset password</button>
+<div id="rpResult" class="login-result" style="display:none" role="alert" aria-live="polite"></div>
+</div>
+<div id="sysRolePw" style="margin-top:20px;display:none">
+<h3 style="margin-bottom:8px" data-i18n="pwTitle">Change Password</h3>
+<p class="ai-muted" style="margin:0 0 12px" data-i18n="pwRules">At least 12 characters, mixing at least 3 of: lowercase, uppercase, digits, symbols. Must not be a common password or contain your username.</p>
+<div class="form-group"><label data-i18n="pwCurrent">Current password</label><input type="password" id="rolePwCurrent"></div>
+<div class="form-group"><label data-i18n="pwNew">New password</label><input type="password" id="rolePwNew"></div>
+<div class="form-group"><label data-i18n="pwConfirm">Confirm new password</label><input type="password" id="rolePwConfirm"></div>
+<button class="btn btn-primary" id="rolePwBtn" onclick="doRoleChangePassword()" data-i18n="pwSubmit">Change password</button>
+<div id="rolePwResult" class="login-result" style="display:none;margin-top:8px"></div>
+</div>
+</div>
+<div class="tc" id="sys-users">
+<h3 style="margin-bottom:12px">用户管理</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>用户名</th><th>邮箱</th><th>状态</th><th>超级管理员</th><th>操作</th></tr></thead>
+<tbody id="sysUserBody"><tr><td colspan="6" style="text-align:center;color:#999">Loading...</td></tr></tbody>
+</table></div>
+</div>
+<div class="tc" id="sys-audit">
+<h3 style="margin-bottom:12px">审计日志（最近 100 条）</h3>
+<div id="sysAuditNote" style="margin-bottom:12px;color:#666">审计日志保留期加载中…</div>
+<div style="margin-bottom:12px"><button class="btn btn-gray" onclick="sysExportAudit('json')">导出 JSON</button> <button class="btn btn-gray" onclick="sysExportAudit('csv')">导出 CSV</button></div>
+<div class="table-wrap"><table>
+<thead><tr><th>时间</th><th>用户</th><th>动作</th><th>对象</th><th>详情</th></tr></thead>
+<tbody id="sysAuditBody"><tr><td colspan="5" style="text-align:center;color:#999">Loading...</td></tr></tbody>
+</table></div>
+</div>
+<div class="tc" id="sys-advanced">
+<h3 style="margin-bottom:6px" data-i18n="advTitle">Advanced Settings</h3>
+<p class="ai-muted" style="margin:0 0 12px" data-i18n="advHint">Typed settings with ranges and defaults. Only super administrators can change them; every change is audited with old and new values.</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+<input type="text" id="advSearch" placeholder="Search settings / 搜索设置项" oninput="advRender()" style="flex:1;min-width:180px;padding:7px 10px;border:1px solid #d9d9d9;border-radius:6px">
+<label style="font-size:13px"><input type="checkbox" id="advOnlyChanged" onchange="advRender()"> <span data-i18n="advOnlyChanged">Changed only</span></label>
+<button class="btn btn-gray" onclick="advLoad()" data-i18n="advReload">Reload</button>
+</div>
+<div id="advBox"><div class="ai-muted" data-i18n="advLoading">Loading…</div></div>
+<div id="advAdminBar" style="display:none;margin-top:14px;padding-top:12px;border-top:1px solid #eee">
+<span id="advDirty" class="ai-muted" style="margin-right:10px"></span>
+<button class="btn btn-primary" id="advSaveBtn" onclick="advSave()" data-i18n="advSave" disabled>Save changes</button>
+<button class="btn btn-gray" onclick="advDiscard()" data-i18n="advDiscard">Discard</button>
+<button class="btn btn-gray" onclick="advResetAll()" data-i18n="advResetAll">Restore all defaults</button>
+<button class="btn btn-gray" onclick="advExport()" data-i18n="advExport">Export</button>
+<label class="btn btn-gray" style="cursor:pointer"><span data-i18n="advImport">Import</span><input type="file" id="advImportFile" accept=".json,application/json" style="display:none" onchange="advImport(this)"></label>
+</div>
+<div id="advResult" style="margin-top:12px" role="alert" aria-live="polite"></div>
+<div id="advRetention" style="display:none;margin-top:20px">
+<h4 style="margin:0 0 8px" data-i18n="advRetTitle">Data retention preview</h4>
+<p class="ai-muted" style="margin:0 0 8px" data-i18n="advRetHint">Counts rows that would be deleted with the values currently in the form (including unsaved edits). Nothing is deleted until you press Run cleanup now.</p>
+<button class="btn btn-gray" onclick="advRetPreview()" data-i18n="advRetPreview">Preview cleanup</button>
+<button class="btn btn-gray" onclick="advRetRun()" data-i18n="advRetRun">Run cleanup now</button>
+<div id="advRetBox" style="margin-top:10px"></div>
+</div>
+</div>
+<div class="tc" id="sys-selftest">
+<h3 style="margin-bottom:6px" data-i18n="stTitle">Function Test</h3>
+<p class="ai-muted" style="margin:0 0 12px" data-i18n="stHint">Runs in this page. Signs in with the test account (default admin / admin, editable) or your current sign-in. No backend settings. Read-only: apart from the sign-in it only sends GET requests and never changes data.</p>
+<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+<label style="font-size:13px"><span data-i18n="stAcct">Test account</span> <input type="text" id="stUser" value="admin" autocomplete="off" style="width:110px"></label>
+<label style="font-size:13px"><span data-i18n="stPw">Password</span> <input type="password" id="stPw" value="admin" autocomplete="off" style="width:110px"></label>
+<label style="font-size:13px"><input type="checkbox" id="stUseSession"> <span data-i18n="stUseSession">Use current page sign-in instead</span></label>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+<label style="font-size:13px"><input type="checkbox" id="stConn" checked> <span data-i18n="stConn">Connectivity (every page's data API)</span></label>
+<label style="font-size:13px"><input type="checkbox" id="stStab" checked> <span data-i18n="stStab">Stability (concurrent load)</span></label>
+<label style="font-size:13px"><span data-i18n="stConc">Concurrency</span> <input type="number" id="stConcN" value="10" min="1" max="50" style="width:60px"></label>
+<label style="font-size:13px"><span data-i18n="stRounds">Rounds</span> <input type="number" id="stRoundsN" value="3" min="1" max="20" style="width:60px"></label>
+<button class="btn btn-primary" id="stRunBtn" onclick="stRun()" data-i18n="stRun">Run test</button>
+<button class="btn btn-gray" onclick="stStop()" data-i18n="stStop">Stop</button>
+<button class="btn btn-gray" onclick="stExport()" data-i18n="stExport">Export report</button>
+</div>
+<div id="stSummary" style="margin-bottom:10px"></div>
+<div class="table-wrap"><table>
+<thead><tr><th data-i18n="stColCat">Type</th><th data-i18n="stColName">Check</th><th data-i18n="stColRes">Result</th><th data-i18n="stColDetail">Detail</th></tr></thead>
+<tbody id="stBody"><tr><td colspan="4" style="text-align:center;color:#999" data-i18n="stEmpty">Not run yet</td></tr></tbody>
+</table></div>
+</div>
+<div class="tc" id="sys-network">
+<h3 style="margin-bottom:6px" data-i18n="netTitle">Network Configuration</h3>
+<p class="ai-muted" style="margin:0 0 12px" data-i18n="netHint">Written to aims.env and applied after restarting AIMS (tray → Restart service). Super administrators only; every change is audited.</p>
+<div id="netBox"><div class="ai-muted" data-i18n="advLoading">Loading…</div></div>
+<div id="netAdminBar" style="display:none;margin-top:12px">
+<button class="btn btn-primary" onclick="netSave()" data-i18n="netSave">Save</button>
+<button class="btn btn-gray" onclick="netLoad()" data-i18n="advReload">Reload</button>
+</div>
+<div id="netResult" style="margin-top:12px" role="alert" aria-live="polite"></div>
+<hr style="margin:20px 0;border:0;border-top:1px solid #eee">
+<h3 style="margin-bottom:8px" data-i18n="ntTitle">Network Tools</h3>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+<button class="btn btn-primary" onclick="netDiagnose()" data-i18n="ntDiag">One-click diagnosis</button>
+<button class="btn btn-gray" onclick="netGateways()" data-i18n="ntGw">Check all gateways</button>
+<input type="text" id="ntDnsName" placeholder="DNS: github.com" style="width:180px;padding:6px 8px;border:1px solid #d9d9d9;border-radius:6px">
+<button class="btn btn-gray" onclick="netDns()" data-i18n="ntDns">DNS lookup</button>
+<input type="text" id="ntTarget" placeholder="192.168.1.10:502" style="width:180px;padding:6px 8px;border:1px solid #d9d9d9;border-radius:6px">
+<button class="btn btn-gray" onclick="netDiagnose(true)" data-i18n="ntTarget">Test target</button>
+</div>
+<div id="ntOut"></div>
+</div>
+<div class="tc" id="sys-security">
+<h3 style="margin-bottom:6px" data-i18n="secTitle">Security Check</h3>
+<p class="ai-muted" style="margin:0 0 12px" data-i18n="secHint">Checks this installation from the inside: configuration, accounts, sign-in protection, network, files, external interfaces. Read-only, takes a few seconds. Super administrators only.</p>
+<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+<button class="btn btn-primary" id="secRunBtn" onclick="secRun()" data-i18n="secRun">Run security check</button>
+<label style="font-size:13px"><input type="checkbox" id="secOnlyIssues" onchange="secRender()"> <span data-i18n="secOnlyIssues">Issues only</span></label>
+<button class="btn btn-gray" onclick="secExport()" data-i18n="stExport">Export report</button>
+</div>
+<div id="secSummary"></div>
+<div id="secBox"></div>
+</div>
+<div class="tc" id="sys-components">
+<h3 style="margin-bottom:12px">后台组件（真实采集，不支持项如实显示）</h3>
+<div id="sysCompBox"><div class="ai-muted">加载中…</div></div>
+</div>
+<div class="tc" id="sys-settings">
+<h3 style="margin-bottom:16px" data-i18n="sysSettingsTitle">System Settings</h3>
+<div class="form-group"><label data-i18n="apiEndpointLabel">API Endpoint</label><input type="text" id="apiEndpoint" value=""></div>
+<div class="form-group"><label data-i18n="refreshIntervalLabel">Auto Refresh Interval (seconds)</label><input type="number" id="refreshInterval" value="60"></div>
+<button class="btn btn-primary" onclick="saveSettings()" data-i18n="saveSettingsBtn">Save Settings</button>
+<div id="saveResult" style="margin-top:12px"></div>
+<hr style="margin:24px 0;border:0;border-top:1px solid #eee">
+<h3 style="margin-bottom:12px" data-i18n="acctTitle">Login account &amp; password</h3>
+<div id="acctMine" style="font-size:13px;color:#444;line-height:1.9;margin-bottom:10px"></div>
+<button class="btn btn-gray" style="margin-bottom:16px" onclick="aimsOpenChangePassword()" data-i18n="pwOpen">Change password</button>
+<div id="myProfile" style="display:none;max-width:420px;margin-bottom:16px">
+<h4 style="margin:8px 0">我的资料</h4>
+<div class="form-group"><label data-i18n="acctFull">姓名（可选）</label><input type="text" id="myFull" autocomplete="off"></div>
+<div class="form-group"><label>Email</label><input type="text" id="myEmail" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+<button class="btn btn-primary" onclick="doSaveMyProfile()">保存资料</button>
+<div id="myProfileResult" class="login-result" style="display:none;margin-top:8px" role="alert" aria-live="polite"></div>
+</div>
+<div id="acctNotAdmin" class="ai-muted" style="display:none" data-i18n="acctAdminOnly">Only a super administrator can add accounts and change permissions.</div>
+<div id="acctAdmin" style="display:none">
+<h4 style="margin:8px 0" data-i18n="acctNewTitle">Add a login account</h4>
+<div style="max-width:420px">
+<div class="form-group"><label data-i18n="acctUser">Username</label><input type="text" id="acctUser" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+<div class="form-group"><label data-i18n="acctPass">Password</label><input type="password" id="acctPass" autocomplete="new-password"></div>
+<div class="form-group"><label data-i18n="acctFull">Display name (optional)</label><input type="text" id="acctFull" autocomplete="off"></div>
+<div class="form-group"><label data-i18n="acctRole">Role</label><select id="acctRole" style="width:100%;padding:8px;border:1px solid #d9d9d9;border-radius:6px"></select></div>
+<label style="display:block;margin-bottom:10px;font-size:13px"><input type="checkbox" id="acctSuper"> <span data-i18n="acctSuper">Super administrator (all permissions)</span></label>
+<button id="acctCreateBtn" class="btn btn-primary" onclick="doCreateAccount()" data-i18n="acctCreate">Create account</button>
+<div id="acctResult" class="login-result" style="display:none;margin-top:8px" role="alert" aria-live="polite"></div>
+</div>
+<h4 style="margin:20px 0 8px" data-i18n="acctListTitle">Accounts</h4>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th data-i18n="acctUser">Username</th><th data-i18n="acctRole">Role</th><th>状态</th><th>操作</th></tr></thead>
+<tbody id="acctBody"><tr><td colspan="5" style="text-align:center;color:#999">Loading...</td></tr></tbody>
+</table></div>
+</div>
+<hr style="margin:24px 0;border:0;border-top:1px solid #eee">
+<h3 style="margin-bottom:12px" data-i18n="permTitle">Permission settings</h3>
+<div id="permAdmin" style="display:none">
+<div class="form-group" style="max-width:320px"><label data-i18n="acctRole">Role</label><select id="permRole" onchange="permRender()" style="width:100%;padding:8px;border:1px solid #d9d9d9;border-radius:6px"></select></div>
+<div id="permGrid"></div>
+<button id="permSaveBtn" class="btn btn-primary" style="margin-top:12px" onclick="permSave()" data-i18n="permSave">Save permissions</button>
+<div id="permResult" class="login-result" style="display:none;margin-top:8px" role="alert" aria-live="polite"></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</body>

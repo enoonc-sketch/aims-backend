@@ -1,0 +1,68 @@
+<div class="page" id="page-tpl">
+<div class="tabs">
+<button class="tab-btn active" onclick="tplSwitchTab('list',this)">模板列表</button>
+<button class="tab-btn" onclick="tplSwitchTab('import',this)">导入模板</button>
+<button class="tab-btn" onclick="tplSwitchTab('logs',this)">导入记录</button>
+</div>
+
+<div class="tc active" id="tpl-list">
+  <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center">
+    <input type="text" id="tplSearch" placeholder="搜索模板名称/描述…" style="flex:1;min-width:180px;padding:9px;border:1px solid #d9d9d9;border-radius:6px" oninput="tplLoad()">
+    <button class="btn btn-primary" onclick="tplShowCreate()">＋ 新建模板</button>
+    <button class="btn btn-success" onclick="tplSwitchTab('import',document.querySelectorAll('#page-tpl .tab-btn')[1])">导入模板</button>
+    <button class="btn btn-gray" onclick="tplExportAllCustom()">导出全部自定义模板</button>
+    <select id="tplSourceFilter" style="padding:9px;border:1px solid #d9d9d9;border-radius:6px" onchange="tplLoad()">
+      <option value="">全部来源</option>
+      <option value="system">系统模板</option>
+      <option value="custom">我的模板</option>
+      <option value="imported">已导入模板</option>
+    </select>
+  </div>
+  <div style="display:flex;gap:16px">
+    <div id="tplCategories" style="width:170px;flex-shrink:0"></div>
+    <div style="flex:1">
+      <div id="tplCards" class="card-grid"></div>
+      <div id="tplDetail" style="display:none;margin-top:20px;padding:16px;background:#f9f9f9;border-radius:8px"></div>
+    </div>
+  </div>
+</div>
+
+<div class="tc" id="tpl-import">
+  <div class="upload-zone" onclick="document.getElementById('tplFileInput').click()" style="margin-bottom:16px">
+    <div style="font-size:48px;margin-bottom:12px">📦</div>
+    <div style="font-size:16px;color:#333;margin-bottom:8px">点击选择模板文件（可多选）</div>
+    <div style="font-size:12px;color:#999">支持 .aimstpl 模板包，以及内含多个 .aimstpl 的批量 ZIP。导入前自动预览与安全检查。</div>
+    <input type="file" id="tplFileInput" style="display:none" multiple accept=".aimstpl,.zip" onchange="tplImportPreview(this)">
+  </div>
+  <div id="tplPreview"></div>
+</div>
+
+<div class="tc" id="tpl-logs">
+  <button class="btn btn-gray" style="margin-bottom:12px" onclick="tplLoadLogs()">刷新</button>
+  <div id="tplLogList"></div>
+</div>
+
+<!-- 新建/编辑模板 -->
+<div id="tplEditor" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:1000;overflow:auto">
+  <div style="background:#fff;max-width:720px;margin:40px auto;padding:24px;border-radius:10px">
+    <h3 id="tplEditorTitle" style="margin-top:0">新建模板</h3>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="form-group"><label>模板名称 *</label><input type="text" id="tplName" style="width:100%;padding:8px;border:1px solid #d9d9d9;border-radius:6px"></div>
+      <div class="form-group"><label>分类 *</label><select id="tplCategory" style="width:100%;padding:8px;border:1px solid #d9d9d9;border-radius:6px"></select></div>
+      <div class="form-group"><label>作者</label><input type="text" id="tplAuthor" style="width:100%;padding:8px;border:1px solid #d9d9d9;border-radius:6px"></div>
+      <div class="form-group"><label>标签（逗号分隔）</label><input type="text" id="tplTags" style="width:100%;padding:8px;border:1px solid #d9d9d9;border-radius:6px"></div>
+    </div>
+    <div class="form-group"><label>描述</label><textarea id="tplDesc" rows="2" style="width:100%;padding:8px;border:1px solid #d9d9d9;border-radius:6px"></textarea></div>
+    <div class="form-group"><label>模板正文（JSON，template.json 内容）*</label>
+      <textarea id="tplContent" rows="12" style="width:100%;padding:8px;border:1px solid #d9d9d9;border-radius:6px;font-family:monospace;font-size:12px">{}</textarea>
+      <div style="font-size:12px;color:#999;margin-top:4px">设备类用 devices:[{device_code,name,components:[…]}]，报警类用 alarm_rules:[…]，保存即生成新版本，旧版本可在版本列表回退。</div>
+    </div>
+    <div class="form-group"><label>变更说明</label><input type="text" id="tplChangelog" style="width:100%;padding:8px;border:1px solid #d9d9d9;border-radius:6px"></div>
+    <div style="text-align:right;margin-top:12px">
+      <button class="btn btn-gray" onclick="tplHideEditor()">取消</button>
+      <button class="btn btn-primary" onclick="tplSave()">保存</button>
+    </div>
+  </div>
+</div>
+</div>
+
