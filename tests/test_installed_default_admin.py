@@ -1,10 +1,13 @@
-"""安装版默认账号：admin / admin123（与桌面独立版空库启动一致）。
+"""安装版首个管理员：H-01 随机一次性口令（无公开默认口令）。
 
-以前安装包在安装时生成 16 位随机管理员密码；现在全新安装默认 admin/admin123，用户装完
-直接登录，登录后在「系统设置 → 修改密码」里改。生产环境仍然拒绝默认账号。
+安全报告 H-01 落地后，全新安装不再有 admin/admin123 这类公开默认口令：安装器不注入
+BOOTSTRAP_ADMIN_*，应用在空库首次启动时生成 16 位随机口令建首个管理员，口令写进
+first-login.txt（桌面独立版在数据库旁的 Config/ 下），运维从文件读口令登录，且首次
+登录强制改密。生产环境仍然拒绝内置账号。
 
 这里不启动真实 PostgreSQL（那属于 Windows 安装验收），而是把安装器真正会写出来的
-aims.env 内容喂给应用的配置与首次建账号逻辑，验证“装完能用 admin/admin123 登录”这条链。
+aims.env 内容喂给应用的配置与首次建账号逻辑，验证“admin123 登录失败、first-login.txt
+里的随机口令可登录且强制改密”这条链。
 """
 from __future__ import annotations
 
@@ -80,31 +83,47 @@ def test_legacy_random_secret_on_upgrade_keeps_bootstrap_behaviour(layout: Layou
 
 
 # --------------------------------------------------------------------------- 装完能登录
-def test_installed_default_admin_can_log_in_with_admin_admin(anon_client, db_session, layout, monkeypatch):
+def test_installed_admin_random_first_login_password(anon_client, db_session, layout, monkeypatch):
     env = _installer_env(layout)
     _apply_to_global_settings(monkeypatch, env)
     monkeypatch.setattr(init_mod, "BOOTSTRAP_ADMIN_CREATED", False)
 
     init_mod._seed_roles(db_session)
-    init_mod._bootstrap_admin(db_session)
+    password = init_mod._bootstrap_admin(db_session)
 
+    # H-01：全新安装的首个管理员是随机一次性口令，不再有公开默认口令
+    assert password and password != "admin123" and len(password) == 16
     assert provision._bootstrap_admin_created() is True      # provision 据此写 first-login.txt
     u = db_session.scalar(select(User).where(User.username == "admin"))
-    assert u and u.is_superuser and u.is_active
-    r = anon_client.post("/api/v1/auth/login", json={"username": "admin", "password": "admin123"})
+    assert u and u.is_superuser and u.is_active and u.must_change_password
+
+    # 随机口令写进 first-login.txt，运维从文件读口令登录
+    path = conf.write_first_login_credentials(layout, username="admin", password=password, api_port=8000)
+    assert f"初始密码：{password}" in path.read_text(encoding="utf-8")
+
+    # 旧公开默认口令 admin123 登录必须失败
+    bad = anon_client.post("/api/v1/auth/login", json={"username": "admin", "password": "admin123"})
+    assert bad.status_code == 401
+
+    # 随机口令可登录，且首次登录强制改密
+    r = anon_client.post("/api/v1/auth/login", json={"username": "admin", "password": password})
     assert r.status_code == 200 and r.json()["access_token"]
+    assert r.json()["must_change_password"] is True
 
 
-def test_custom_admin_username_with_default_password(anon_client, db_session, layout, monkeypatch):
+def test_custom_admin_username_random_first_login_password(anon_client, db_session, layout, monkeypatch):
     env = _installer_env(layout, admin_username="ops")
     assert env["DEV_ADMIN_USERNAME"] == "ops"
     _apply_to_global_settings(monkeypatch, env)
     monkeypatch.setattr(init_mod, "BOOTSTRAP_ADMIN_CREATED", False)
     init_mod._seed_roles(db_session)
-    init_mod._bootstrap_admin(db_session)
+    password = init_mod._bootstrap_admin(db_session)
+    assert password and password != "admin123"
     assert [u.username for u in db_session.scalars(select(User)).all()] == ["ops"]
-    r = anon_client.post("/api/v1/auth/login", json={"username": "ops", "password": "admin123"})
-    assert r.status_code == 200
+    bad = anon_client.post("/api/v1/auth/login", json={"username": "ops", "password": "admin123"})
+    assert bad.status_code == 401
+    r = anon_client.post("/api/v1/auth/login", json={"username": "ops", "password": password})
+    assert r.status_code == 200 and r.json()["must_change_password"] is True
 
 
 def test_provision_flag_is_read_live_not_copied_at_import(db_session, monkeypatch):

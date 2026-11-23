@@ -47,9 +47,13 @@ def _mk_device(client, code="REG-001"):
     return r.json()["id"]
 
 
+_GW_KEYS = {}  # gateway_code -> 明文采集密钥（H-03，建网关时领取）
+
+
 def _mk_gateway(client, code="GW-REG"):
     r = client.post("/api/v1/gateways", json={"gateway_code": code, "name": "reg gw"})
     assert r.status_code in (200, 201), r.text
+    _GW_KEYS[code] = r.json()["ingest_key"]
     return code
 
 
@@ -91,6 +95,7 @@ def test_ingest_after_binding_reaches_measurements(prod_client):
     r = prod_client.post(
         "/api/v1/communication/ingest",
         json={"gateway_code": gw, "points": [{"tag_address": "30001", "value": 3.5}, {"tag_address": "nope", "value": 1}]},
+        headers={"X-Gateway-Key": _GW_KEYS[gw]},
     )
     assert r.status_code in (200, 201, 202), r.text
     body = r.json()

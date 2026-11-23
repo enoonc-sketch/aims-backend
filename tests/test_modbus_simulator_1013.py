@@ -138,7 +138,8 @@ def test_simulator_to_ingest_to_measurements_chain(client, db_session, sim_facto
     assert _read_registers(sim, 0, 1) == [1234]
     payload = sim.build_ingest_payload("GW-SIM-01")
 
-    resp = client.post("/api/v1/communication/ingest", json=payload)
+    resp = client.post("/api/v1/communication/ingest", json=payload,
+                       headers={"X-Gateway-Key": gw["ingest_key"]})  # H-03 建网关时领取
     assert resp.status_code == 200, resp.text
     assert resp.json()["accepted"] == 1
 

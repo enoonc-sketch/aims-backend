@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import socket
 import sys
 import threading
@@ -246,11 +247,17 @@ class ModbusSimulator:
 # --------------------------------------------------------------------------- #
 # AIMS ingest（urllib，只用标准库）
 # --------------------------------------------------------------------------- #
-def _post_json(url: str, payload: dict, token: str | None = None, timeout: float = 10) -> tuple[int, str]:
+def _post_json(url: str, payload: dict, token: str | None = None, timeout: float = 10,
+               gateway_key: str | None = None) -> tuple[int, str]:
+    headers = {"Content-Type": "application/json"}
+    if gateway_key:
+        headers["X-Gateway-Key"] = gateway_key  # H-03：ingest 只认网关密钥
+    elif token:
+        headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})},
+        headers=headers,
         method="POST",
     )
     try:
@@ -275,17 +282,21 @@ def login(base_url: str, username: str, password: str, timeout: float = 10) -> s
     return token
 
 
-def post_ingest(base_url: str, payload: dict, token: str | None = None, timeout: float = 10) -> tuple[int, str]:
-    """把 ingest 载荷 POST 到 {base_url}/api/v1/communication/ingest，返回 (HTTP 状态, 响应体)。"""
-    return _post_json(base_url.rstrip("/") + "/api/v1/communication/ingest", payload, token=token, timeout=timeout)
+def post_ingest(base_url: str, payload: dict, token: str | None = None, timeout: float = 10,
+                gateway_key: str | None = None) -> tuple[int, str]:
+    """把 ingest 载荷 POST 到 {base_url}/api/v1/communication/ingest，返回 (HTTP 状态, 响应体)。
+
+    H-03 后 ingest 只认网关密钥（X-Gateway-Key）；token 参数仅为兼容旧调用保留。"""
+    return _post_json(base_url.rstrip("/") + "/api/v1/communication/ingest", payload,
+                      token=token, timeout=timeout, gateway_key=gateway_key)
 
 
 def ingest_once(
     sim: ModbusSimulator, base_url: str, token: str | None, gateway_code: str,
-    mapping: dict[int, str] | None = None,
+    mapping: dict[int, str] | None = None, gateway_key: str | None = None,
 ) -> tuple[int, str]:
     payload = sim.build_ingest_payload(gateway_code, mapping)
-    status, body = post_ingest(base_url, payload, token=token)
+    status, body = post_ingest(base_url, payload, token=token, gateway_key=gateway_key)
     _log(f"ingest -> {base_url}：{payload} => HTTP {status} {body[:200]}")
     return status, body
 
@@ -310,6 +321,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--username", default="admin", help="AIMS 登录用户名（--token 优先）")
     parser.add_argument("--password", default="", help="AIMS 登录口令（不填则用 --token，或无鉴权直推）")
     parser.add_argument("--token", default="", help="AIMS access_token（优先于用户名口令登录）")
+    parser.add_argument("--gateway-key-env", default="AIMS_GATEWAY_KEY",
+                        help="存放网关采集密钥的环境变量名（H-03；设置了就走 X-Gateway-Key，不再登录）")
     args = parser.parse_args(argv)
 
     try:
@@ -326,7 +339,8 @@ def main(argv: list[str] | None = None) -> int:
     sim = ModbusSimulator(host=args.host, port=args.port, registers=registers, drift=drift)
 
     token = args.token or None
-    if args.ingest and not token and args.password:
+    gateway_key = os.environ.get(args.gateway_key_env) or None
+    if args.ingest and not token and not gateway_key and args.password:
         try:
             token = login(args.base_url, args.username, args.password)
             _log("已登录 AIMS，拿到 access_token")
@@ -338,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.ingest:
             print("提示：--once 不带 --ingest 时无事可做；请加 --ingest", file=sys.stderr)
             return 2
-        status, _ = ingest_once(sim, args.base_url, token, args.gateway, mapping)
+        status, _ = ingest_once(sim, args.base_url, token, args.gateway, mapping, gateway_key=gateway_key)
         return 0 if status == 200 else 1
 
     sim.start()
@@ -346,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
         started = time.time()
         while True:
             if args.ingest:
-                ingest_once(sim, args.base_url, token, args.gateway, mapping)
+                ingest_once(sim, args.base_url, token, args.gateway, mapping, gateway_key=gateway_key)
                 if args.duration and time.time() - started >= args.duration:
                     break
                 time.sleep(args.interval)

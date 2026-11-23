@@ -79,6 +79,7 @@ class Forwarder:
         gateway_code: str,
         queue_path: str = "edge_queue.db",
         *,
+        gateway_key: Optional[str] = None,  # H-03 网关采集密钥；给了就走 X-Gateway-Key，不再登录
         batch_size: int = 1000,          # 服务端单次上限 5000；1000 一批在慢链路上更稳
         timeout: float = 15.0,
         base_delay: float = 2.0,
@@ -87,6 +88,7 @@ class Forwarder:
     ):
         self.base_url = base_url.rstrip("/")
         self.username, self.password, self.gateway_code = username, password, gateway_code
+        self.gateway_key = gateway_key
         self.batch_size = max(1, min(int(batch_size), 5000))
         self.timeout, self.base_delay, self.max_delay = timeout, base_delay, max_delay
         self.max_queue_rows = int(max_queue_rows)
@@ -149,7 +151,9 @@ class Forwarder:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.base_url + path, data=data, method=method)
         req.add_header("Content-Type", "application/json")
-        if auth and self._token:
+        if auth and self.gateway_key:
+            req.add_header("X-Gateway-Key", self.gateway_key)  # H-03：ingest 只认网关密钥
+        elif auth and self._token:
             req.add_header("Authorization", "Bearer " + self._token)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
@@ -185,13 +189,18 @@ class Forwarder:
                 for r in rows
             ],
         }
-        if self._token is None:
-            self._login()
-        status, headers, text = self._request("POST", "/api/v1/communication/ingest", body)
-        if status == 401:                                         # 令牌过期：重登一次再发
-            self._token = None
-            self._login()
+        if self.gateway_key:
             status, headers, text = self._request("POST", "/api/v1/communication/ingest", body)
+            if status == 401:                                     # 密钥不对/被轮换：重登也没用，停下来
+                raise AuthError("gateway key rejected (401) — check/rotate the gateway ingest key, data kept")
+        else:
+            if self._token is None:
+                self._login()
+            status, headers, text = self._request("POST", "/api/v1/communication/ingest", body)
+            if status == 401:                                     # 令牌过期：重登一次再发
+                self._token = None
+                self._login()
+                status, headers, text = self._request("POST", "/api/v1/communication/ingest", body)
         if status == 200:
             self._fails = 0
             return 200
@@ -280,8 +289,10 @@ def _main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="AIMS edge store-and-forward client")
     ap.add_argument("--base-url", required=True)
     ap.add_argument("--gateway", required=True, help="gateway_code")
-    ap.add_argument("--user", required=True)
+    ap.add_argument("--user", default="", help="登录用户名（给了网关密钥时可不填）")
     ap.add_argument("--password-env", default="AIMS_PASSWORD", help="存放密码的环境变量名（不要把密码写在命令行里）")
+    ap.add_argument("--gateway-key-env", default="AIMS_GATEWAY_KEY",
+                    help="存放网关采集密钥的环境变量名（H-03；设置了就走 X-Gateway-Key，不再登录）")
     ap.add_argument("--queue", default="edge_queue.db")
     ap.add_argument("--batch-size", type=int, default=1000)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -291,10 +302,14 @@ def _main(argv=None) -> int:
     r = sub.add_parser("run")
     r.add_argument("--interval", type=float, default=5.0)
     args = ap.parse_args(argv)
+    gw_key = os.environ.get(args.gateway_key_env) or None
     pw = os.environ.get(args.password_env)
-    if pw is None:
-        ap.error(f"环境变量 {args.password_env} 未设置")
-    f = Forwarder(args.base_url, args.user, pw, args.gateway, args.queue, batch_size=args.batch_size)
+    if pw is None and not gw_key:
+        ap.error(f"环境变量 {args.password_env} 未设置（或设置 {args.gateway_key_env} 走网关密钥）")
+    if not gw_key and not args.user:
+        ap.error("未设置网关密钥时必须给 --user 登录")
+    f = Forwarder(args.base_url, args.user, pw or "", args.gateway, args.queue,
+                  batch_size=args.batch_size, gateway_key=gw_key)
     if args.cmd == "enqueue":
         n = f.enqueue(json.loads(line) for line in sys.stdin if line.strip())
         print(json.dumps({"enqueued": n}))

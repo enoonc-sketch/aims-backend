@@ -16,7 +16,16 @@ from app.core import config as config_mod
 from app.core import security
 from app.core.config import Settings, settings
 from app.db import init_db as init_mod
-from app.models.system import AuditLog, LoginFailure, RefreshToken, User
+from app.models.system import AuditLog, LoginFailure, RefreshToken, Role, User, UserRole
+
+
+def _grant_engineer(db, user):
+    """阶段 A 后写接口需要权限码：授 engineer 角色（种子含 device.write 等）。"""
+    init_mod._seed_roles(db)
+    init_mod._seed_permissions(db)
+    role = db.query(Role).filter(Role.code == "engineer").one()
+    db.add(UserRole(user_id=user.id, role_id=role.id))
+    db.commit()
 
 GOOD_PW = "Correct-Horse-Battery-9"
 GOOD_KEY = "k" * 8 + "Xy7-" * 8  # 40 chars, not a placeholder
@@ -303,10 +312,13 @@ def test_dev_admin_created_on_empty_db_and_can_log_in(db_session, monkeypatch):
     monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_USERNAME", "")
     monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_PASSWORD", "")
     init_mod._seed_roles(db_session)
-    init_mod._bootstrap_admin(db_session)
+    pw = init_mod._bootstrap_admin(db_session)
     u = db_session.scalar(select(User).where(User.username == "admin"))
     assert u and u.is_superuser and u.is_active
-    assert security.verify_password("admin123", u.hashed_password)     # 默认 admin / admin123
+    # H-01：全新安装是随机一次性口令（_bootstrap_admin 返回，写 first-login.txt），
+    # 不再是公开的 admin/admin123
+    assert pw and security.verify_password(pw, u.hashed_password)
+    assert not security.verify_password("admin123", u.hashed_password)
     assert not security.verify_password("admin", u.hashed_password)
     init_mod._bootstrap_admin(db_session)                 # idempotent
     assert len(db_session.scalars(select(User)).all()) == 1
@@ -545,6 +557,7 @@ def test_login_events_audited_without_secrets(anon_client, db_session):
 
 def test_every_mutating_call_is_audited_with_actor(anon_client, db_session):
     u = _user(db_session)
+    _grant_engineer(db_session, u)  # 阶段 A：POST /devices 需要 device.write
     tok = _login(anon_client).json()["access_token"]
     h = {"Authorization": f"Bearer {tok}"}
     r = anon_client.post("/api/v1/devices", headers=h, json={"device_code": "AUD-1", "name": "x", "protocol": "Modbus TCP"})
@@ -654,7 +667,7 @@ def test_all_upload_endpoints_use_the_guard(client):
 
 
 def test_upload_is_audited_with_hash_and_sanitised_name(anon_client, db_session):
-    _user(db_session)
+    _grant_engineer(db_session, _user(db_session))  # 阶段 A：POST /devices/import 需要 device.write
     tok = _login(anon_client).json()["access_token"]
     r = anon_client.post("/api/v1/devices/import", headers={"Authorization": f"Bearer {tok}"},
                          files={"file": ("../../etc/<b>x</b>.csv", io.BytesIO(b"device_code,name\nAUD-UP,n\n"), "text/csv")})
@@ -665,7 +678,7 @@ def test_upload_is_audited_with_hash_and_sanitised_name(anon_client, db_session)
 
 
 def test_rejected_upload_is_audited(anon_client, db_session):
-    _user(db_session)
+    _grant_engineer(db_session, _user(db_session))  # 阶段 A：POST /devices/import 需要 device.write
     tok = _login(anon_client).json()["access_token"]
     anon_client.post("/api/v1/devices/import", headers={"Authorization": f"Bearer {tok}"},
                      files={"file": ("x.exe", io.BytesIO(b"MZ"), "application/octet-stream")})

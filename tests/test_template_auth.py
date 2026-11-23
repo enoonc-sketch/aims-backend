@@ -15,7 +15,17 @@ import jwt as pyjwt
 
 from app.core.config import get_settings
 from app.core.security import hash_password
-from app.models.system import User
+from app.db import init_db as init_mod
+from app.models.system import Role, User, UserRole
+
+
+def _grant_engineer(db_session, user):
+    """阶段 A 后模板写接口需要 template.write：授 engineer 角色（所有权检查仍在 handler 内）。"""
+    init_mod._seed_roles(db_session)
+    init_mod._seed_permissions(db_session)
+    role = db_session.query(Role).filter(Role.code == "engineer").one()
+    db_session.add(UserRole(user_id=user.id, role_id=role.id))
+    db_session.flush()
 
 
 def _make_user(db_session, *, username, password="s3cret-pw-A1!", is_superuser=False):
@@ -85,8 +95,11 @@ def test_logged_in_user_sees_seeded_builtin_templates(anon_client, db_session):
 # ------------------------------------------------------- 所有权与越权防护
 def test_non_owner_cannot_modify_or_delete_custom_template(anon_client, db_session):
     owner, owner_pw = _make_user(db_session, username="tpl-owner", password="Owner-pw-1!")
-    _make_user(db_session, username="tpl-other", password="Other-pw-1!")
+    other, _ = _make_user(db_session, username="tpl-other", password="Other-pw-1!")
     _make_user(db_session, username="tpl-admin", password="Admin-pw-1!", is_superuser=True)
+    # 阶段 A：两人都有 template.write，所有权检查仍须把非创建者拦在 403
+    _grant_engineer(db_session, owner)
+    _grant_engineer(db_session, other)
     db_session.commit()
     owner_token = _login(anon_client, "tpl-owner", owner_pw)
     other_token = _login(anon_client, "tpl-other", "Other-pw-1!")
@@ -157,7 +170,10 @@ def test_system_template_isolation(anon_client, db_session):
 # ------------------------------------------------------- 既有功能不受影响
 def test_export_and_duplicate_work_for_any_authenticated_user(anon_client, db_session):
     owner, owner_pw = _make_user(db_session, username="tpl-owner2", password="Owner2-pw-1!")
-    _make_user(db_session, username="tpl-reader2", password="Reader2-pw-1!")
+    reader, _ = _make_user(db_session, username="tpl-reader2", password="Reader2-pw-1!")
+    # 阶段 A：建模板/复制需要 template.write（导出仍为读类操作，不挂码）
+    _grant_engineer(db_session, owner)
+    _grant_engineer(db_session, reader)
     db_session.commit()
     owner_token = _login(anon_client, "tpl-owner2", owner_pw)
     reader_token = _login(anon_client, "tpl-reader2", "Reader2-pw-1!")
