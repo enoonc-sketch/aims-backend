@@ -11,12 +11,26 @@ from sqlalchemy import select
 
 API = "/api/v1"
 GW = "GW-BF"
+_GW_KEY = {}  # id(client) -> 明文采集密钥（H-03：建网关/轮换时只返回一次；
+# 按 client 对象缓存，每个测试是新库新 client，不会串到上一个测试的密钥）
+
+
+def _gateway_key(c):
+    """建网关时领取一次性密钥；网关已存在（同库复用）则轮换一把新的。"""
+    if id(c) in _GW_KEY:
+        return _GW_KEY[id(c)]
+    r = c.post(f"{API}/gateways", json={"gateway_code": GW, "name": "bf gw"})
+    if r.status_code in (200, 201):
+        _GW_KEY[id(c)] = r.json()["ingest_key"]
+    else:
+        gid = [g for g in c.get(f"{API}/gateways").json() if g["gateway_code"] == GW][0]["id"]
+        _GW_KEY[id(c)] = c.post(f"{API}/gateways/{gid}/rotate-ingest-key").json()["ingest_key"]
+    return _GW_KEY[id(c)]
 
 
 def _setup(c, code="BF-1", addr="40001", comp="CO2", high=5.0, rule=True):
     did = c.post(f"{API}/devices", json={"device_code": code, "name": code}).json()["id"]
-    if GW not in [g["gateway_code"] for g in c.get(f"{API}/gateways").json()]:
-        assert c.post(f"{API}/gateways", json={"gateway_code": GW, "name": "bf gw"}).status_code in (200, 201)
+    _gateway_key(c)
     assert c.post(f"{API}/devices/{did}/components", json={
         "component_name": comp, "gateway_code": GW, "tag_address": addr}).status_code == 201
     if rule:
@@ -31,7 +45,8 @@ def _ingest(c, addr, values, start, backfill=None, step=timedelta(minutes=1)):
     body = {"gateway_code": GW, "points": pts}
     if backfill is not None:
         body["backfill"] = backfill
-    r = c.post(f"{API}/communication/ingest", json=body)
+    r = c.post(f"{API}/communication/ingest", json=body,
+               headers={"X-Gateway-Key": _gateway_key(c)})
     assert r.status_code == 200, r.text
     return r.json()
 

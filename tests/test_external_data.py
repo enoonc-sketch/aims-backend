@@ -159,9 +159,17 @@ def test_refresh_without_browser_fails_cleanly_and_is_logged(client, monkeypatch
 
 
 def test_frontend_serves_data_management_page(client):
+    # 阶段 D 双挂载感知（第四期修复）：frontend/dist/index.html 存在时 /ui 按设计
+    # 优先服务 Vue 构建产物（SPA 入口），不存在时才回退旧单文件 frontend.html。
+    # 只改断言口径，不改服务行为。
+    from app.main import _vue_index_path
+
     r = client.get("/ui")
     assert r.status_code == 200
-    assert 'id="page-ext"' in r.text and "showPage('ext'" in r.text
+    if _vue_index_path() is not None:
+        assert '<div id="app">' in r.text and "/ui/assets/" in r.text
+    else:
+        assert 'id="page-ext"' in r.text and "showPage('ext'" in r.text
 
 
 class _FakeSession:

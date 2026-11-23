@@ -27,6 +27,7 @@ class FakeAims:
         self.reject_value = None            # 批里含这个值 -> 422
         self.logins = 0
         self.valid_token = None
+        self.gateway_key = "gw-secret-key"  # H-03 网关采集密钥
         self.received = []                  # [(time, addr, value)]
         self.batches = 0
         outer = self
@@ -53,7 +54,9 @@ class FakeAims:
                     outer.logins += 1
                     outer.valid_token = f"tok-{outer.logins}"
                     return self._send(200, {"access_token": outer.valid_token})
-                if self.headers.get("Authorization") != f"Bearer {outer.valid_token}":
+                if self.headers.get("X-Gateway-Key") == outer.gateway_key:
+                    pass  # H-03：网关密钥直接放行，不需要登录令牌
+                elif self.headers.get("Authorization") != f"Bearer {outer.valid_token}":
                     return self._send(401, {"detail": "Not authenticated"})
                 if outer.mode in ("403", "404"):
                     return self._send(int(outer.mode), {"detail": "PASSWORD_CHANGE_REQUIRED" if outer.mode == "403" else "Gateway not found"})
@@ -211,3 +214,23 @@ def test_cli_status(tmp_path, monkeypatch, capsys, server):
     assert json.loads(capsys.readouterr().out)["enqueued"] == 1
     assert ef._main(base + ["status"]) == 0
     assert json.loads(capsys.readouterr().out)["queued"] == 1
+
+
+def test_gateway_key_mode_never_logs_in(tmp_path, server):
+    """H-03：给了网关密钥就走 X-Gateway-Key，全程不登录、数据照常送达。"""
+    f = ef.Forwarder(server.url, "", "", "GW-X", str(tmp_path / "q.db"),
+                     base_delay=2.0, gateway_key=server.gateway_key)
+    f.enqueue(_pts(10))
+    r = f.flush()
+    assert r["sent"] == 10 and r["remaining"] == 0
+    assert server.logins == 0
+    assert len(server.received) == 10
+
+
+def test_wrong_gateway_key_stops_without_losing_data(tmp_path, server):
+    f = ef.Forwarder(server.url, "", "", "GW-X", str(tmp_path / "q.db"),
+                     base_delay=2.0, gateway_key="WRONG-KEY")
+    f.enqueue(_pts(5))
+    r = f.flush(max_batches=1)
+    assert r["sent"] == 0 and r["remaining"] == 5
+    assert "gateway key" in (r.get("error") or "")

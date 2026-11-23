@@ -10,6 +10,7 @@ from app.models.device import DeviceModel
 from app.models.maintenance import MaintenanceSOP
 
 API = "/api/v1"
+_GW_KEYS = {}  # gateway_code -> 明文采集密钥（H-03，建网关时领取）
 
 
 def _model_with_sop(db_session):
@@ -39,6 +40,7 @@ def _setup_chain(client, db_session, code="E2E-1", gw_code="GW-E2E-1", address="
         f"{API}/devices", json={"device_code": code, "name": f"{code} 分析仪", "model_id": model.id}
     ).json()
     gw = client.post(f"{API}/gateways", json={"gateway_code": gw_code, "name": gw_code}).json()
+    _GW_KEYS[gw_code] = gw["ingest_key"]  # H-03：明文密钥只在建网关响应里出现一次
     tag = client.post(
         f"{API}/devices/{device['id']}/components",
         json={"component_name": "Methane", "unit": "%", "low_limit": 0, "high_limit": 100,
@@ -69,7 +71,8 @@ def _push(client, gw_code, address, values, quality="good", start=None, backfill
     body = {"gateway_code": gw_code, "points": pts}
     if backfill is not None:          # 显式声明实时(False)/补传(True)；缺省=服务端按时间自动判断
         body["backfill"] = backfill
-    r = client.post(f"{API}/communication/ingest", json=body)
+    r = client.post(f"{API}/communication/ingest", json=body,
+                    headers={"X-Gateway-Key": _GW_KEYS[gw_code]})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -223,10 +226,15 @@ def test_unmapped_addresses_are_reported_not_silently_dropped(client, db_session
         f"{API}/communication/ingest",
         json={"gateway_code": gw["gateway_code"], "points": [
             {"tag_address": "40060", "value": 1.0}, {"tag_address": "49999", "value": 2.0}]},
+        headers={"X-Gateway-Key": _GW_KEYS[gw["gateway_code"]]},
     ).json()
     assert r["accepted"] == 1 and r["unmapped_addresses"] == ["49999"]
+    # H-03：未知网关与错密钥一律 401（不暴露网关是否存在），不再是旧的 404
     assert client.post(f"{API}/communication/ingest",
-                       json={"gateway_code": "NOPE", "points": [{"tag_address": "1", "value": 1}]}).status_code == 404
+                       json={"gateway_code": "NOPE", "points": [{"tag_address": "1", "value": 1}]}).status_code == 401
+    assert client.post(f"{API}/communication/ingest",
+                       json={"gateway_code": gw["gateway_code"], "points": [{"tag_address": "40060", "value": 1}]},
+                       headers={"X-Gateway-Key": "wrong-key"}).status_code == 401
 
 
 def test_gateway_retransmission_is_idempotent(client, db_session):

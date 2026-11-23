@@ -16,7 +16,17 @@ Uses `anon_client` (real auth enforcement, no override) throughout, logging
 in for real via /auth/login where a request needs to succeed.
 """
 from app.core.security import hash_password
-from app.models.system import User
+from app.db import init_db as init_mod
+from app.models.system import Role, User, UserRole
+
+
+def _grant_engineer(db_session, user):
+    """阶段 A 后写接口需要权限码：给测试用户授 engineer 角色（种子含 device.write 等）。"""
+    init_mod._seed_roles(db_session)
+    init_mod._seed_permissions(db_session)
+    role = db_session.query(Role).filter(Role.code == "engineer").one()
+    db_session.add(UserRole(user_id=user.id, role_id=role.id))
+    db_session.flush()
 
 
 def _make_user(db_session, *, username="alice", password="s3cret-pw", is_superuser=False, is_active=True):
@@ -92,7 +102,8 @@ def test_write_endpoints_reject_anonymous_across_routers(anon_client, db_session
 
 
 def test_write_endpoint_succeeds_once_authenticated(anon_client, db_session):
-    _make_user(db_session, username="writer", password="writer-pw-123")
+    writer, _ = _make_user(db_session, username="writer", password="writer-pw-123")
+    _grant_engineer(db_session, writer)  # 阶段 A：写接口除登录外还要 device.write 权限码
     db_session.commit()
     token = _login(anon_client, "writer", "writer-pw-123")
 

@@ -86,3 +86,59 @@ def test_diagnose_unknown_device_404(client):
         json={"device_id": 999999, "component_name": "Nitrogen", "symptom": "Noise"},
     )
     assert resp.status_code == 404
+
+
+def _seed_hourly_series(client, db_session, code, values):
+    """直插带时间戳的小时级序列（绕过逐条 POST 的链路开销，预测接口本身仍走真实 API）。"""
+    import math
+    from datetime import datetime, timedelta, timezone
+
+    from app.models.measurement import Measurement
+
+    device = client.post("/api/v1/devices", json={"device_code": code, "name": code}).json()
+    now = datetime.now(timezone.utc)
+    for i, v in enumerate(values):
+        db_session.add(Measurement(
+            device_id=device["id"], component_name="Nitrogen", value=v, quality="good",
+            time=now - timedelta(hours=len(values) - i),
+        ))
+    db_session.flush()
+    return device
+
+
+def test_predict_verified_engine_returns_metrics(client, db_session):
+    """阶段 C 引擎接入：正常趋势序列出预测且带回测指标/模型版本/质量状态。"""
+    import math
+
+    values = [40.0 + 0.3 * i + 0.05 * math.sin(i) for i in range(72)]
+    device = _seed_hourly_series(client, db_session, "Analyzer-AI6", values)
+    resp = client.post(
+        "/api/v1/ai/predict",
+        json={"device_id": device["id"], "component_name": "Nitrogen", "horizon_hours": 6},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert len(body["predicted_values"]) == 6
+    assert body["data_quality_status"] in ("GOOD", "DEGRADED")
+    assert body["model_version"] == "2.0.0"
+    for key in ("MAE", "RMSE", "Bias", "Coverage_95"):
+        assert key in body["validation_metrics"], body["validation_metrics"]
+    assert body["applicable_conditions"]
+    assert body["rejection_reasons"] == []
+    for p in body["predicted_values"]:
+        assert p["lower"] <= p["value"] <= p["upper"]
+
+
+def test_predict_frozen_series_rejected(client, db_session):
+    """冻结序列被质量门控硬拒绝：不出预测，明确返回拒绝原因。"""
+    device = _seed_hourly_series(client, db_session, "Analyzer-AI7", [40.0] * 48)
+    resp = client.post(
+        "/api/v1/ai/predict",
+        json={"device_id": device["id"], "component_name": "Nitrogen", "horizon_hours": 6},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["data_quality_status"] == "REJECTED"
+    assert body["predicted_values"] == []
+    assert body["model_name"] == "NONE"
+    assert any("冻结" in r for r in body["rejection_reasons"])
