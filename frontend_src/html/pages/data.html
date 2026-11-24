@@ -1,0 +1,57 @@
+<div class="page" id="page-data">
+<div class="tabs">
+<button class="tab-btn active" onclick="switchDataTab('import',this)">Import</button>
+<button class="tab-btn" onclick="switchDataTab('trend',this)">Trend Chart</button>
+<button class="tab-btn" onclick="switchDataTab('history',this)">History</button>
+<button class="tab-btn" onclick="switchDataTab('cloud',this)">Cloud Sync</button>
+</div>
+<div class="tc active" id="data-import">
+<div class="ai-row">
+<div class="form-group" style="margin:0;flex:1;min-width:240px"><label>目标设备</label><select id="dmImpDev"><option value="">Loading devices...</option></select></div>
+<button class="btn btn-link" onclick="downloadTemplate('/analysis/import/template')">下载模板</button>
+</div>
+<div class="upload-zone" id="dmDrop" onclick="document.getElementById('fileInput').click()">
+<div style="font-size:48px;margin-bottom:12px">📄</div>
+<div style="font-size:16px;color:#333;margin-bottom:8px">Click or drag file here to upload</div>
+<div style="font-size:12px;color:#999">Supports CSV, Excel format</div>
+<input type="file" id="fileInput" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleFileUpload(this)">
+</div>
+<div id="dmImpStatus" style="margin-top:12px"></div>
+<div class="ai-row" style="margin-top:20px"><h4 style="margin:0">导入记录</h4>
+<select id="dmImpSrc" class="da-select" onchange="dmLoadImports()" style="width:auto"><option value="">全部来源</option><option value="local">本地导入</option><option value="cloud">云数据同步</option></select>
+<button class="btn btn-gray" onclick="dmLoadImports()">刷新</button>
+<span class="ai-muted">云数据同步下来的数据会自动登记在这里，与手动导入统一管理</span></div>
+<div class="table-wrap"><table><thead><tr><th>ID</th><th>来源</th><th>文件 / 云数据库</th><th>设备</th><th>读取行数</th><th>入库点数</th><th>状态</th><th>时间</th><th>操作</th></tr></thead><tbody id="dmImpBody"></tbody></table></div>
+</div>
+<div class="tc" id="data-trend">
+<div class="ai-row">
+<div class="form-group" style="margin:0;min-width:240px"><label>设备</label><select id="dmTrendDev" onchange="dmLoadComponents()"><option value="">Loading devices...</option></select></div>
+<div class="form-group" style="margin:0"><label>Hours</label><input type="number" id="trendHours" value="168" min="1" max="87600"></div>
+<button class="btn btn-primary" onclick="renderTrend()">Generate Chart</button>
+<span class="ai-muted" id="dmTrendMsg"></span>
+</div>
+<div class="form-group"><label>Curve Field（可多选；数据包含本地导入与云数据同步）</label><div id="dmTrendComps" style="display:flex;flex-wrap:wrap;gap:6px 14px"><span class="ai-muted">请先选择设备</span></div></div>
+<div id="trendChart" class="chart-area" style="margin-top:8px;height:auto;min-height:350px"></div>
+</div>
+<div class="tc" id="data-history">
+<div class="ai-row">
+<select id="dmHisDev" class="da-select" style="min-width:200px"><option value="">全部设备</option></select>
+<input id="dmHisComp" class="da-input" placeholder="组分，如 O2（留空=全部）" style="width:180px">
+<select id="dmHisSrc" class="da-select" style="width:auto"><option value="">全部来源</option><option value="local">本地导入</option><option value="cloud">云数据同步</option></select>
+<label class="ai-muted">从 <input id="dmHisStart" class="da-input" type="datetime-local"></label>
+<label class="ai-muted">到 <input id="dmHisEnd" class="da-input" type="datetime-local"></label>
+<button class="btn btn-primary" onclick="dmLoadHistory(0)">查询</button>
+<button class="btn btn-gray" onclick="dmExportHistory()">导出本页CSV</button>
+</div>
+<div id="dmHisChip" style="margin-bottom:8px"></div>
+<div class="table-wrap"><table><thead><tr><th>时间</th><th>设备</th><th>组分</th><th>数值</th><th>质量</th><th>来源</th><th>文件 / 云数据库</th></tr></thead><tbody id="dmHisBody"></tbody></table></div>
+<div class="ai-row" style="margin-top:10px"><button class="btn btn-gray" id="dmHisPrev" onclick="dmLoadHistory(dmHis.offset-dmHis.limit)">上一页</button><button class="btn btn-gray" id="dmHisNext" onclick="dmLoadHistory(dmHis.offset+dmHis.limit)">下一页</button><span class="ai-muted" id="dmHisInfo"></span></div>
+</div>
+<div class="tc" id="data-cloud">
+<div class="ai-row"><span class="ai-muted" style="flex:1">这里是「云数据」里已配置的厂商云平台数据库。同步成功后，数据自动写入本页的历史数据 / 趋势图，并进入 TAG→报警→维护 流程。</span>
+<button class="btn btn-gray" onclick="dmLoadCloud()">刷新</button>
+<button class="btn btn-primary" onclick="gotoPage('ext')">配置云数据源 ↗</button></div>
+<div id="dmCloudMsg" class="ai-muted" style="margin-bottom:8px"></div>
+<div class="table-wrap"><table><thead><tr><th>ID</th><th>云数据库</th><th>状态</th><th>最近同步</th><th>本次入库</th><th>已存点数</th><th>自动刷新</th><th>操作</th></tr></thead><tbody id="dmCloudBody"></tbody></table></div>
+</div>
+</div>

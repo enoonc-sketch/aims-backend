@@ -69,8 +69,8 @@ def get_asset(asset_id: int, db: Session = Depends(get_db)):
     return asset
 
 
-@router.post("", response_model=AssetOut, status_code=201)
-def create_asset(payload: AssetCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("asset.write"))):
+@router.post("", response_model=AssetOut, status_code=201, dependencies=[Depends(require_permission("asset.write"))])
+def create_asset(payload: AssetCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     existing = db.scalar(select(Asset).where(Asset.asset_code == payload.asset_code))
     if existing:
         raise HTTPException(status_code=409, detail="asset_code already exists")
@@ -86,8 +86,8 @@ def create_asset(payload: AssetCreate, db: Session = Depends(get_db), user: User
     return asset
 
 
-@router.patch("/{asset_id}", response_model=AssetOut)
-def update_asset(asset_id: int, payload: AssetUpdate, db: Session = Depends(get_db), user: User = Depends(require_permission("asset.write"))):
+@router.patch("/{asset_id}", response_model=AssetOut, dependencies=[Depends(require_permission("asset.write"))])
+def update_asset(asset_id: int, payload: AssetUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     asset = db.get(Asset, asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
@@ -98,8 +98,8 @@ def update_asset(asset_id: int, payload: AssetUpdate, db: Session = Depends(get_
     return asset
 
 
-@router.delete("/{asset_id}", status_code=204)
-def delete_asset(asset_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("asset.write"))):
+@router.delete("/{asset_id}", status_code=204, dependencies=[Depends(require_permission("asset.write"))])
+def delete_asset(asset_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     asset = db.get(Asset, asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
@@ -174,8 +174,8 @@ def list_asset_documents(asset_id: int, db: Session = Depends(get_db)):
     return db.scalars(select(AssetDocument).where(AssetDocument.asset_id == asset_id)).all()
 
 
-@router.post("/{asset_id}/documents", response_model=AssetDocumentOut, status_code=201)
-def add_asset_document(asset_id: int, payload: AssetDocumentCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("asset.write"))):
+@router.post("/{asset_id}/documents", response_model=AssetDocumentOut, status_code=201, dependencies=[Depends(require_permission("asset.write"))])
+def add_asset_document(asset_id: int, payload: AssetDocumentCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     if not db.get(Asset, asset_id):
         raise HTTPException(status_code=404, detail="Asset not found")
     doc = AssetDocument(asset_id=asset_id, **payload.model_dump())
@@ -202,8 +202,8 @@ def download_assets_import_template():
     )
 
 
-@router.post("/import", response_model=TableImportResult, status_code=201)
-async def import_assets(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(require_permission("asset.write"))):
+@router.post("/import", response_model=TableImportResult, status_code=201, dependencies=[Depends(require_permission("asset.write"))])
+async def import_assets(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-import assets from an uploaded CSV/Excel file (资产管理 -> 批量导入).
 
     Auto-detects asset_code/name/category/device_code/purchase_date/

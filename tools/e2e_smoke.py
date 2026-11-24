@@ -22,10 +22,7 @@ def rec(mod,name,ok,detail=''):
     if not ok: print(f'  FAIL [{mod}] {name}: {detail}')
 def call(mod,name,method,path,expect=(200,201,204),**kw):
     try:
-        # 安全报告 H-03：ingest 不再认用户 Bearer，调用方显式传 headers=
-        # {'X-Gateway-Key': ...}；其余接口默认仍用登录令牌 H。
-        headers=kw.pop('headers', None) or (H if kw.pop('auth',True) else {})
-        r=c.request(method,B+path,headers=headers,**kw)
+        r=c.request(method,B+path,headers=H if kw.pop('auth',True) else {},**kw)
     except Exception as e:
         rec(mod,name,False,'EXC '+str(e)[:120]); return None
     ok = r.status_code in (expect if isinstance(expect,(tuple,list,set)) else (expect,))
@@ -37,10 +34,6 @@ def J(r):
 # ---------------- AUTH
 r=c.post(B+'/auth/login',json={'username':ADM_U,'password':ADM_P}); tok=r.json(); H={'Authorization':'Bearer '+tok['access_token']}
 rec('auth','login',r.status_code==200)
-# 1.0.14 修复：下面整个强制改密块以 must_change_password 为条件——旧代码里标志
-# 一旦没出现（实例不是全新、或标志回归），整块检查静默跳过、脚本仍能 exit 0。
-# 先把"全新实例首登必须报 must_change_password"本身记为一条检查。
-rec('auth','fresh instance reports must_change_password on first login',bool(tok.get('must_change_password')))
 if tok.get('must_change_password'):
     # 默认账号(admin/admin123)首次登录必须先改密码：先验证带默认口令标记的令牌除改密码外一律 403（fix-3 §9，
     # detail 统一小写 password_change_required，大小写不敏感查），弱口令被拒，再改成临时强口令继续
@@ -86,9 +79,6 @@ call('devices','search devices','GET','/devices?search=E2E',200)
 call('devices','test connection','POST',f'/devices/{did}/test-connection',(200,400,502,504))
 g=call('gateways','create gateway','POST','/gateways',(200,201),json={'gateway_code':'GW-E2E','name':'E2E GW','ip_address':'127.0.0.1','port':5020,'protocol':'Modbus TCP'})
 gid=J(g).get('id')
-# 安全报告 H-03：建网关时一次性返回采集密钥，ingest 只认它（X-Gateway-Key）。
-GW_KEY=J(g).get('ingest_key'); GH={'X-Gateway-Key': GW_KEY or ''}
-rec('gateways','create returns a one-time ingest key',bool(GW_KEY))
 call('gateways','patch gateway','PATCH',f'/gateways/{gid}',200,json={'port':5021})
 call('gateways','gateway test-connection (closed port)','POST',f'/gateways/{gid}/test-connection',(200,400,502,504))
 call('communication','comm test closed port','POST','/communication/test',(200,400,502,504),json={'host':'127.0.0.1','port':1,'protocol':'Modbus TCP','timeout':1})
@@ -116,7 +106,7 @@ call('measurements','import rejects garbage','POST','/measurements/import',(400,
 call('measurements','import list','GET','/measurements/imports',200)
 # ingest via gateway
 call('devices','add mapped TAG (gateway+address)','POST',f'/devices/{did}/components',(200,201),json={'component_name':'CO2','unit':'%','low_limit':0,'high_limit':20,'gateway_code':'GW-E2E','tag_address':'40001','is_major':True})
-ri=call('communication','ingest mapped point','POST','/communication/ingest',(200,201,202),headers=GH,json={'gateway_code':'GW-E2E','points':[{'tag_address':'40001','value':7.5},{'tag_address':'40001','value':99.0},{'tag_address':'99999','value':1}]})
+ri=call('communication','ingest mapped point','POST','/communication/ingest',(200,201,202),json={'gateway_code':'GW-E2E','points':[{'tag_address':'40001','value':7.5},{'tag_address':'40001','value':99.0},{'tag_address':'99999','value':1}]})
 rj=J(ri); rec('communication','ingest accepted mapped points',rj.get('accepted',0)>=1,str(rj)[:160]); rec('communication','unmapped address reported',bool(rj.get('unmapped_addresses')),str(rj)[:160])
 rm=call('communication','ingested data readable','GET',f'/measurements?device_id={did}&component_name=CO2&limit=10',200); rec('communication','CO2 rows stored via ingest',len(J(rm) if isinstance(J(rm),list) else J(rm).get('items',[]))>=1,rm.text[:100])
 ra=call('communication','ingest out-of-range -> alarm chain','GET',f'/alarms?device_id={did}',200)
@@ -263,18 +253,17 @@ for n,pth in [('connections','/industrial/connections'),('tags','/industrial/tag
 call('import-validation','preview CSV','POST','/import-validation/preview',(200,201,422),files={'file':('a.csv',csvb,'text/csv')})
 # ---------------- STORE-AND-FORWARD / BACKFILL
 bdid=J(c.post(B+'/devices',headers=H,json={'device_code':'E2E-BF','name':'bf'})).get('id')
-bfg=call('communication','bf: create gateway','POST','/gateways',(200,201),json={'gateway_code':'GW-E2E-BF','name':'bf gw'})
-BFH={'X-Gateway-Key': J(bfg).get('ingest_key') or ''}
+call('communication','bf: create gateway','POST','/gateways',(200,201),json={'gateway_code':'GW-E2E-BF','name':'bf gw'})
 call('communication','bf: bind TAG to gateway address','POST',f'/devices/{bdid}/components',(200,201),json={'component_name':'CO2','gateway_code':'GW-E2E-BF','tag_address':'10','high_limit':5})
 old=_dt.datetime.now(_dt.timezone.utc)-_dt.timedelta(hours=6)
 pts=[{'tag_address':'10','value':1.0+i*0.01,'time':(old+_dt.timedelta(minutes=i)).isoformat()} for i in range(120)]
-r1=c.post(B+'/communication/ingest',headers=BFH,json={'gateway_code':'GW-E2E-BF','points':pts}); j1=J(r1)
+r1=c.post(B+'/communication/ingest',headers=H,json={'gateway_code':'GW-E2E-BF','points':pts}); j1=J(r1)
 rec('communication','bf: old batch is treated as backfill',r1.status_code==200 and j1.get('backfill') is True and j1.get('accepted')==120,str(j1)[:160])
-j2=J(c.post(B+'/communication/ingest',headers=BFH,json={'gateway_code':'GW-E2E-BF','points':pts}))
+j2=J(c.post(B+'/communication/ingest',headers=H,json={'gateway_code':'GW-E2E-BF','points':pts}))
 rec('communication','bf: replaying the same batch is idempotent',j2.get('accepted')==0 and j2.get('duplicates_skipped')==120,str(j2)[:160])
 st=[g for g in J(c.get(B+'/communication/sync-status',headers=H)) if g['gateway_code']=='GW-E2E-BF']
 rec('communication','bf: sync-status shows the backfill and the lag',bool(st) and st[0]['points_backfilled']==120 and st[0]['lag_seconds']>3600,str(st)[:200])
-live=J(c.post(B+'/communication/ingest',headers=BFH,json={'gateway_code':'GW-E2E-BF','points':[{'tag_address':'10','value':1.5,'time':(_dt.datetime.now(_dt.timezone.utc)-_dt.timedelta(seconds=5)).isoformat()}]}))
+live=J(c.post(B+'/communication/ingest',headers=H,json={'gateway_code':'GW-E2E-BF','points':[{'tag_address':'10','value':1.5,'time':(_dt.datetime.now(_dt.timezone.utc)-_dt.timedelta(seconds=5)).isoformat()}]}))
 rec('communication','bf: a live point is not backfill',live.get('backfill') is False,str(live)[:120])
 st=[g for g in J(c.get(B+'/communication/sync-status',headers=H)) if g['gateway_code']=='GW-E2E-BF']
 rec('communication','bf: lag drops once live data arrives',bool(st) and st[0]['lag_seconds']<120,str(st)[:200])

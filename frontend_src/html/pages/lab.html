@@ -1,0 +1,48 @@
+<div class="page" id="page-lab">
+<div class="tabs">
+<button class="tab-btn active" onclick="switchLabTab('corr',this)">Correlation</button>
+<button class="tab-btn" onclick="switchLabTab('compare',this)">Comparison</button>
+<button class="tab-btn" onclick="switchLabTab('import',this)">批量导入</button>
+</div>
+<div class="tc active" id="lab-corr">
+<p class="ai-hint" data-ai-i18n="labHint"></p>
+<div class="ai-row">
+<select id="corrDev" class="da-select" style="flex:1" onchange="labDevChanged()"><option>Analyzer-001</option></select>
+<select id="corrComp" class="da-select" style="flex:1"><option value=""></option></select>
+<label class="ai-muted"><span data-ai-i18n="labWindow">Window ± min</span> <input id="corrWin" type="number" class="da-input" value="30" min="1" max="1440" style="width:80px"></label>
+<select id="corrAgg" class="da-select" style="width:110px"><option value="mean">mean</option><option value="median">median</option><option value="nearest">nearest</option></select>
+</div>
+<details style="margin-bottom:12px"><summary class="ai-muted" data-ai-i18n="labCriteria">Acceptance criteria (optional — blank = default)</summary>
+<div class="ai-row" style="margin-top:8px">
+<label class="ai-muted"><span data-ai-i18n="crMinPairs">Min pairs</span> <input id="crMinPairs" type="number" class="da-input" placeholder="5" min="3" style="width:80px"></label>
+<label class="ai-muted"><span data-ai-i18n="crMinR2">Min R²</span> <input id="crMinR2" type="number" class="da-input" placeholder="0.95" step="0.01" style="width:80px"></label>
+<label class="ai-muted"><span data-ai-i18n="crMaxMape">Max MAPE %</span> <input id="crMaxMape" type="number" class="da-input" placeholder="5" step="0.1" style="width:80px"></label>
+<label class="ai-muted"><span data-ai-i18n="crMaxBias">Max |bias| %</span> <input id="crMaxBias" type="number" class="da-input" placeholder="3" step="0.1" style="width:80px"></label>
+<label class="ai-muted"><span data-ai-i18n="crValid">Valid days</span> <input id="crValid" type="number" class="da-input" placeholder="30" min="1" max="365" style="width:80px"></label>
+</div></details>
+<div class="ai-row">
+<button class="btn btn-primary" onclick="runCorrelation()" data-ai-i18n="labCompare">Compare (analysis data)</button>
+<button class="btn btn-gray" onclick="runCertify()" data-ai-i18n="labCertify">AI Certify</button>
+</div>
+<div id="corrResult"></div>
+</div>
+<div class="tc" id="lab-compare">
+<div class="ai-row"><h4 style="margin:0" data-ai-i18n="labOverview">Latest certification per device and component</h4><button class="btn btn-gray" onclick="loadCertOverview()" data-ai-i18n="refresh">Refresh</button></div>
+<div class="table-wrap"><table><thead><tr><th data-ai-i18n="thDevice">Device</th><th data-ai-i18n="thComp">Component</th><th data-ai-i18n="thStatus">Status</th><th>Pairs</th><th data-ai-i18n="thR2">R²</th><th>Bias %</th><th>MAPE %</th><th data-ai-i18n="thValid">Valid until</th><th></th></tr></thead><tbody id="certBody"></tbody></table></div>
+<div id="certDetail" style="margin-top:12px"></div>
+</div>
+<div class="tc" id="lab-import">
+<div style="margin-bottom:8px"><button class="btn btn-link" style="padding-left:0" onclick="downloadTemplate('/lab/samples/import/template')">下载导入模板</button></div>
+<div class="upload-zone" onclick="document.getElementById('labImportInput').click()" style="margin-bottom:16px">
+<div style="font-size:48px;margin-bottom:12px">🧪</div>
+<div style="font-size:16px;color:#333;margin-bottom:8px">批量导入化验-在线比对样本</div>
+<div style="font-size:12px;color:#999">支持 .csv / .xlsx / .xls，自动识别 设备编号/组分/化验值/在线值/采样时间</div>
+<input type="file" id="labImportInput" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleTableImport(this,'/lab/samples/import','labImportStatus',null,function(){loadLabSamplesFromDatabase();})">
+</div>
+<div id="labImportStatus" style="margin-bottom:16px"></div>
+<div class="table-wrap">
+<table><thead><tr><th>Device</th><th>Component</th><th>Lab Value</th><th>Online Value</th><th>Sampled At</th></tr></thead><tbody id="labSampleBody"></tbody></table>
+</div>
+</div>
+</div>
+

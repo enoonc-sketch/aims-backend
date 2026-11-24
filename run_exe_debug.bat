@@ -1,8 +1,8 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-rem Debug mode: the backend EXE is a Windows GUI-subsystem program (no console in release builds),
-rem so with AIMS_DEBUG_CONSOLE=1 it attaches to this window (AttachConsole) and prints its log here.
+rem 开发调试模式：后端 EXE 是 Windows GUI 子系统（正式版无控制台），
+rem 设置 AIMS_DEBUG_CONSOLE=1 后，EXE 会 AttachConsole 到本窗口输出日志。
 set AIMS_DEBUG_CONSOLE=1
 echo Running AIMS-Backend.exe in DEBUG mode (console attached)...
 echo.

@@ -147,13 +147,18 @@ def _direction_symptom(db: Session, alarm: Alarm) -> str:
 
 
 # -------------------------------------------------------------- knowledge ----
-def kb_lookup(db: Session, query: str, limit: int = KB_LIMIT) -> list[dict]:
-    """同步的知识库检索(关键词 / FTS)。永不抛异常: 索引坏了不能拖垮诊断。"""
-    from app.services.rag import search_chunks
+def kb_lookup(db: Session, query: str, limit: int = KB_LIMIT, *, device_id: Optional[int] = None) -> list[dict]:
+    """同步的知识库检索(阶段 B 混合引擎)。永不抛异常: 索引坏了不能拖垮诊断。
+
+    阶段 C：改走 search_hybrid 以拿到 rag_trace_id（每条命中带同一 trace，
+    供 DiagnosisResult 契约的 KNOWLEDGE_BASE 证据溯源）；返回形态与旧版
+    一致（多 rag_trace_id 一个键），旧调用方无感。
+    """
+    from app.services.rag import search_hybrid
     from app.services.studio_data import excerpt
 
     try:
-        hits = search_chunks(db, query, limit=limit)
+        hits, trace_id = search_hybrid(db, query, limit=limit, device_id=device_id)
     except Exception:  # noqa: BLE001
         logger.exception("knowledge lookup failed")
         return []
@@ -164,6 +169,7 @@ def kb_lookup(db: Session, query: str, limit: int = KB_LIMIT) -> list[dict]:
             "chunk_id": c.id,
             "score": round(float(score), 4),
             "excerpt": excerpt(c.content),
+            "rag_trace_id": trace_id,
         }
         for c, title, score in hits
         if score and float(score) > 0
@@ -254,7 +260,7 @@ def build_draft(
             else f"{component_name} 数据质量 传感器 {symptom_text}" if alarm_type == "data_quality"
             else f"{component_name} {symptom_text} analyzer"
         )
-        kb_hits = kb_lookup(db, q)
+        kb_hits = kb_lookup(db, q, device_id=device.id)
 
     # 1.0.13 P3：诊断可追溯——写诊断时把当时的模型版本与规则包版本快照下来，
     # 之后模型/规则包再升级，旧诊断仍能说清自己是哪个版本产出的。只查一次，
@@ -285,6 +291,8 @@ def build_draft(
             "anomaly": anomaly_info,
             "feedback_note": feedback_note,
             "knowledge": kb_hits,
+            # 阶段 C：本次知识检索的 trace（无命中时为 None），供契约溯源
+            "rag_trace_id": (kb_hits[0].get("rag_trace_id") if kb_hits else None),
             "sop": pick_sop(db, device, family),
         },
     }
@@ -359,3 +367,147 @@ def work_order_brief(alarm: Optional[Alarm], diagnosis: AIDiagnosis) -> str:
     if sop:
         lines.append(f"【建议 SOP】《{sop['title']}》（{sop['sop_type']}，v{sop.get('version') or '-'}）")
     return "\n".join(lines)
+
+
+# ------------------------------------------------- DiagnosisResult 契约 ------
+def evidence_items_from_snapshot(evidence: Optional[dict], *, component_name: str = "") -> list[dict]:
+    """把落库的 evidence 快照分类成 DiagnosisResult 契约的证据条目。
+
+    分类口径（阶段 C，任务书 3.4 节）：
+    - 有效读数统计（points>0）→ RAW_MEASUREMENT
+    - 异常模型交叉验证（anomaly）→ STATISTICAL_METRIC
+    - 规则包/内置模板命中（rule_id）→ RULE_MATCH
+    - 知识库命中 / 建议 SOP → KNOWLEDGE_BASE（带 chunk_id 与 rag_trace_id）
+    - 以上皆无 → 一条 AI_INFERENCE，显式标注「无测量/规则/知识库依据」，
+      绝不把纯推理伪装成手册事实。
+    """
+    from app.schemas.ai import EvidenceSourceType
+
+    ev = evidence or {}
+    items: list[dict] = []
+
+    points = int(ev.get("points") or 0)
+    if points > 0:
+        items.append(
+            {
+                "source_type": EvidenceSourceType.RAW_MEASUREMENT.value,
+                "reference_id": component_name or "measurement",
+                "description": (
+                    f"近 {ev.get('window_hours', EVIDENCE_HOURS)}h 有效读数 {points} 条"
+                    f"（已剔除 bad {ev.get('bad_excluded', 0)} 条、标定/维护/通讯中断 "
+                    f"{ev.get('quality_excluded', 0)} 条）"
+                ),
+                "observed_value": f"{points} points",
+                "timestamp": ev.get("as_of"),
+            }
+        )
+
+    anomaly = ev.get("anomaly")
+    if anomaly:
+        items.append(
+            {
+                "source_type": EvidenceSourceType.STATISTICAL_METRIC.value,
+                "reference_id": "isolation_forest",
+                "description": (
+                    "已训练异常模型交叉验证："
+                    + ("近期读数统计异常" if anomaly.get("is_anomaly") else "近期读数统计正常")
+                ),
+                "observed_value": f"anomaly_ratio={anomaly.get('anomaly_ratio')}",
+                "timestamp": None,
+            }
+        )
+
+    if ev.get("rule_id"):
+        items.append(
+            {
+                "source_type": EvidenceSourceType.RULE_MATCH.value,
+                "reference_id": str(ev["rule_id"]),
+                "description": f"诊断规则包/内置模板命中：{ev['rule_id']}",
+                "observed_value": None,
+                "timestamp": None,
+            }
+        )
+
+    for hit in ev.get("knowledge") or []:
+        items.append(
+            {
+                "source_type": EvidenceSourceType.KNOWLEDGE_BASE.value,
+                "reference_id": f"chunk_{hit.get('chunk_id')}",
+                "description": f"《{hit.get('document_title') or '-'}》{hit.get('excerpt') or ''}",
+                "observed_value": f"score={hit.get('score')}",
+                "timestamp": None,
+            }
+        )
+
+    sop = ev.get("sop")
+    if sop:
+        items.append(
+            {
+                "source_type": EvidenceSourceType.KNOWLEDGE_BASE.value,
+                "reference_id": f"sop_{sop.get('id')}",
+                "description": f"建议 SOP《{sop.get('title')}》（{sop.get('sop_type')}，v{sop.get('version') or '-'}）",
+                "observed_value": None,
+                "timestamp": None,
+            }
+        )
+
+    if not items:
+        items.append(
+            {
+                "source_type": EvidenceSourceType.AI_INFERENCE.value,
+                "reference_id": "ai_inference",
+                "description": "无测量数据、规则命中或知识库依据，本结论为 AI 推理（非手册事实），须人工核实后方可处置",
+                "observed_value": None,
+                "timestamp": None,
+            }
+        )
+    return items
+
+
+def has_grounding_evidence(diagnosis: AIDiagnosis) -> bool:
+    """诊断是否有「依据类」证据（测量/统计/规则/知识库任一）。
+
+    只有 AI_INFERENCE（纯推理）不算有依据——data_chain 的工单守卫据此
+    决定无依据诊断只落库、不建工单。
+    """
+    from app.schemas.ai import EvidenceSourceType
+
+    items = evidence_items_from_snapshot(diagnosis.evidence, component_name=diagnosis.component_name or "")
+    return any(it["source_type"] != EvidenceSourceType.AI_INFERENCE.value for it in items)
+
+
+def assemble_diagnosis_result(db: Session, diagnosis: AIDiagnosis) -> dict:
+    """把落库诊断组装成 DiagnosisResultSchema 契约（dict 形态，可直接校验/返回）。"""
+    from app.schemas.ai import DiagnosisResultSchema
+
+    ev = diagnosis.evidence or {}
+    device = db.get(Device, diagnosis.device_id)
+    alarm = db.get(Alarm, diagnosis.alarm_id) if diagnosis.alarm_id else None
+    items = evidence_items_from_snapshot(ev, component_name=diagnosis.component_name or "")
+    kb_refs = [f"chunk_{h.get('chunk_id')}" for h in (ev.get("knowledge") or [])]
+    steps = [s.strip() for s in (diagnosis.recommendation or "").split("\n") if s.strip()]
+    if not steps and diagnosis.recommendation:
+        steps = [diagnosis.recommendation]
+    confidence = float(diagnosis.confidence) if diagnosis.confidence is not None else 0.0
+    payload = {
+        "diagnosis_id": str(diagnosis.id),
+        "device_id": diagnosis.device_id,
+        "device_name": (device.name if device is not None else "") or "",
+        "tag": diagnosis.component_name or "",
+        "diagnosed_at": _aware(diagnosis.created_at) or datetime.now(timezone.utc),
+        "anomaly_category": diagnosis.symptom or "unknown",
+        "severity": ((alarm.severity if alarm is not None else None) or "warning").upper(),
+        "probable_causes": [diagnosis.diagnosis] if diagnosis.diagnosis else [],
+        "evidences": items,
+        "rag_trace_id": ev.get("rag_trace_id"),
+        "related_knowledge_refs": kb_refs,
+        "recommended_steps": steps,
+        "confidence": max(0.0, min(1.0, confidence)),
+        "model_version": diagnosis.model_version or UNKNOWN_VERSION,
+        "confirm_status": diagnosis.confirm_status or "PENDING_REVIEW",
+        "confirmed_by": diagnosis.confirmed_by,
+        "confirmed_cause": diagnosis.confirmed_cause,
+        "repair_verification_result": diagnosis.repair_verification_result,
+    }
+    # 过一遍契约校验（evidences min_length=1 等），校验失败说明组装有 bug，宁可抛错暴露
+    return DiagnosisResultSchema(**payload).model_dump(mode="json")

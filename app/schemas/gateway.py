@@ -32,19 +32,16 @@ class GatewayOut(GatewayBase):
     created_at: datetime
 
 
-class GatewayCreateOut(GatewayOut):
-    """Create response: the per-gateway ingest key, shown exactly once.
-
-    Security report H-03: only the hash is stored, so this is the only time
-    the plaintext key exists — the operator must hand it to the edge
-    forwarder now (or rotate it later). GatewayOut deliberately has no key.
-    """
+class GatewayCreatedOut(GatewayOut):
+    """建网关的响应（H-03）：多带一次性明文采集密钥，只在本次响应出现，
+    服务端只存哈希，之后任何接口都不会再返回它。"""
 
     ingest_key: str
 
 
-class GatewayRotateKeyOut(BaseModel):
-    """Rotate response: the fresh per-gateway ingest key, shown exactly once."""
+class GatewayKeyOut(BaseModel):
+    """轮换密钥的响应（H-03）：新明文密钥只出现这一次，旧密钥立即失效。"""
 
+    gateway_id: int
     gateway_code: str
     ingest_key: str

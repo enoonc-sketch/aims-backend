@@ -80,8 +80,8 @@ async def _narrate(db: Session, lang: str, facts_text: str, prompt: str) -> tupl
 
 
 # ------------------------------------------------------------------ SOP ----
-@router.post("/sop/generate", response_model=SOPGenerateResult)
-async def generate_sop(payload: SOPGenerateRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
+@router.post("/sop/generate", response_model=SOPGenerateResult, dependencies=[Depends(require_permission("ai.run"))])
+async def generate_sop(payload: SOPGenerateRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Generate a device-specific SOP draft from the device, its model's vetted SOP (if any), live
     alarms / work orders / diagnoses / spare-part stock, the latest lab comparison and
     knowledge-base excerpts. The result is always a DRAFT for human review."""
@@ -123,8 +123,8 @@ async def generate_sop(payload: SOPGenerateRequest, db: Session = Depends(get_db
 
 
 # ------------------------------------------------------------------ ROI ----
-@router.post("/roi/generate", response_model=ROIResult)
-async def generate_roi(payload: ROIRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
+@router.post("/roi/generate", response_model=ROIResult, dependencies=[Depends(require_permission("ai.run"))])
+async def generate_roi(payload: ROIRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Cost-side ROI / total-cost-of-ownership from the asset, maintenance records, work orders and
     alarms — plus ROI % and payback when `annual_benefit` is supplied (the platform does not know it)."""
     device = _device(db, payload.device_id)
@@ -137,8 +137,8 @@ async def generate_roi(payload: ROIRequest, db: Session = Depends(get_db), user:
 
 
 # ------------------------------------------------------- analysis reading ----
-@router.post("/analysis/read", response_model=AnalysisReadResult)
-async def read_analysis(payload: AnalysisReadRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
+@router.post("/analysis/read", response_model=AnalysisReadResult, dependencies=[Depends(require_permission("ai.run"))])
+async def read_analysis(payload: AnalysisReadRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """AI reads Data Analysis data: per-series stats, trend, outliers, stuck/missing readings,
     component-sum check and correlations, then a short interpretation. Works on server data
     (device + components + hours) or on series sent inline (e.g. the sheet open in the browser)."""
@@ -166,8 +166,8 @@ async def read_analysis(payload: AnalysisReadRequest, db: Session = Depends(get_
 
 
 # ------------------------------------------------------------ knowledge ----
-@router.post("/knowledge/ask", response_model=KnowledgeAskResult)
-async def ask_knowledge(payload: KnowledgeAskRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
+@router.post("/knowledge/ask", response_model=KnowledgeAskResult, dependencies=[Depends(require_permission("ai.run"))])
+async def ask_knowledge(payload: KnowledgeAskRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Answer from the knowledge base (and, with device_id, that device's live data) with numbered
     citations. If nothing relevant is found the answer says so — it does not guess."""
     if payload.device_id is not None:
@@ -209,8 +209,8 @@ def _compare(db: Session, p: LabCompareRequest) -> tuple[Device, dict]:
     return device, studio_data.lab_compare(db, device.id, p.component_name, p.window_minutes, p.aggregate, p.date_from, p.date_to)
 
 
-@lab_router.post("/analysis-compare", response_model=LabCompareResult)
-def analysis_compare(payload: LabCompareRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
+@lab_router.post("/analysis-compare", response_model=LabCompareResult, dependencies=[Depends(require_permission("lab.write"))])
+def analysis_compare(payload: LabCompareRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Lab vs online comparison where the online value is taken from the analyzer's measurement
     data (what Data Analysis shows) around each sampling time — not from a typed-in value."""
     device, r = _compare(db, payload)
@@ -218,8 +218,8 @@ def analysis_compare(payload: LabCompareRequest, db: Session = Depends(get_db), 
                             window_minutes=payload.window_minutes, aggregate=payload.aggregate, **r)
 
 
-@lab_router.post("/certify", response_model=LabCertifyResult)
-async def certify(payload: LabCertifyRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("lab.write"))):
+@lab_router.post("/certify", response_model=LabCertifyResult, dependencies=[Depends(require_permission("lab.write"))])
+async def certify(payload: LabCertifyRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """AI certification: compare (as above), judge against explicit criteria, explain, and keep an
     audit record. Also refreshes the Lab correlation table from the analysis-based result.
     Not a metrological accreditation."""

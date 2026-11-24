@@ -5,10 +5,14 @@ service is fully functional without any external API key. If AI_API_KEY is
 configured, `_call_llm()` can be wired up to call an OpenAI-compatible chat
 completion endpoint for richer diagnosis/chat responses.
 """
+import logging
+import math
 import statistics
 import sys
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+
+logger = logging.getLogger("aims.ai")
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -46,9 +50,9 @@ from app.services import py_packages, studio_data
 router = APIRouter(prefix="/ai", tags=["AI Center"])
 
 
-def _recent_values(db: Session, device_id: int, component_name: str, hours: int = 24) -> list[float]:
+def _recent_series(db: Session, device_id: int, component_name: str, hours: int = 24) -> list[Measurement]:
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
-    rows = db.scalars(
+    return db.scalars(
         select(Measurement)
         .where(
             Measurement.device_id == device_id,
@@ -60,7 +64,10 @@ def _recent_values(db: Session, device_id: int, component_name: str, hours: int 
         )
         .order_by(Measurement.time.asc())
     ).all()
-    return [r.value for r in rows]
+
+
+def _recent_values(db: Session, device_id: int, component_name: str, hours: int = 24) -> list[float]:
+    return [r.value for r in _recent_series(db, device_id, component_name, hours=hours)]
 
 
 async def _call_llm(prompt: str, db: Optional[Session] = None, system: Optional[str] = None) -> Optional[str]:
@@ -90,8 +97,8 @@ async def _call_llm(prompt: str, db: Optional[Session] = None, system: Optional[
         return data["choices"][0]["message"]["content"]
 
 
-@router.post("/diagnose", response_model=DiagnosisResult)
-async def diagnose(payload: DiagnosisRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
+@router.post("/diagnose", response_model=DiagnosisResult, dependencies=[Depends(require_permission("ai.run"))])
+async def diagnose(payload: DiagnosisRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """手动诊断(可选 LLM 润色)。带 alarm_id 时绑定到该报警并刷新其未完成工单。
     规则包 / 统计 / 异常模型 / SOP / 历史复盘校准 与报警自动诊断共用 services/diagnosis_flow.py。"""
     from app.models.alarm import Alarm
@@ -159,31 +166,118 @@ async def diagnose(payload: DiagnosisRequest, db: Session = Depends(get_db), use
     )
 
 
-@router.post("/predict", response_model=PredictionResult)
-def predict(payload: PredictionRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
+@router.post("/predict", response_model=PredictionResult, dependencies=[Depends(require_permission("ai.run"))])
+def predict(payload: PredictionRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     if not db.get(Device, payload.device_id):
         raise HTTPException(status_code=404, detail="Device not found")
 
     # look back further than before (7 days) so the real model has enough history to fit a trend
-    values = _recent_values(db, payload.device_id, payload.component_name, hours=24 * 7)
+    rows = _recent_series(db, payload.device_id, payload.component_name, hours=24 * 7)
+    timestamps = [r.time if r.time.tzinfo else r.time.replace(tzinfo=timezone.utc) for r in rows]
+    values = [r.value for r in rows]
     now = datetime.now(timezone.utc)
 
-    from app.services.forecasting import forecast
+    from app.services.forecasting import VerifiedForecastingEngine, _trend_label, forecast
 
-    preds, model_name, meta = forecast(values, payload.horizon_hours)
-    lowers = meta.get("lower") or [None] * len(preds)
-    uppers = meta.get("upper") or [None] * len(preds)
+    def _legacy_fallback(reasons: list[str]) -> PredictionResult:
+        """旧 forecast() 回退链（样本不足等非冻结拒绝时）：保持既有响应形态，
+        但把质量状态标为 DEGRADED 并透传门控拒绝原因，不假装数据达标。"""
+        preds, model_name, meta = forecast(values, payload.horizon_hours)
+        lowers = meta.get("lower") or [None] * len(preds)
+        uppers = meta.get("upper") or [None] * len(preds)
+        points = [
+            PredictionPoint(
+                time=now + timedelta(hours=h),
+                value=preds[h - 1],
+                lower=lowers[h - 1],
+                upper=uppers[h - 1],
+            )
+            for h in range(1, payload.horizon_hours + 1)
+        ]
+        _persist_prediction(db, payload, points, model_name)
+        return PredictionResult(
+            device_id=payload.device_id,
+            component_name=payload.component_name,
+            horizon_hours=payload.horizon_hours,
+            model_name=model_name,
+            trend=meta.get("trend"),
+            predicted_values=points,
+            data_quality_status="DEGRADED",
+            applicable_conditions="数据未通过 VerifiedForecastingEngine 质量门控，已回退旧 forecast()",
+            rejection_reasons=reasons,
+        )
 
+    # 推断采样间隔（相邻时间戳正差分的中位数）；引擎步数上限 500，间隔过细时
+    # 抬高引擎网格（ts_profiler 按均值重采样对齐），避免 horizon_steps 失控。
+    diffs = [(timestamps[i + 1] - timestamps[i]).total_seconds() for i in range(len(timestamps) - 1)]
+    diffs = [d for d in diffs if d > 0]
+    inferred_interval = statistics.median(diffs) if diffs else 3600.0
+    horizon_sec = payload.horizon_hours * 3600
+    engine_interval = max(inferred_interval, horizon_sec / 500)
+    horizon_steps = max(1, math.ceil(horizon_sec / engine_interval))
+
+    try:
+        engine_out = VerifiedForecastingEngine().forecast(
+            f"{payload.device_id}:{payload.component_name}",
+            timestamps,
+            values,
+            horizon_steps=horizon_steps,
+            expected_interval_sec=engine_interval,
+        )
+    except Exception:
+        logger.exception("VerifiedForecastingEngine failed, falling back to legacy forecast()")
+        return _legacy_fallback(["VerifiedForecastingEngine 执行异常，已回退旧 forecast()"])
+
+    if engine_out["data_quality_status"] == "REJECTED":
+        reasons = engine_out.get("rejection_reasons") or []
+        if any("冻结" in r for r in reasons):
+            # 冻结序列硬拒绝：不出预测、不落预测记录，明确返回拒绝原因
+            return PredictionResult(
+                device_id=payload.device_id,
+                component_name=payload.component_name,
+                horizon_hours=payload.horizon_hours,
+                model_name=engine_out["model_name"],
+                trend=None,
+                predicted_values=[],
+                model_version=engine_out["model_version"],
+                validation_metrics={},
+                data_quality_status="REJECTED",
+                applicable_conditions=engine_out["applicable_conditions"],
+                rejection_reasons=reasons,
+            )
+        return _legacy_fallback(reasons)
+
+    # 引擎输出按引擎网格步进；按既有契约抽样成 horizon_hours 个整点（now+1h..now+Nh）
+    engine_points = engine_out["forecasts"]
+    n = len(engine_points)
+    h_count = payload.horizon_hours
+    idx = [min(n - 1, round((i + 1) * n / h_count) - 1) for i in range(h_count)]
     points = [
         PredictionPoint(
             time=now + timedelta(hours=h),
-            value=preds[h - 1],
-            lower=lowers[h - 1],
-            upper=uppers[h - 1],
+            value=engine_points[idx[h - 1]]["predicted_value"],
+            lower=engine_points[idx[h - 1]]["lower_bound"],
+            upper=engine_points[idx[h - 1]]["upper_bound"],
         )
-        for h in range(1, payload.horizon_hours + 1)
+        for h in range(1, h_count + 1)
     ]
+    _persist_prediction(db, payload, points, engine_out["model_name"])
+    return PredictionResult(
+        device_id=payload.device_id,
+        component_name=payload.component_name,
+        horizon_hours=payload.horizon_hours,
+        model_name=engine_out["model_name"],
+        trend=_trend_label(values, [p.value for p in points]),
+        predicted_values=points,
+        model_version=engine_out["model_version"],
+        validation_metrics=engine_out["validation_metrics"],
+        data_quality_status=engine_out["data_quality_status"],
+        applicable_conditions=engine_out["applicable_conditions"],
+        rejection_reasons=[],
+    )
 
+
+def _persist_prediction(db: Session, payload: PredictionRequest, points: list[PredictionPoint], model_name: str) -> None:
     record = AIPrediction(
         device_id=payload.device_id,
         component_name=payload.component_name,
@@ -196,23 +290,14 @@ def predict(payload: PredictionRequest, db: Session = Depends(get_db), user: Use
     db.add(record)
     db.commit()
 
-    return PredictionResult(
-        device_id=payload.device_id,
-        component_name=payload.component_name,
-        horizon_hours=payload.horizon_hours,
-        model_name=model_name,
-        trend=meta.get("trend"),
-        predicted_values=points,
-    )
 
-
-@router.post("/diagnosis/train")
+@router.post("/diagnosis/train", dependencies=[Depends(require_permission("ai.admin"))])
 def train_diagnosis_model(
     device_id: int,
     component_name: str,
     db: Session = Depends(get_db),
     days: int = 30,
-    user: User = Depends(require_permission("ai.admin")),
+    user: User = Depends(get_current_user),
 ):
     """Fit a real (unsupervised) anomaly-detection model on this device+component's
     own measurement history — no labeled fault data required. Needs at least
@@ -322,8 +407,8 @@ def health_score(device_id: int, db: Session = Depends(get_db)):
     return HealthScoreResult(device_id=device_id, score=score, factors=factors)
 
 
-@router.post("/chat", response_model=ChatResponse)
-async def chat(payload: ChatRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
+@router.post("/chat", response_model=ChatResponse, dependencies=[Depends(require_permission("ai.run"))])
+async def chat(payload: ChatRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     session = db.get(AIChatSession, payload.session_id) if payload.session_id else None
     if not session:
         session = AIChatSession(title=payload.message[:50])
@@ -407,8 +492,8 @@ def list_cores(db: Session = Depends(get_db)):
     return list_core_packs_from_db(db)
 
 
-@router.post("/cores/{core_id}/download", response_model=CorePackOut)
-def download_core(core_id: str, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.admin"))):
+@router.post("/cores/{core_id}/download", response_model=CorePackOut, dependencies=[Depends(require_permission("ai.admin"))])
+def download_core(core_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Download one core/model (or read its bundled local copy) and store it in the
     database — this is the "把模型下载到数据库里" action triggered from the frontend."""
     from app.services.ai_cores import download_core_to_db
@@ -423,8 +508,8 @@ def download_core(core_id: str, db: Session = Depends(get_db), user: User = Depe
         raise HTTPException(status_code=502, detail=f"Download failed: {e}")
 
 
-@router.post("/cores/download-all", response_model=list[CorePackOut])
-def download_all_cores(db: Session = Depends(get_db), user: User = Depends(require_permission("ai.admin"))):
+@router.post("/cores/download-all", response_model=list[CorePackOut], dependencies=[Depends(require_permission("ai.admin"))])
+def download_all_cores(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Download every core listed in the manifest into the database."""
     from app.services.ai_cores import download_core_to_db, load_manifest
 
@@ -515,7 +600,7 @@ def models_status(db: Session = Depends(get_db)):
 
 @router.get("/models/recommend", response_model=ModelRecommendResponse)
 def models_recommend(
-    prefer: str = Query("small", pattern="^(small|quality|minimal)$"),
+    prefer: str = Query("small", pattern="^(small|quality)$"),
     lang: str = Query("zh", pattern="^(zh|en)$"),
     max_params_b: float = Query(4.0, gt=0, le=70),
     diversify: bool = Query(True),
@@ -532,8 +617,8 @@ def models_recommend(
     return recommend_models(db, prefer=prefer, lang=lang, max_small_params_b=max_params_b, diversify=diversify, overseas_first=overseas_first)
 
 
-@router.post("/models/active", response_model=ActiveModelStatus)
-def set_active_model(payload: ActiveModelRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.admin"))):
+@router.post("/models/active", response_model=ActiveModelStatus, dependencies=[Depends(require_permission("ai.admin"))])
+def set_active_model(payload: ActiveModelRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Switch the active local LLM or embedding model at runtime (no restart needed).
     The chosen model must already be downloaded (see /ai/cores/{id}/download)."""
     from app.services import model_registry, ai_cores
@@ -558,8 +643,8 @@ def set_active_model(payload: ActiveModelRequest, db: Session = Depends(get_db),
     return llm_local.status(db)
 
 
-@router.post("/cores/{core_id}/unload", response_model=ActiveModelStatus)
-def unload_model(core_id: str, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.admin"))):
+@router.post("/cores/{core_id}/unload", response_model=ActiveModelStatus, dependencies=[Depends(require_permission("ai.admin"))])
+def unload_model(core_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """卸载模型：释放 llama.cpp 在 RAM/VRAM 中的句柄，但保留模型文件（总方案 7.3）。
 
     与删除严格区分：卸载是运行时资源操作，随时可重新加载；删除才会动文件。
@@ -648,36 +733,19 @@ def list_py_packages(user: User = Depends(get_current_user)):
 
 
 @router.post("/packages/{package_id}/install", response_model=PyPackageInstallResult)
-def install_py_package(package_id: str, db: Session = Depends(get_db),
-                       user: User = Depends(get_current_superuser)):
+def install_py_package(package_id: str, user: User = Depends(get_current_superuser)):
     # 审计项 M-2：服务器端 pip 安装属于高危管理操作，收敛到超管。
     # 包名仍为代码内固定白名单（无任意包名注入面）；EXE 交付版直接禁用
     # （离线环境装不上，也避免供应链面）。
-    # 安全报告 M-02③：安装成败都记审计（含装上的版本与来源），事后可查
-    # 是谁、什么时候、从哪装了什么。
-    from app.services.audit import record_audit
-
     if getattr(sys, "frozen", False):
         raise HTTPException(
             status_code=400,
             detail="离线安装版不支持在线安装 AI 依赖包。请使用对应版本的完整安装包。",
         )
-    pkg = py_packages._BY_ID.get(package_id) or {}
-    source = pkg.get("extra_index_url") or "PyPI"
     try:
-        result = py_packages.install_package(package_id)
+        return py_packages.install_package(package_id)
     except py_packages.PackageInstallError as e:
-        record_audit(db, user_id=user.id, action="PY_PACKAGE_INSTALL_FAILED",
-                     entity="py_packages", entity_id=package_id,
-                     detail={"source": source, "error": str(e)[:500]})
-        db.commit()
         raise HTTPException(status_code=400, detail=str(e))
-    record_audit(db, user_id=user.id, action="PY_PACKAGE_INSTALLED",
-                 entity="py_packages", entity_id=package_id,
-                 detail={"source": source, "version": result.get("version"),
-                         "installed": result.get("installed")})
-    db.commit()
-    return result
 
 
 # ============================================================

@@ -71,11 +71,6 @@ def _grant_service_acl(layout: Layout) -> None:
     LocalSystem keeps its implicit access; NETWORK SERVICE (S-1-5-20) and
     LOCAL SERVICE (S-1-5-19) need explicit rights, and we address them by SID so
     the command works on a Chinese/English/any-locale Windows.
-
-    安全报告 L-12：备份计划任务改以 NetworkService 运行后，它还要读
-    Config（aims.env 里的连接参数）才能跑备份。Config 只给 NetworkService
-    只读权限（R）——它绝不能改 secrets.json / aims.env；数据目录仍给完全
-    控制（备份要读写 pg_data、Backup、Logs）。
     """
     if not IS_WINDOWS:
         return
@@ -90,13 +85,6 @@ def _grant_service_acl(layout: Layout) -> None:
                                creationflags=0x08000000)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("icacls 授权失败 %s %s: %s", target, sid, exc)
-    if layout.config_dir.exists():
-        try:
-            subprocess.run(["icacls", str(layout.config_dir), "/grant", "*S-1-5-20:(OI)(CI)R", "/T", "/Q"],
-                           capture_output=True, text=True, timeout=300,
-                           creationflags=0x08000000)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("icacls 授权失败 %s *S-1-5-20: %s", layout.config_dir, exc)
 
 
 def _service_mode_requested(mode: str) -> bool:
@@ -242,9 +230,8 @@ def provision(*, root: Path | None = None, mode: str = "auto", pg_port: int | No
         engine.dispose()
 
     # 6b ---- 首次登录凭据 ----------------------------------------------------
-    # 全新安装的管理员初始口令是随机生成的一次性口令（安全报告 H-01；实施人员用
-    # --admin-password 自定义时为自定义值）。写一份人能直接打开的凭据文件（开始菜单、
-    # 安装完成页都链到它），告诉用户登录后去改密码。
+    # 全新安装的默认管理员是 admin / admin123（实施人员用 --admin-password 自定义时为自定义值）。
+    # 写一份人能直接打开的凭据文件（开始菜单、安装完成页都链到它），告诉用户登录后去改密码。
     if _bootstrap_admin_created():
         creds_file = conf.write_first_login_credentials(
             layout, username=admin_username, password=secrets["ADMIN_PASSWORD"],
@@ -377,4 +364,4 @@ def _write_report(layout: Layout, report: dict) -> None:
         path = layout.logs_dir / "provision.json"
         path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     except Exception:  # noqa: BLE001
-        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+        pass

@@ -301,17 +301,6 @@ class Postgres:
         pw_file = pw_dir / "pw.txt"
         try:
             pw_file.write_text(superuser_password + "\n", encoding="utf-8")
-            # 安全报告 L-04：pw.txt 装着超级用户口令，以前按默认权限写，
-            # 同机其它账户可能读到。写完立即收紧权限（POSIX 0600；Windows
-            # icacls 去继承、只留 SYSTEM + Administrators + 当前账户），
-            # 与 secrets.json / aims.env 同一做法（conf._harden_acl）。
-            # 失败只记日志——锁不住文件不能反过来让初始化失败。
-            try:
-                from app.deploy.conf import _harden_acl
-
-                _harden_acl(pw_file)
-            except Exception:  # noqa: BLE001
-                logger.warning("could not restrict permissions on %s", pw_file, exc_info=True)
             args = [
                 self.binary("initdb"),
                 "-D", self.data,

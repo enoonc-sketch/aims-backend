@@ -1,16 +1,17 @@
-"""首次登录初始口令必须先改密码。
+"""首次登录默认管理员口令必须先改密码。
 
-登录 / 刷新 / /auth/me 在口令仍是旧版默认口令（admin / admin123，旧安装遗留）
+登录 / 刷新 / /auth/me 在口令仍是内置默认口令（admin / admin123，未定制安装口令时）
 时返回 must_change_password=true，前端据此把用户送去修改密码，其余功能全部
 挡住。改完密码后标志自动消失（新口令按强度策略不可能再是默认口令）。
-安全报告 H-01 之后，全新安装不再产生默认口令账号（改发随机一次性口令），
-但旧库里仍在用默认口令的账号照样被拦——下面测的就是这套强制改密的门。
 
 服务端也强制：被标记的账号调 /auth/me、改密码、登出、刷新以外的任何 /api
 接口都返回 403 password_change_required，不只靠前端拦。标志有两个来源：
-建账号时打上的列（_bootstrap_admin），以及“当前存着的口令哈希是不是默认口令”
-这一现算检查（覆盖老库升级）。强制改密是无条件的：旧的
-DEV_ADMIN_FORCE_PASSWORD_CHANGE=false 关闭口子已被删除（安全报告 H-01）。
+建账号时打上的列（_bootstrap_admin；H-01 后全新安装是随机一次性口令 +
+无条件强制改密，旧开关已删），以及“当前存着的口令哈希是不是默认口令”
+这一现算检查（覆盖老库升级）。
+
+默认口令本身不动（admin/admin123 仍是全新安装的默认账号），已有数据库的口令也
+不动：标志只认“当前存着的口令哈希是不是默认口令”或建账号时打上的标志。
 """
 from __future__ import annotations
 
@@ -27,12 +28,17 @@ OTHER_PW = "Another-Good-Pw-7"
 
 
 def _make_dev_admin(db, monkeypatch):
-    """建一个带强制改密标志的管理员（口令仍是旧版默认口令），模拟旧安装升级后的状态。
+    """用 _bootstrap_admin 建一个开发管理员（带存着的标志），与全新安装一致。
 
-    安全报告 H-01 之后 _bootstrap_admin 不再产生 admin/admin123 账号，所以这里
-    直接建账号：测的是强制改密的门本身，不是建账号的口令生成。
-    """
-    return _make_user(db, "admin", DEFAULT_PW, is_superuser=True, must_change_password=True)
+    H-01 后全新安装的管理员口令是随机一次性口令（写 first-login.txt），
+    _bootstrap_admin 返回它；测试拿这个口令登录。强制改密无条件生效，
+    旧 DEV_ADMIN_FORCE_PASSWORD_CHANGE 开关已删除。"""
+    monkeypatch.setattr(settings, "APP_ENV", "development")
+    monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_USERNAME", "")
+    monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_PASSWORD", "")
+    monkeypatch.setattr(settings, "ALLOW_DEV_ADMIN", None)
+    init_mod._seed_roles(db)
+    return init_mod._bootstrap_admin(db)
 
 
 def _hdr(tok):
@@ -121,8 +127,8 @@ def test_production_never_flags(anon_client, db_session, monkeypatch):
 
 def test_flagged_user_blocked_except_allowed(anon_client, db_session, monkeypatch):
     """服务端强制：被标记的账号调其他 /api 接口一律 403，只放行 me、改密码、登出、刷新。"""
-    _make_dev_admin(db_session, monkeypatch)
-    body = _login(anon_client, "admin", DEFAULT_PW).json()
+    pw = _make_dev_admin(db_session, monkeypatch)
+    body = _login(anon_client, "admin", pw).json()
     tok, rt = body["access_token"], body["refresh_token"]
     for path in ("/api/v1/devices", "/api/v1/system/settings", "/api/v1/system/users"):
         r = anon_client.get(path, headers=_hdr(tok))
@@ -134,17 +140,17 @@ def test_flagged_user_blocked_except_allowed(anon_client, db_session, monkeypatc
 
 
 def test_changing_password_lifts_the_server_block(anon_client, db_session, monkeypatch):
-    _make_dev_admin(db_session, monkeypatch)
-    body = _login(anon_client, "admin", DEFAULT_PW).json()
+    pw = _make_dev_admin(db_session, monkeypatch)
+    body = _login(anon_client, "admin", pw).json()
     tok = body["access_token"]
     assert anon_client.get("/api/v1/devices", headers=_hdr(tok)).status_code == 403
     r = anon_client.post("/api/v1/auth/change-password", headers=_hdr(tok),
-                         json={"current_password": DEFAULT_PW, "new_password": NEW_PW})
+                         json={"current_password": pw, "new_password": NEW_PW})
     assert r.status_code == 200 and r.json()["must_change_password"] is False
     new = r.json()["access_token"]
     assert anon_client.get("/api/v1/devices", headers=_hdr(new)).status_code == 200
     assert anon_client.get("/api/v1/auth/me", headers=_hdr(new)).json()["must_change_password"] is False
-    assert _login(anon_client, "admin", DEFAULT_PW).status_code == 401      # admin/admin123 作废
+    assert _login(anon_client, "admin", pw).status_code == 401      # 随机一次性口令作废
     again = _login(anon_client, "admin", NEW_PW)
     assert again.status_code == 200 and again.json()["must_change_password"] is False
     # 登出接口在被标记时也是放行的。
@@ -153,18 +159,26 @@ def test_changing_password_lifts_the_server_block(anon_client, db_session, monke
     assert out.status_code == 204
 
 
-def test_force_change_switch_is_gone(anon_client, db_session, monkeypatch):
-    """安全报告 H-01：DEV_ADMIN_FORCE_PASSWORD_CHANGE 关闭口子已被删除，强制改密关不掉。"""
-    from app.core.config import Settings
+def test_test_admin_is_exempt_from_forced_change(anon_client, db_session, monkeypatch):
+    """p1 测试默认账号（TEST_ADMIN_DEFAULT + 回环）是强制改密的唯一例外：
+    admin/admin 直接登录、must_change_password=False、业务接口不拦。
+    （旧 DEV_ADMIN_FORCE_PASSWORD_CHANGE 开关已按 H-01 删除。）"""
+    monkeypatch.setattr(settings, "APP_ENV", "development")
+    monkeypatch.setattr(settings, "TEST_ADMIN_DEFAULT", True)
+    monkeypatch.setattr(settings, "HOST", "127.0.0.1")
+    assert settings.test_admin_active
+    # ensure_test_admin 走真实 session 工厂；这里把工厂指到测试会话的连接上
+    from sqlalchemy.orm import sessionmaker
 
-    fresh = Settings(_env_file=None, SECRET_KEY="k" * 8 + "Xy7-" * 12)
-    assert not hasattr(fresh, "DEV_ADMIN_FORCE_PASSWORD_CHANGE")
-    # 即便有人在环境变量里写了这个开关，Settings 也直接忽略（extra="ignore"），门照样拦。
-    monkeypatch.setenv("DEV_ADMIN_FORCE_PASSWORD_CHANGE", "false")
-    _make_dev_admin(db_session, monkeypatch)
-    body = _login(anon_client, "admin", DEFAULT_PW).json()
-    assert body["must_change_password"] is True
-    assert anon_client.get("/api/v1/devices", headers=_hdr(body["access_token"])).status_code == 403
+    import app.db.session as session_mod
+    from app.services.test_admin import ensure_test_admin
+
+    factory = sessionmaker(bind=db_session.get_bind(), future=True)
+    monkeypatch.setattr(session_mod, "get_session_factory", lambda: factory)
+    ensure_test_admin()
+    body = _login(anon_client, "admin", "admin").json()
+    assert body["must_change_password"] is False
+    assert anon_client.get("/api/v1/devices", headers=_hdr(body["access_token"])).status_code == 200
 
 
 def test_custom_bootstrap_password_is_not_flagged(anon_client, db_session, monkeypatch):

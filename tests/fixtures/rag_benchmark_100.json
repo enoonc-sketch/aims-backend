@@ -1,0 +1,91 @@
+[
+  {
+    "case_id": "RAG-001",
+    "category": "故障现象检索",
+    "query_text": "Methane reading is high, what should I check?",
+    "device_model": "GC-2000",
+    "expected_chunk_ids": [
+      1
+    ],
+    "expected_content_contains": "Methane reading is high"
+  },
+  {
+    "case_id": "RAG-002",
+    "category": "部件检索",
+    "query_text": "sample line leak check",
+    "device_model": "GC-2000",
+    "component": "sample line",
+    "expected_chunk_ids": [
+      1
+    ],
+    "expected_content_contains": "sample line leak"
+  },
+  {
+    "case_id": "RAG-003",
+    "category": "标气检索",
+    "query_text": "calibration gas purity problem",
+    "expected_chunk_ids": [
+      1
+    ],
+    "expected_content_contains": "calibration gas purity"
+  },
+  {
+    "case_id": "RAG-004",
+    "category": "维修步骤检索",
+    "query_text": "GC-2000 column replacement procedure",
+    "device_model": "GC-2000",
+    "component": "column",
+    "expected_chunk_ids": [
+      2
+    ],
+    "expected_content_contains": "column replacement"
+  },
+  {
+    "case_id": "RAG-005",
+    "category": "维修步骤检索",
+    "query_text": "how to replace the column and leak check",
+    "expected_chunk_ids": [
+      2
+    ],
+    "expected_content_contains": "replace column"
+  },
+  {
+    "case_id": "RAG-006",
+    "category": "载气检索",
+    "query_text": "isolate carrier gas before maintenance",
+    "expected_chunk_ids": [
+      2
+    ],
+    "expected_content_contains": "isolate carrier gas"
+  },
+  {
+    "case_id": "RAG-007",
+    "category": "故障码精确匹配",
+    "query_text": "detector flame out alarm",
+    "device_model": "GC-2000",
+    "component": "FID",
+    "alarm_code": "FID_FLAME_OUT",
+    "expected_chunk_ids": [
+      3
+    ],
+    "expected_content_contains": "flame out"
+  },
+  {
+    "case_id": "RAG-008",
+    "category": "故障现象检索",
+    "query_text": "Flame Ionization Detector flame out",
+    "expected_chunk_ids": [
+      3
+    ],
+    "expected_content_contains": "Flame Ionization Detector"
+  },
+  {
+    "case_id": "RAG-009",
+    "category": "气源检索",
+    "query_text": "hydrogen and air supply pressures for detector",
+    "expected_chunk_ids": [
+      3
+    ],
+    "expected_content_contains": "hydrogen and air supply"
+  }
+]

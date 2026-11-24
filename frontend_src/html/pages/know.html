@@ -1,0 +1,30 @@
+<div class="page" id="page-know">
+<div class="tabs">
+<button class="tab-btn active" onclick="switchKbTab('search',this)">Search</button>
+<button class="tab-btn" onclick="switchKbTab('upload',this)">Upload</button>
+<button class="tab-btn" onclick="switchKbTab('rag',this)">RAG Chat</button>
+</div>
+<div class="tc active" id="kb-search">
+<input type="text" id="kbSearch" placeholder="Search knowledge base..." style="width:100%;padding:12px;border:1px solid #d9d9d9;border-radius:6px;margin-bottom:16px" oninput="searchKB()">
+<div id="kbResults"></div>
+</div>
+<div class="tc" id="kb-upload">
+<div style="margin-bottom:8px"><button class="btn btn-link" style="padding-left:0" onclick="downloadTemplate('/knowledge/documents/import/template')">下载导入模板</button></div>
+<div class="upload-zone" onclick="document.getElementById('docInput').click()" style="margin-bottom:16px">
+<div style="font-size:48px;margin-bottom:12px">📄</div>
+<div style="font-size:16px;color:#333;margin-bottom:8px">Click or drag file here</div>
+<div style="font-size:12px;color:#999">批量导入：每行一篇文档，支持 .csv / .xlsx / .xls（标题+内容两列，自动识别中英文表头）</div>
+<input type="file" id="docInput" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleTableImport(this,'/knowledge/documents/import','uploadStatus',null,function(){loadKnowledgeDocsFromDatabase();})">
+</div>
+<div id="uploadStatus"></div>
+<div id="kbDocList" style="margin-top:16px"></div>
+</div>
+<div class="tc" id="kb-rag">
+<div class="form-group"><label>Your Question</label><input type="text" id="ragQuestion" placeholder="Ask about analyzer maintenance..." onkeydown="if(event.key==='Enter')askRAG()"></div>
+<div class="ai-row"><label class="ai-muted"><input type="checkbox" id="ragScope"> <span data-ai-i18n="kbScope">Also use live data of the device selected in AI Center:</span></label></div>
+<button class="btn btn-primary" onclick="askRAG()">Ask</button>
+<div id="ragAnswer" style="margin-top:16px;padding:16px;background:#f9f9f9;border-radius:8px"></div>
+</div>
+</div>
+
+

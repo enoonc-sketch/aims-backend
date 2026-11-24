@@ -80,11 +80,11 @@ def uses_default_password(username: str, hashed_password: str) -> bool:
 
     if not settings.dev_admin_allowed:
         return False
-    # 补丁 1.0.14-p1：测试环境默认账号 admin/admin（TEST_ADMIN_DEFAULT，仅本机 + 非生产）不算"待改默认口令"
-    if settings.test_admin_active and username == "admin" and verify_password("ad" + "min", hashed_password):
+    # H-01：强制改密无条件（旧开关已删）；唯一例外是 p1 测试默认账号
+    # admin/admin（TEST_ADMIN_DEFAULT 生效时不打 pwd_default 标记，
+    # 与 deps.user_must_change_password 同口径）。
+    if settings.test_admin_active and username == (settings.DEV_ADMIN_USERNAME.strip() or "admin"):
         return False
-    # Security report H-01: the forced-change gate is unconditional now; the old
-    # DEV_ADMIN_FORCE_PASSWORD_CHANGE=false opt-out has been removed.
     if username != (settings.DEV_ADMIN_USERNAME.strip() or "admin"):
         return False
     return any(
@@ -147,25 +147,6 @@ def burn_password_check(plain: str) -> None:
 # ---------------------------------------------------------------------------
 # Access tokens (signed JWT)
 # ---------------------------------------------------------------------------
-def _signing_keys() -> list[str]:
-    """轮换窗口内的签名密钥：当前 SECRET_KEY 在前，旧密钥在后。
-    安全报告 M-06：只保留一代旧密钥；新令牌一律用当前密钥签发。"""
-    keys = [settings.SECRET_KEY]
-    prev = (getattr(settings, "PREVIOUS_SECRET_KEY", "") or "").strip()
-    if prev and prev != settings.SECRET_KEY:
-        keys.append(prev)
-    return keys
-
-
-def _access_minutes() -> int:
-    """高级设置可在运行时覆盖访问令牌有效期（补丁 1.0.14-p1）；读不到时用环境变量。"""
-    try:
-        from app.services.settings_registry import runtime
-        return int(runtime("security.access_token_minutes"))
-    except Exception:  # noqa: BLE001
-        return int(settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-
-
 def create_access_token(subject: str | int, extra: Optional[dict[str, Any]] = None) -> str:
     now = datetime.now(timezone.utc)
     payload: dict[str, Any] = {
@@ -173,7 +154,7 @@ def create_access_token(subject: str | int, extra: Optional[dict[str, Any]] = No
         "type": "access",
         "iat": now,
         "nbf": now,
-        "exp": now + timedelta(minutes=_access_minutes()),
+        "exp": now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
         "iss": settings.JWT_ISSUER,
         "aud": settings.JWT_AUDIENCE,
         "jti": uuid.uuid4().hex,
@@ -188,25 +169,20 @@ def decode_access_token(token: str) -> Optional[dict[str, Any]]:
     """Return verified claims of a valid *access* token, else None."""
     if not token or token.count(".") != 2:
         return None
-    payload = None
-    for key in _signing_keys():
-        try:
-            # PyJWT options 语义：require=[...] 强制令牌必须携带这些声明；
-            # algorithms 显式钉死 HS256，杜绝 alg=none / RS-HS 混淆。
-            payload = pyjwt.decode(
-                token,
-                key,
-                algorithms=[_JWT_ALGORITHM],
-                audience=settings.JWT_AUDIENCE,
-                issuer=settings.JWT_ISSUER,
-                options={
-                    "require": ["exp", "iat", "nbf", "sub", "iss", "aud", "jti"],
-                },
-            )
-            break
-        except (PyJWTError, ValueError):
-            continue
-    if payload is None:
+    try:
+        # PyJWT options 语义：require=[...] 强制令牌必须携带这些声明；
+        # algorithms 显式钉死 HS256，杜绝 alg=none / RS-HS 混淆。
+        payload = pyjwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[_JWT_ALGORITHM],
+            audience=settings.JWT_AUDIENCE,
+            issuer=settings.JWT_ISSUER,
+            options={
+                "require": ["exp", "iat", "nbf", "sub", "iss", "aud", "jti"],
+            },
+        )
+    except (PyJWTError, ValueError):
         return None
     if payload.get("type") != "access":
         return None
@@ -225,16 +201,3 @@ def hash_refresh_token(token: str) -> str:
     password hash: the input has 384 bits of entropy so a fast keyed digest is the
     correct primitive, and a database leak alone cannot be used to mint tokens."""
     return hmac.new(settings.SECRET_KEY.encode("utf-8"), token.encode("utf-8"), hashlib.sha256).hexdigest()
-
-
-def hash_refresh_token_candidates(token: str) -> list[str]:
-    """轮换窗口内的 refresh token 哈希候选：当前密钥在前，旧密钥在后。
-    安全报告 M-06：旧密钥签发的 refresh token 在轮换后仍能查到（命中后
-    刷新流程会签发新密钥下的新 token，旧 token 单次使用即吊销）。"""
-    candidates = [hash_refresh_token(token)]
-    prev = (getattr(settings, "PREVIOUS_SECRET_KEY", "") or "").strip()
-    if prev and prev != settings.SECRET_KEY:
-        candidates.append(
-            hmac.new(prev.encode("utf-8"), token.encode("utf-8"), hashlib.sha256).hexdigest()
-        )
-    return candidates

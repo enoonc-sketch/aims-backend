@@ -45,9 +45,7 @@ if exist requirements-exe.lock (
 ) else if exist requirements-exe.txt (
     pip install -r requirements-exe.txt
 ) else (
-    echo [ERROR] requirements-exe.txt was not found in %CD% - run this script from the project folder.
-    pause
-    exit /b 1
+    pip install "fastapi" "uvicorn" "websockets" "sqlalchemy" "pydantic" "pydantic-settings" "python-dotenv" "python-multipart" "httpx" "bcrypt>=4.1,<6" "defusedxml" "python-jose[cryptography]" "pandas" "openpyxl" "xlrd" "apscheduler==3.10.4" "pyinstaller"
 )
 if errorlevel 1 (
     echo [ERROR] Core pip install failed
@@ -97,11 +95,10 @@ if not exist frontend.html (
     for %%F in (AIMS_*.html) do copy /Y "%%F" frontend.html >nul
 )
 
-REM do NOT delete "build\": it holds the project's own release scripts (see build_exe.bat)
-if exist .pyi-work rmdir /s /q .pyi-work
+if exist build rmdir /s /q build
 if exist dist\AIMS-Backend.exe del /f dist\AIMS-Backend.exe
 
-pyinstaller --noconfirm --clean --workpath .pyi-work --onefile --console --name AIMS-Backend --icon assets\aims.ico --add-data "frontend.html;." --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import uvicorn --hidden-import fastapi --hidden-import starlette --hidden-import sqlalchemy --hidden-import pydantic --hidden-import pydantic_settings --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import pandas --hidden-import openpyxl --hidden-import xlrd --hidden-import webview --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms --hidden-import proxy_tools --hidden-import bottle --hidden-import clr_loader --hidden-import pythonnet --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module watchfiles --exclude-module uvloop --exclude-module httptools --exclude-module pytest run_standalone.py
+pyinstaller --noconfirm --clean --onefile --console --name AIMS-Backend --icon assets\aims.ico --add-data "frontend.html;." --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import uvicorn --hidden-import fastapi --hidden-import starlette --hidden-import sqlalchemy --hidden-import pydantic --hidden-import pydantic_settings --hidden-import app --hidden-import app.main --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import pandas --hidden-import openpyxl --hidden-import xlrd --hidden-import webview --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms --hidden-import clr_loader --hidden-import pythonnet --hidden-import proxy_tools --hidden-import bottle --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module watchfiles --exclude-module uvloop --exclude-module httptools --exclude-module pytest run_standalone.py
 
 if errorlevel 1 (
     echo BUILD FAILED

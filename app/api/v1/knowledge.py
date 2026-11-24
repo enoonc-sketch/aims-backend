@@ -26,7 +26,25 @@ _IMPORT_SPEC = {
     "title": ("title", "标题", "文档标题", "名称"),
     "content": ("content", "内容", "正文", "content_text", "text"),
     "doc_type": ("doc_type", "type", "类型", "文档类型"),
+    # RAG 2.0 structured metadata columns (optional; absent = NULL)
+    "device_family": ("device_family", "设备系列", "系列"),
+    "device_model": ("device_model", "设备型号", "型号"),
+    "component": ("component", "部件", "组件", "关键部件"),
+    "alarm_code": ("alarm_code", "报警代码", "故障代码", "报警码"),
+    "fault_type": ("fault_type", "故障类别", "故障类型"),
+    "symptom": ("symptom", "故障现象", "现象"),
+    "cause": ("cause", "根因", "原因", "根因分析"),
+    "solution": ("solution", "处置", "维修步骤", "解决方案", "处理方法"),
+    "document_source": ("document_source", "文档来源", "来源"),
+    "document_version": ("document_version", "文档版本", "版本"),
+    "applicable_condition": ("applicable_condition", "适用工况", "工况"),
 }
+
+_CHUNK_META_FIELDS = (
+    "device_family", "device_model", "component", "alarm_code", "fault_type",
+    "symptom", "cause", "solution", "document_source", "document_version",
+    "applicable_condition",
+)
 
 
 @router.get("/documents", response_model=list[KnowledgeDocumentOut])
@@ -43,8 +61,8 @@ def list_documents(
     return db.scalars(stmt).all()
 
 
-@router.post("/documents", response_model=KnowledgeDocumentOut, status_code=201)
-def create_document(payload: KnowledgeDocumentCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("knowledge.write"))):
+@router.post("/documents", response_model=KnowledgeDocumentOut, status_code=201, dependencies=[Depends(require_permission("knowledge.write"))])
+def create_document(payload: KnowledgeDocumentCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     doc = KnowledgeDocument(**payload.model_dump(), status="ready")
     db.add(doc)
     db.commit()
@@ -60,8 +78,8 @@ def get_document(doc_id: int, db: Session = Depends(get_db)):
     return doc
 
 
-@router.delete("/documents/{doc_id}", status_code=204)
-def delete_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("knowledge.write"))):
+@router.delete("/documents/{doc_id}", status_code=204, dependencies=[Depends(require_permission("knowledge.write"))])
+def delete_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     doc = db.get(KnowledgeDocument, doc_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -83,8 +101,8 @@ def download_documents_import_template():
     )
 
 
-@router.post("/documents/import", response_model=TableImportResult, status_code=201)
-async def import_documents(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(require_permission("knowledge.write"))):
+@router.post("/documents/import", response_model=TableImportResult, status_code=201, dependencies=[Depends(require_permission("knowledge.write"))])
+async def import_documents(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-import knowledge documents from an uploaded CSV/Excel file
     (知识库 -> 批量导入). Each row becomes one KnowledgeDocument (title/doc_type)
     plus a single KnowledgeChunk holding that row's `content` column, embedded
@@ -108,7 +126,7 @@ async def import_documents(file: UploadFile = File(...), db: Session = Depends(g
         raise HTTPException(status_code=400, detail="Could not detect required column content (内容/正文)")
 
     warnings: list[str] = []
-    rows_to_insert: list[tuple[str, Optional[str], str]] = []  # (title, doc_type, content)
+    rows_to_insert: list[tuple[str, Optional[str], str, dict]] = []  # (title, doc_type, content, metadata)
 
     for i in range(len(df)):
         row = df.iloc[i]
@@ -120,20 +138,26 @@ async def import_documents(file: UploadFile = File(...), db: Session = Depends(g
         if not title:
             title = content[:50] + ("…" if len(content) > 50 else "")
         doc_type = table_import.clean_str(table_import.row_value(row, columns_detected, "doc_type"))
-        rows_to_insert.append((title, doc_type, content))
+        metadata = {
+            f: table_import.clean_str(table_import.row_value(row, columns_detected, f))
+            for f in _CHUNK_META_FIELDS
+            if f in columns_detected
+        }
+        metadata = {k: v for k, v in metadata.items() if v}
+        rows_to_insert.append((title, doc_type, content, metadata))
 
     inserted = 0
     if rows_to_insert:
         from app.services.rag import embed_texts
 
         try:
-            contents = [c for _, _, c in rows_to_insert]
+            contents = [c for _, _, c, _ in rows_to_insert]
             vectors = await embed_texts(contents, db=db)
-            for idx, (title, doc_type, content) in enumerate(rows_to_insert):
+            for idx, (title, doc_type, content, metadata) in enumerate(rows_to_insert):
                 doc = KnowledgeDocument(title=title, doc_type=doc_type, status="ready")
                 db.add(doc)
                 db.flush()
-                chunk = KnowledgeChunk(document_id=doc.id, chunk_index=0, content=content)
+                chunk = KnowledgeChunk(document_id=doc.id, chunk_index=0, content=content, **metadata)
                 if vectors:
                     chunk.embedding = vectors[idx]
                 db.add(chunk)
@@ -157,12 +181,14 @@ async def import_documents(file: UploadFile = File(...), db: Session = Depends(g
     )
 
 
-@router.post("/chunks", response_model=KnowledgeChunkOut, status_code=201)
-async def create_chunk(payload: KnowledgeChunkCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("knowledge.write"))):
+@router.post("/chunks", response_model=KnowledgeChunkOut, status_code=201, dependencies=[Depends(require_permission("knowledge.write"))])
+async def create_chunk(payload: KnowledgeChunkCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     doc = db.get(KnowledgeDocument, payload.document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
-    data = payload.model_dump()
+    # exclude_none so optional metadata left unset keeps column defaults
+    # (authority_weight / is_active are NOT NULL with defaults).
+    data = payload.model_dump(exclude_none=True)
     # optional embedding
     from app.services.rag import embed_texts
     vectors = await embed_texts([payload.content], db=db)
@@ -188,15 +214,28 @@ def list_chunks(doc_id: int, db: Session = Depends(get_db)):
 async def search_knowledge(
     q: str = Query(..., min_length=1, description="Semantic / keyword search over knowledge chunks"),
     limit: int = Query(10, ge=1, le=50),
+    device_family: Optional[str] = Query(None, description="Filter/rerank by device family"),
+    device_model: Optional[str] = Query(None, description="Filter/rerank by device model"),
+    component: Optional[str] = Query(None, description="Filter/rerank by component"),
+    alarm_code: Optional[str] = Query(None, description="Filter/rerank by alarm/fault code"),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    """Hybrid search: real embedding-model similarity when a local model is downloaded (or AI_API_KEY set), else bag-of-words cosine."""
-    from app.services.rag import embed_texts, search_chunks
+    """Hybrid search (RAG 2.0): multi-channel recall + RRF fusion + domain
+    rerank, with real embedding-model similarity when a local model is
+    downloaded (or AI_API_KEY set), else bag-of-words. Each response item
+    carries the search's trace_id and the chunk's citation provenance."""
+    from app.services.rag import embed_texts, search_hybrid
     emb = None
     vectors = await embed_texts([q], db=db)
     if vectors:
         emb = vectors[0]
-    hits = search_chunks(db, q, limit=limit, query_embedding=emb)
+    hits, trace_id = search_hybrid(
+        db, q, limit=limit, query_embedding=emb,
+        device_family=device_family, device_model=device_model,
+        component=component, alarm_code=alarm_code,
+        user_id=getattr(user, "id", None),
+    )
     return [
         KnowledgeSearchResult(
             chunk_id=chunk.id,
@@ -204,6 +243,12 @@ async def search_knowledge(
             document_title=title,
             content=chunk.content,
             score=round(score, 4),
+            trace_id=trace_id,
+            document_source=chunk.document_source,
+            document_version=chunk.document_version,
+            device_model=chunk.device_model,
+            component=chunk.component,
+            alarm_code=chunk.alarm_code,
         )
         for chunk, title, score in hits
     ]

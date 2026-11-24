@@ -1,347 +1,376 @@
-"""网络配置（补丁 1.0.14-p1）：系统设置 → 网络配置。
+"""网络配置（aims.env 网络项）读写与网络诊断工具。
 
-管理的都是写在 aims.env、**重启后生效**的网络参数（它们在进程启动时被读取：监听地址/端口由
-uvicorn 绑定、跨域与可信主机中间件在启动时构造、出站代理由 httpx/urllib 在进程环境里读取）。
-所以这里只做三件事：读出当前值 → 严格校验 → 原地改写 aims.env 里对应的行（保留注释与其他配置），
-并明确告诉调用方“需要重启”。不在运行中热改，避免出现“界面显示已改、实际没生效”的假象。
+第 9 处断裂补齐（2026-11-24）：阶段 F 拆出的
+``app/services/system/network_service.py`` 引用本模块
+（DEFAULTS/KEYS/NetworkConfigError/snapshot/read_file_values/normalize/
+write_values/diagnose/dns_lookup/check_gateways），但模块从未存在，
+导致 GET/PUT /system/network、/system/network/test|dns|gateways 全部 500。
 
-参数：
-- HOST              监听范围：127.0.0.1（仅本机，默认）/ 0.0.0.0（局域网，所有网卡）。
-                    不允许填具体网卡 IP：托盘、自检都通过 127.0.0.1 访问后端，填具体 IP 会让它们全部连不上。
-- PORT              1024–65535；改成别的端口时必须当前空闲。
-- ALLOWED_HOSTS     允许的 Host 头（逗号分隔，空 = 不限制）。
-- CORS_ORIGINS      允许的跨域来源（scheme://host[:port]，不允许 * / null）。
-- TRUSTED_PROXY_IPS 可信反向代理 IP / 网段（只有它们的 X-Forwarded-* 会被采信）。
-- HTTP_PROXY / HTTPS_PROXY / NO_PROXY  出站代理（模型/引擎下载、外部数据抓取、外部 AI 接口用）。
-                    NO_PROXY 自动保证包含 127.0.0.1,localhost,::1——否则本机自检和托盘会被代理拦下。
+设计口径（与旧前端 17-system 网络页签 + Vue NetworkPanel 的期望结构一致）：
+  * 只管理 8 个网络键，写入 aims.env，重启后生效；
+  * snapshot 给出「文件值（重启后生效）+ 待重启键 + 访问地址 + 文件路径」；
+  * normalize 做逐项校验，错误以 {键: 说明} 形式经 NetworkConfigError.errors
+    返回给前端逐项展示；HOST 改 0.0.0.0 必须 confirm_lan，测试管理员模式
+    下禁止非回环监听（与 core.config 的启动校验口径一致）；
+  * diagnose/dns_lookup/check_gateways 只做 TCP 握手与 DNS 解析，
+    任意目标必须先过调用方注入的 target_allowed（SSRF 守卫），
+    网关检测的目标只来自网关表，不构成端口扫描面。
 """
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 import socket
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Optional
 from urllib.parse import urlparse
 
-LOOPBACK = "127.0.0.1"
-LAN = "0.0.0.0"
-HOST_CHOICES = (LOOPBACK, LAN)
-LOCAL_NO_PROXY = ("127.0.0.1", "localhost", "::1")
+KEYS = (
+    "HOST",
+    "PORT",
+    "ALLOWED_HOSTS",
+    "CORS_ORIGINS",
+    "TRUSTED_PROXY_IPS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+)
 
-KEYS = ("HOST", "PORT", "ALLOWED_HOSTS", "CORS_ORIGINS", "TRUSTED_PROXY_IPS",
-        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
-DEFAULTS = {"HOST": LOOPBACK, "PORT": "8000", "ALLOWED_HOSTS": "", "CORS_ORIGINS": "",
-            "TRUSTED_PROXY_IPS": "", "HTTP_PROXY": "", "HTTPS_PROXY": "", "NO_PROXY": ""}
+DEFAULTS = {
+    "HOST": "127.0.0.1",
+    "PORT": "8000",
+    "ALLOWED_HOSTS": "",
+    "CORS_ORIGINS": "",
+    "TRUSTED_PROXY_IPS": "",
+    "HTTP_PROXY": "",
+    "HTTPS_PROXY": "",
+    "NO_PROXY": "",
+}
 
-_HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)(\*\.)?[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-                          r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_PROXY_SCHEMES = {"http", "https", "socks5", "socks5h"}
 
 
 class NetworkConfigError(ValueError):
+    """网络配置校验失败；errors 为 {键: 说明}，供前端逐项展示。"""
+
     def __init__(self, errors: dict[str, str]):
-        super().__init__("; ".join(f"{k}: {v}" for k, v in errors.items()))
         self.errors = errors
+        super().__init__("; ".join(f"{k}: {v}" for k, v in errors.items()))
 
 
-# --------------------------------------------------------------------------- 文件
-def env_path() -> Path:
+# ------------------------------------------------------------------ 文件定位
+def env_file_path() -> Path:
+    """aims.env 路径：AIMS_ENV_FILE 覆盖优先，否则按安装布局取。"""
+    override = os.environ.get("AIMS_ENV_FILE", "").strip()
+    if override:
+        return Path(override).expanduser()
     from app.deploy.paths import load_layout
 
     return load_layout().env_file
 
 
-def read_file_values(path: Optional[Path] = None) -> dict[str, str]:
-    from app.deploy.conf import parse_env_file
+def _parse_env_text(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if key:
+            out[key] = value
+    return out
 
-    return parse_env_file(path or env_path())
+
+def read_file_values() -> dict[str, str]:
+    """读 aims.env 中已落盘的网络键（文件不存在返回空 dict）。"""
+    try:
+        text = env_file_path().read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return {}
+    parsed = _parse_env_text(text)
+    return {k: parsed[k] for k in KEYS if k in parsed}
 
 
-def write_values(updates: dict[str, str], path: Optional[Path] = None) -> Path:
-    """原地改写 KEY=VALUE 行：已有的替换、没有的追加；注释、空行、其他配置一字不动。
-    先写临时文件再替换，写一半崩溃不会留下半个配置文件。"""
-    path = path or env_path()
+def write_values(values: dict[str, str]) -> Path:
+    """把网络键写回 aims.env：原位替换已有行、追加缺失行，其余内容原样保留。
+
+    不重写整文件（render_env 会丢注释与顺序）；权限不足时 PermissionError
+    自然上抛，由路由层转成 500 提示。
+    """
+    path = env_file_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
     try:
         lines = path.read_text(encoding="utf-8-sig").splitlines()
     except FileNotFoundError:
         lines = []
-    seen: set[str] = set()
-    out: list[str] = []
-    for line in lines:
+    remaining = dict(values)
+    for i, line in enumerate(lines):
         stripped = line.strip()
-        key = stripped.partition("=")[0].strip() if "=" in stripped and not stripped.startswith("#") else None
-        if key in updates:
-            if key in seen:
-                continue                      # 重复的旧行只保留第一处（已替换）
-            seen.add(key)
-            out.append(f"{key}={updates[key]}")
-        else:
-            out.append(line)
-    added = [k for k in updates if k not in seen]
-    if added:
-        out += ["", "# 网络配置（系统设置 → 网络配置 写入）"] + [f"{k}={updates[k]}" for k in added]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
-    tmp.replace(path)
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key = stripped.partition("=")[0].strip()
+        if key in remaining:
+            lines[i] = f"{key}={remaining.pop(key)}"
+    for key, value in remaining.items():
+        lines.append(f"{key}={value}")
+    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     try:
-        from app.deploy.conf import _harden_acl
-        _harden_acl(path)
-    except Exception:  # noqa: BLE001
-        import logging
-        logging.getLogger(__name__).debug("acl harden skipped", exc_info=True)
+        os.chmod(path, 0o640)
+    except OSError:
+        pass
     return path
 
 
-# --------------------------------------------------------------------------- 校验
-def _split(v: str) -> list[str]:
-    return [x.strip() for x in str(v or "").split(",") if x.strip()]
+# ------------------------------------------------------------------ 校验
+def _split_list(value: str) -> list[str]:
+    return [p.strip() for p in value.split(",") if p.strip()]
 
 
-def port_free(port: int) -> bool:
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        s.settimeout(0.3)
-        return s.connect_ex(("127.0.0.1", port)) != 0
-    finally:
-        s.close()
+def normalize(values: dict, current: dict | None = None, *,
+              test_admin: bool = False, confirm_lan: bool = False) -> dict[str, str]:
+    """校验并清洗待写入的网络键；全部合法才返回清洗后的 dict。
 
-
-def _proxy_url(v: str, key: str, errors: dict[str, str]) -> str:
-    v = (v or "").strip()
-    if not v:
-        return ""
-    p = urlparse(v if "://" in v else "http://" + v)
-    if p.scheme not in ("http", "https", "socks5", "socks5h"):
-        errors[key] = "只支持 http:// https:// socks5://"
-    elif not p.hostname or not p.port:
-        errors[key] = "需要写成 地址:端口，例如 http://10.0.0.1:8080"
-    elif p.username or p.password:
-        errors[key] = "不支持在代理地址里写账号密码（会明文落盘）；请使用不需要认证的代理或在代理侧放行本机"
-    else:
-        return f"{p.scheme}://{p.hostname}:{p.port}"
-    return v
-
-
-def normalize(values: dict[str, Any], *, current: dict[str, str], test_admin: bool = False,
-              confirm_lan: bool = False, check_port: bool = True) -> dict[str, str]:
-    """校验并规范化；有错误抛 NetworkConfigError（errors 为 {字段: 原因}）。只返回本次提交的字段。"""
+    current 为「默认值+文件值」合并后的现行生效值（用于局域网确认判断）。
+    """
+    current = current or {}
     errors: dict[str, str] = {}
-    out: dict[str, str] = {}
-    unknown = [k for k in values if k not in KEYS]
-    if unknown:
-        errors["_"] = "不支持的配置项：" + ", ".join(unknown)
-    for k, raw in values.items():
-        if k not in KEYS:
+    clean: dict[str, str] = {}
+
+    for key, raw in (values or {}).items():
+        if key not in KEYS:
+            errors[str(key)] = "未知配置项"
             continue
-        v = "" if raw is None else str(raw).strip()
-        if any(ord(c) < 32 for c in v) or len(v) > 1000:
-            errors[k] = "包含非法字符或过长"
-            continue
-        if k == "HOST":
-            if v not in HOST_CHOICES:
-                errors[k] = "只能是 127.0.0.1（仅本机）或 0.0.0.0（局域网）"
-            elif v == LAN and current.get("HOST", LOOPBACK) != LAN and not confirm_lan:
-                errors[k] = "开放到局域网需要确认风险（confirm_lan）：局域网内的其他电脑都能访问登录页，未配 HTTPS 时口令明文传输"
-            elif v == LAN and test_admin:
-                errors[k] = "已开启测试默认账号（TEST_ADMIN_DEFAULT），不能开放到局域网；请先关闭它"
-            out[k] = v
-        elif k == "PORT":
-            if not v.isdigit() or not (1024 <= int(v) <= 65535):
-                errors[k] = "端口必须是 1024–65535 的整数"
-            elif check_port and v != str(current.get("PORT", "8000")) and not port_free(int(v)):
-                errors[k] = f"端口 {v} 已被其他程序占用"
-            out[k] = v
-        elif k == "ALLOWED_HOSTS":
-            bad = [h for h in _split(v) if not (_HOSTNAME_RE.match(h) or _is_ip(h))]
+        value = "" if raw is None else str(raw).strip()
+
+        if key == "HOST":
+            if value not in ("127.0.0.1", "0.0.0.0"):
+                errors[key] = "监听地址只能是 127.0.0.1（仅本机）或 0.0.0.0（局域网）"
+            elif value == "0.0.0.0" and current.get("HOST") != "0.0.0.0" and not confirm_lan:
+                errors[key] = "改为局域网监听（0.0.0.0）需要确认"
+            elif test_admin and value not in _LOOPBACK_HOSTS:
+                errors[key] = "测试管理员模式下只能监听本机地址"
+            else:
+                clean[key] = value
+
+        elif key == "PORT":
+            if not value.isdigit() or not (1024 <= int(value) <= 65535):
+                errors[key] = "端口须为 1024–65535 的整数"
+            else:
+                clean[key] = str(int(value))
+
+        elif key == "ALLOWED_HOSTS":
+            bad = [h for h in _split_list(value)
+                   if h == "*" or not _HOSTNAME_RE.match(h)]
             if bad:
-                errors[k] = "不是合法的主机名/IP：" + ", ".join(bad)
-            out[k] = ",".join(_split(v))
-        elif k == "CORS_ORIGINS":
+                errors[key] = f"主机名不合法：{', '.join(bad)}（逗号分隔，不带协议与端口，不允许 *）"
+            else:
+                clean[key] = ",".join(_split_list(value))
+
+        elif key == "CORS_ORIGINS":
             bad = []
-            for o in _split(v):
-                p = urlparse(o)
-                if o in ("*", "null") or p.scheme not in ("http", "https") or not p.netloc or p.path not in ("", "/"):
-                    bad.append(o)
+            for origin in _split_list(value):
+                parsed = urlparse(origin)
+                if origin == "*" or parsed.scheme not in ("http", "https") or not parsed.hostname:
+                    bad.append(origin)
             if bad:
-                errors[k] = "必须是 http(s)://主机[:端口]，不能是 * / null：" + ", ".join(bad)
-            out[k] = ",".join(o.rstrip("/") for o in _split(v))
-        elif k == "TRUSTED_PROXY_IPS":
+                errors[key] = f"跨域来源不合法：{', '.join(bad)}（形如 https://ui.example.com，不允许 *）"
+            else:
+                clean[key] = ",".join(_split_list(value))
+
+        elif key == "TRUSTED_PROXY_IPS":
             bad = []
-            for x in _split(v):
+            for entry in _split_list(value):
                 try:
-                    ipaddress.ip_network(x, strict=False)
+                    ipaddress.ip_network(entry, strict=False)
                 except ValueError:
-                    bad.append(x)
+                    bad.append(entry)
             if bad:
-                errors[k] = "不是合法的 IP 或网段：" + ", ".join(bad)
-            out[k] = ",".join(_split(v))
-        elif k in ("HTTP_PROXY", "HTTPS_PROXY"):
-            out[k] = _proxy_url(v, k, errors)
-        elif k == "NO_PROXY":
-            items = _split(v)
-            for loc in LOCAL_NO_PROXY:              # 本机永远不走代理
-                if loc not in items:
-                    items.append(loc)
-            out[k] = ",".join(items)
-    # 设了代理却没提交 NO_PROXY：自动补上本机例外
-    if (out.get("HTTP_PROXY") or out.get("HTTPS_PROXY")) and "NO_PROXY" not in out:
-        items = _split(current.get("NO_PROXY", ""))
-        out["NO_PROXY"] = ",".join(items + [x for x in LOCAL_NO_PROXY if x not in items])
+                errors[key] = f"IP/CIDR 不合法：{', '.join(bad)}"
+            else:
+                clean[key] = ",".join(_split_list(value))
+
+        elif key in ("HTTP_PROXY", "HTTPS_PROXY"):
+            if not value:
+                clean[key] = ""
+            else:
+                parsed = urlparse(value)
+                if parsed.scheme not in _PROXY_SCHEMES or not parsed.hostname:
+                    errors[key] = "代理须为完整 URL，形如 http://10.0.0.1:8080"
+                else:
+                    try:
+                        _ = parsed.port
+                    except ValueError:
+                        errors[key] = "代理端口不合法"
+                    else:
+                        clean[key] = value
+
+        elif key == "NO_PROXY":
+            clean[key] = ",".join(_split_list(value))
+
     if errors:
         raise NetworkConfigError(errors)
-    return out
+    return clean
 
 
-def _is_ip(v: str) -> bool:
-    try:
-        ipaddress.ip_address(v)
-        return True
-    except ValueError:
-        return False
-
-
-# --------------------------------------------------------------------------- 状态 / 诊断
-def local_addresses() -> list[str]:
-    """本机 IPv4 地址（去掉回环），用于显示局域网访问地址。"""
-    addrs: set[str] = set()
+# ------------------------------------------------------------------ 快照
+def local_ipv4_addresses() -> list[str]:
+    """本机非回环 IPv4 地址（尽力而为，失败返回空）。"""
+    addrs: list[str] = []
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             ip = info[4][0]
-            if not ip.startswith("127."):
-                addrs.add(ip)
+            if ip not in addrs and not ip.startswith("127."):
+                addrs.append(ip)
     except OSError:
         pass
-    try:                                       # 默认路由所在网卡（不真正发包）
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("192.0.2.1", 9))
-        ip = s.getsockname()[0]
-        s.close()
-        if not ip.startswith("127."):
-            addrs.add(ip)
-    except OSError:
-        pass
-    return sorted(addrs)
+    if not addrs:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("8.8.8.8", 80))
+                ip = s.getsockname()[0]
+                if not ip.startswith("127."):
+                    addrs.append(ip)
+        except OSError:
+            pass
+    return addrs
 
 
-def snapshot(running: dict[str, Any]) -> dict[str, Any]:
-    """running：进程当前实际生效的值（settings / os.environ），与文件里的值对比出“待重启”。"""
+def snapshot(running: dict | None = None) -> dict:
+    """当前网络配置快照：文件值优先展示，pending_restart 标出与运行值不一致的键。"""
+    running = running or {}
     try:
-        path = env_path()
-        file_vals = read_file_values(path)
-        path_s, writable_hint = str(path), None
-    except Exception as exc:  # noqa: BLE001
-        file_vals, path_s, writable_hint = {}, None, str(exc)
-    values = {k: file_vals.get(k, DEFAULTS[k]) for k in KEYS}
-    pending = sorted(k for k in KEYS if str(values.get(k, "")) != str(running.get(k, DEFAULTS[k]) or ""))
-    port = values["PORT"] or "8000"
+        file_values = read_file_values()
+    except Exception:  # noqa: BLE001 —— 快照是只读展示，文件异常不应 500
+        file_values = {}
+    values = {k: file_values.get(k, running.get(k, DEFAULTS[k])) for k in KEYS}
+    pending = [k for k in KEYS
+               if k in file_values and file_values[k] != str(running.get(k, DEFAULTS[k]))]
+    port = str(running.get("PORT") or values["PORT"])
+    host = str(running.get("HOST") or values["HOST"])
     urls = [f"http://127.0.0.1:{port}/ui"]
-    if values["HOST"] == LAN:
-        urls += [f"http://{ip}:{port}/ui" for ip in local_addresses()]
-    return {"values": values, "running": {k: str(running.get(k, DEFAULTS[k]) or "") for k in KEYS},
-            "pending_restart": pending, "env_file": path_s, "env_error": writable_hint,
-            "access_urls": urls, "local_addresses": local_addresses(), "host_choices": list(HOST_CHOICES)}
+    if host == "0.0.0.0":
+        urls += [f"http://{ip}:{port}/ui" for ip in local_ipv4_addresses()]
+    return {
+        "values": values,
+        "pending_restart": pending,
+        "access_urls": urls,
+        "env_file": str(env_file_path()),
+    }
 
 
-def _tcp(host: str, port: int, timeout: float = 3.0) -> tuple[bool, str]:
-    import time
-    t0 = time.perf_counter()
+# ------------------------------------------------------------------ 诊断工具
+def _tcp_connect(host: str, port: int, timeout: float = 2.0) -> tuple[bool, str]:
+    started = time.monotonic()
     try:
         with socket.create_connection((host, port), timeout=timeout):
-            return True, f"{(time.perf_counter() - t0) * 1000:.0f} ms"
-    except socket.timeout:
-        return False, "连接超时"
-    except ConnectionRefusedError:
-        return False, "连接被拒绝"
-    except socket.gaierror:
-        return False, "无法解析地址"
-    except OSError as exc:
-        return False, str(exc)
+            ms = int((time.monotonic() - started) * 1000)
+            return True, f"TCP 握手成功（{ms} ms）"
+    except OSError as e:
+        return False, f"{type(e).__name__}: {e}"
 
 
-def diagnose(values: dict[str, str], *, target: Optional[str] = None,
-             target_allowed=None) -> list[dict[str, str]]:
-    """网络诊断：本机端口、DNS、代理可达、可选的目标 host:port。只做 DNS 解析和 TCP 握手，不发业务数据。"""
-    checks: list[dict[str, str]] = []
-
-    def add(name, ok, detail, level=None):
-        checks.append({"name": name, "status": level or ("ok" if ok else "fail"), "detail": detail})
-
-    port = int(values.get("PORT") or 8000)
-    ok, d = _tcp("127.0.0.1", port, 1.5)
-    add("本机服务端口", ok, f"127.0.0.1:{port} " + ("可连接 " + d if ok else "不可连接：" + d))
-    ips = local_addresses()
-    add("本机网卡地址", bool(ips), ", ".join(ips) or "未取得局域网 IPv4 地址（只能本机访问）", None if ips else "warn")
-    if values.get("HOST") == LAN:
-        add("局域网访问", True, "已开放：" + ", ".join(f"http://{ip}:{port}/ui" for ip in ips)
-            + "（Windows 需放行防火墙：tools\\Set-AimsFirewall.ps1）", "warn")
+def dns_lookup(name: str) -> dict:
+    """DNS 解析（只解析不连接）：{name, ok, addresses, kinds, ms, error}。"""
+    started = time.monotonic()
     try:
-        socket.getaddrinfo("github.com", 443)
-        add("DNS 解析", True, "github.com 可解析")
-    except OSError as exc:
-        add("DNS 解析", False, f"github.com 无法解析（离线环境属正常）：{exc}", "warn")
-    for key in ("HTTP_PROXY", "HTTPS_PROXY"):
-        v = values.get(key)
-        if v:
-            p = urlparse(v)
-            ok, d = _tcp(p.hostname or "", p.port or 80)
-            add(f"代理 {key}", ok, f"{p.hostname}:{p.port} " + (d if ok else "不可达：" + d))
+        infos = socket.getaddrinfo(name, None)
+    except OSError as e:
+        return {"name": name, "ok": False, "addresses": [], "kinds": [],
+                "ms": int((time.monotonic() - started) * 1000), "error": str(e)}
+    addresses: list[str] = []
+    kinds: list[str] = []
+    for family, _type, _proto, _canon, sockaddr in infos:
+        addr = str(sockaddr[0])
+        if addr in addresses:
+            continue
+        addresses.append(addr)
+        kinds.append("IPv6" if family == socket.AF_INET6 else "IPv4")
+    return {"name": name, "ok": bool(addresses), "addresses": addresses, "kinds": kinds,
+            "ms": int((time.monotonic() - started) * 1000), "error": ""}
+
+
+def diagnose(vals: dict, target: str | None = None, target_allowed=None) -> list[dict]:
+    """一键诊断：本机端口 / 网卡 IP / DNS / 代理 / 可选目标，逐项 {name,status,detail}。"""
+    checks: list[dict] = []
+
+    port_raw = str(vals.get("PORT") or DEFAULTS["PORT"])
+    port = int(port_raw) if port_raw.isdigit() else 8000
+    ok, detail = _tcp_connect("127.0.0.1", port, timeout=2.0)
+    checks.append({"name": f"本机服务端口 {port}", "status": "ok" if ok else "fail",
+                   "detail": detail if ok else f"本机 {port} 端口无响应（{detail}）"})
+
+    ips = local_ipv4_addresses()
+    host = str(vals.get("HOST") or DEFAULTS["HOST"])
+    if host == "0.0.0.0":
+        checks.append({"name": "网卡与局域网 IP",
+                       "status": "ok" if ips else "warn",
+                       "detail": ("局域网地址：" + ", ".join(ips)) if ips
+                                 else "监听 0.0.0.0 但未发现非回环 IPv4 地址"})
+    else:
+        checks.append({"name": "网卡与局域网 IP", "status": "ok",
+                       "detail": "仅本机监听（127.0.0.1）" + (f"；本机局域网地址：{', '.join(ips)}" if ips else "")})
+
+    dns = dns_lookup("github.com")
+    checks.append({"name": "DNS 解析（github.com）",
+                   "status": "ok" if dns["ok"] else "fail",
+                   "detail": (f"{', '.join(dns['addresses'])}（{dns['ms']} ms）" if dns["ok"]
+                              else f"解析失败：{dns['error']}")})
+
+    proxies = {k: str(vals.get(k) or "") for k in ("HTTP_PROXY", "HTTPS_PROXY")}
+    configured = {k: v for k, v in proxies.items() if v}
+    if not configured:
+        checks.append({"name": "代理", "status": "ok", "detail": "未配置代理（直连）"})
+    else:
+        for key, url in configured.items():
+            parsed = urlparse(url)
+            pport = parsed.port or (443 if parsed.scheme == "https" else 80)
+            ok, detail = _tcp_connect(parsed.hostname or "", pport, timeout=3.0)
+            checks.append({"name": f"代理可达（{key}）", "status": "ok" if ok else "fail",
+                           "detail": f"{parsed.hostname}:{pport} {detail}"})
+
     if target:
-        host, _, prt = target.strip().rpartition(":")
-        if not host or not prt.isdigit():
-            add("目标连通性", False, "目标格式应为 主机:端口，例如 192.168.1.10:502")
-        else:
-            try:
-                if target_allowed is not None:
-                    host = target_allowed(host, int(prt))
-                ok, d = _tcp(host, int(prt))
-                add("目标连通性", ok, f"{host}:{prt} " + (d if ok else "不可达：" + d))
-            except ValueError as exc:
-                add("目标连通性", False, f"不允许探测该目标：{exc}")
+        checks.append(_check_target(str(target), target_allowed))
     return checks
 
 
-# --------------------------------------------------------------------------- 网络检测工具
-def dns_lookup(name: str) -> dict[str, Any]:
-    """解析主机名，返回全部地址与耗时。只做解析，不连接。"""
-    import time
-    name = (name or "").strip()
-    if not name or len(name) > 253 or not (_HOSTNAME_RE.match(name) or _is_ip(name)):
-        return {"name": name, "ok": False, "error": "不是合法的主机名或 IP", "addresses": []}
-    t0 = time.perf_counter()
-    try:
-        infos = socket.getaddrinfo(name, None)
-    except OSError as exc:
-        return {"name": name, "ok": False, "error": f"无法解析：{exc}", "addresses": [],
-                "ms": round((time.perf_counter() - t0) * 1000)}
-    addrs = sorted({i[4][0] for i in infos})
-    kinds = []
-    for a in addrs:
-        ip = ipaddress.ip_address(a)
-        kinds.append("回环" if ip.is_loopback else ("内网" if ip.is_private else "公网"))
-    return {"name": name, "ok": True, "addresses": addrs, "kinds": kinds,
-            "ms": round((time.perf_counter() - t0) * 1000)}
+def _check_target(target: str, target_allowed) -> dict:
+    name = f"目标连通性（{target}）"
+    host, sep, port_raw = target.rpartition(":")
+    if not sep or not port_raw.isdigit():
+        return {"name": name, "status": "fail", "detail": "目标格式应为 主机:端口"}
+    port = int(port_raw)
+    if target_allowed is not None:
+        try:
+            host = target_allowed(host, port)
+        except ValueError as e:
+            return {"name": name, "status": "fail", "detail": f"目标未通过校验：{e}"}
+    ok, detail = _tcp_connect(host, port, timeout=3.0)
+    return {"name": name, "status": "ok" if ok else "fail", "detail": detail}
 
 
-def check_gateways(gateways: list[dict[str, Any]], *, timeout: float = 2.0, max_workers: int = 16) -> list[dict[str, Any]]:
-    """并发检测已登记网关的 TCP 连通性（只做握手，不发协议数据）。"""
-    from concurrent.futures import ThreadPoolExecutor
-
-    def one(g):
-        host, port = (g.get("ip_address") or "").strip(), g.get("port")
+def check_gateways(gateways: list[dict]) -> list[dict]:
+    """并发 TCP 握手检测已登记网关（每个最多 2 秒）；目标只来自网关表。"""
+    def one(gw: dict) -> dict:
+        host = str(gw.get("ip_address") or "").strip()
+        port = gw.get("port")
+        base = {"id": gw.get("id"), "code": gw.get("code"), "name": gw.get("name"),
+                "host": host, "ip_address": host, "port": port,
+                "protocol": gw.get("protocol"), "status": gw.get("status")}
         if not host:
-            return {**g, "ok": False, "detail": "未配置 IP 地址"}
-        if host.count(":") == 1:
-            h, _, p = host.rpartition(":")
-            if p.isdigit():
-                host, port = h, port or int(p)
-        if not port:
-            from app.services.comm_test import default_port_for
-            port = default_port_for(g.get("protocol"))
-        ok, d = _tcp(host, int(port), timeout)
-        return {**g, "host": host, "port": int(port), "ok": ok, "detail": d}
+            return {**base, "ok": False, "detail": "未登记 IP 地址"}
+        if not isinstance(port, int) or not (0 < port < 65536):
+            return {**base, "ok": False, "detail": f"端口不合法：{port}"}
+        ok, detail = _tcp_connect(host, port, timeout=2.0)
+        return {**base, "ok": ok, "detail": detail}
 
     if not gateways:
         return []
-    with ThreadPoolExecutor(max_workers=min(max_workers, len(gateways))) as ex:
-        return list(ex.map(one, gateways))
+    with ThreadPoolExecutor(max_workers=min(32, len(gateways))) as pool:
+        return list(pool.map(one, gateways))

@@ -1,7 +1,8 @@
 from datetime import datetime
+from enum import Enum
 from typing import Any, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.ai_studio import KnowledgeRef
 
@@ -57,6 +58,15 @@ class PredictionResult(BaseModel):
     model_name: str
     trend: Optional[str] = None  # "rising" | "falling" | "stable"
     predicted_values: list[PredictionPoint]
+    # 阶段 C VerifiedForecastingEngine 接入 /ai/predict 后增量下发（旧前端只读
+    # predicted_values/model_name/trend，新字段可安全忽略）：
+    model_version: Optional[str] = None
+    validation_metrics: dict = {}  # 回测 MAE/RMSE/Bias/Coverage_95（全非零时含 MAPE）
+    data_quality_status: Optional[str] = None  # GOOD / DEGRADED / REJECTED
+    applicable_conditions: Optional[str] = None
+    # 数据未过质量门控时的拒绝原因（REJECTED 时 predicted_values 为空，不伪造预测；
+    # 样本不足等非冻结拒绝会回退旧 forecast()，此时状态为 DEGRADED 并在此说明原因）
+    rejection_reasons: list[str] = []
 
 
 class HealthScoreResult(BaseModel):
@@ -163,7 +173,6 @@ class ModelRecommendResponse(BaseModel):
     recommended_embedding_id: Optional[str] = None
     prefer: str = "small"
     small_llm_ids: list[str] = []  # top small models for this machine, best first
-    smallest_llm_id: Optional[str] = None  # 补丁 1.0.14-p1：最小的可用模型
     llama_cpp_version: Optional[str] = None
 
 
@@ -239,6 +248,11 @@ class DiagnosisOut(BaseModel):
     # 1.0.13 P3：版本快照列（字符串，无外键）；1.0.13 之前的旧行为空。
     model_version: Optional[str] = None
     rule_pack_version: Optional[str] = None
+    # 阶段 C：人工确认闭环字段（016 迁移）；旧行为空 = 待审核。
+    confirm_status: Optional[str] = None
+    confirmed_by: Optional[str] = None
+    confirmed_cause: Optional[str] = None
+    repair_verification_result: Optional[str] = None
     created_at: Optional[datetime] = None
 
 
@@ -272,3 +286,67 @@ class FeedbackStats(BaseModel):
     partially_correct: int
     incorrect: int
     accuracy: Optional[float] = None
+
+
+# ---------- 阶段 C：DiagnosisResult 证据契约（任务书 3.4 / 7.4 节） ----------
+class EvidenceSourceType(str, Enum):
+    """严格区分原始测量事实、统计特征、规则判断、手册知识与 AI 推理。"""
+
+    RAW_MEASUREMENT = "RAW_MEASUREMENT"  # 原始测量数据事实
+    STATISTICAL_METRIC = "STATISTICAL_METRIC"  # 统计分析特征（异常模型/统计量）
+    RULE_MATCH = "RULE_MATCH"  # 工艺规则判断
+    KNOWLEDGE_BASE = "KNOWLEDGE_BASE"  # RAG 检索到的手册片段 / SOP
+    AI_INFERENCE = "AI_INFERENCE"  # 大模型/机器学习推理（无依据时必须显式标注）
+
+
+class DiagnosisEvidenceItem(BaseModel):
+    source_type: EvidenceSourceType
+    reference_id: str = Field(..., description="测点TAG、规则ID或RAG chunk_id")
+    description: str = Field(..., description="具体证据内容摘要")
+    observed_value: Optional[str] = None
+    timestamp: Optional[datetime] = None
+
+
+class DiagnosisConfirmStatus(str, Enum):
+    PENDING_REVIEW = "PENDING_REVIEW"  # 待人工审核
+    CONFIRMED = "CONFIRMED"  # 工程师已确认
+    MODIFIED = "MODIFIED"  # 工程师已修正根因
+    REJECTED = "REJECTED"  # 误报/已驳回
+
+
+class DiagnosisResultSchema(BaseModel):
+    """任务书 7.4 节统一诊断对象 DiagnosisResult（强制至少包含 1 条可追溯证据）。
+
+    注意与本文件既有的 DiagnosisResult（/ai/diagnose 响应体）区分：那是
+    1.0.x 的扁平响应；本契约是阶段 C 的证据链结构，由
+    diagnosis_flow.assemble_diagnosis_result 从落库诊断组装。
+    """
+
+    diagnosis_id: str
+    device_id: int
+    device_name: str
+    tag: str
+    diagnosed_at: datetime
+    anomaly_category: str  # 异常类别，如 "气路堵塞"、"检测器漂移"、"传感器冻结"
+    severity: str  # LOW / MEDIUM / HIGH / CRITICAL
+    probable_causes: list[str]  # 可能原因列表（按概率排序）
+    evidences: list[DiagnosisEvidenceItem] = Field(..., min_length=1, description="强制至少包含1条可追溯证据")
+    rag_trace_id: Optional[str] = Field(None, description="关联的 RAG 2.0 检索追踪ID")
+    related_knowledge_refs: list[str] = Field(default_factory=list)
+    recommended_steps: list[str]  # 推荐现场检查与处置步骤
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    model_version: str
+    # 人工闭环与维修验证字段（任务书 3.4 & 7.4 节）
+    confirm_status: DiagnosisConfirmStatus = DiagnosisConfirmStatus.PENDING_REVIEW
+    confirmed_by: Optional[str] = None
+    confirmed_cause: Optional[str] = None
+    repair_verification_result: Optional[str] = None
+
+
+class DiagnosisHumanFeedbackRequest(BaseModel):
+    """现场工程师对 AI 诊断结果的确认、修正与拒绝接口载荷。"""
+
+    confirm_status: DiagnosisConfirmStatus
+    confirmed_cause: Optional[str] = Field(None, description="当选择 MODIFIED 时填写实际根因")
+    repair_verification_result: Optional[str] = Field(None, description="实际维修后设备恢复验证情况")
+    comment: Optional[str] = None

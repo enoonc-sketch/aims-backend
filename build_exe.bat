@@ -68,11 +68,7 @@ if exist requirements-exe.lock (
 ) else if exist requirements-exe.txt (
     pip install -r requirements-exe.txt
 ) else (
-    echo [ERROR] requirements-exe.txt was not found in %CD%.
-    echo Run this script from the project folder ^(the one that contains requirements-exe.txt^).
-    echo A hand-typed fallback package list used to live here. It had gone stale and produced an EXE
-    echo that crashed on start, so it was removed: requirements-exe.txt is now the only source.
-    goto END
+    pip install fastapi "uvicorn" "websockets" sqlalchemy pydantic pydantic-settings python-dotenv python-multipart httpx "bcrypt>=4.1,<6" "defusedxml" "python-jose[cryptography]" "apscheduler==3.10.4" "pyinstaller>=6.15.0"
 )
 if errorlevel 1 (
     echo [ERROR] Core pip install failed
@@ -140,14 +136,11 @@ if not exist cores\vendor mkdir cores\vendor
 echo.
 
 echo [4/4] PyInstaller...
-REM NOTE: do NOT delete "build\" - that folder holds the project's own release scripts
-REM (build\build_x64.ps1, package_release.ps1 ...). PyInstaller's default work folder is also called
-REM "build", so we point it somewhere else with --workpath and only clean that one.
-if exist .pyi-work rmdir /s /q .pyi-work
+if exist build rmdir /s /q build
 if exist dist rmdir /s /q dist
 
 if exist build_exe.spec (
-    pyinstaller --noconfirm --clean --workpath .pyi-work build_exe.spec
+    pyinstaller --noconfirm --clean build_exe.spec
 ) else (
     goto CLI
 )
@@ -156,7 +149,7 @@ goto OK
 
 :CLI
 echo Using command-line build...
-pyinstaller --noconfirm --clean --workpath .pyi-work --onedir --console --name AIMS-Backend --icon assets\aims.ico --add-data "frontend.html;." --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import uvicorn --hidden-import fastapi --hidden-import starlette --hidden-import sqlalchemy --hidden-import pydantic --hidden-import pydantic_settings --hidden-import app --hidden-import app.main --hidden-import jwt --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import pandas --hidden-import openpyxl --hidden-import xlrd --hidden-import webview --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms --hidden-import proxy_tools --hidden-import bottle --hidden-import clr_loader --hidden-import pythonnet --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module watchfiles --exclude-module uvloop --exclude-module httptools --exclude-module pytest run_standalone.py
+pyinstaller --noconfirm --clean --onedir --console --name AIMS-Backend --icon assets\aims.ico --add-data "frontend.html;." --add-data "cores/vendor;cores/vendor" --add-data "cores/manifest.json;cores" --hidden-import uvicorn --hidden-import fastapi --hidden-import starlette --hidden-import sqlalchemy --hidden-import pydantic --hidden-import pydantic_settings --hidden-import app --hidden-import app.main --hidden-import app.db.session --hidden-import app.db.init_db --hidden-import app.api.v1.router --hidden-import pandas --hidden-import openpyxl --hidden-import xlrd --hidden-import webview --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms --hidden-import clr_loader --hidden-import pythonnet --hidden-import proxy_tools --hidden-import bottle --exclude-module pgvector --exclude-module psycopg2 --exclude-module alembic --exclude-module watchfiles --exclude-module uvloop --exclude-module httptools --exclude-module pytest run_standalone.py
 if errorlevel 1 (
     echo.
     echo BUILD FAILED - copy the error above
@@ -169,7 +162,7 @@ echo ============================================================
 echo  BUILD OK
 echo  Run: dist\AIMS-Backend\AIMS-Backend.exe
 echo  URL: http://127.0.0.1:8000/ui
-echo  Login: admin / admin  ^(you must set a new password on first sign-in^)
+echo  Login: admin / admin123
 echo ============================================================
 goto END
 

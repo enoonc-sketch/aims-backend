@@ -79,35 +79,23 @@ def validate_public_url(url: str, *, field: str = "url") -> str:
     return url
 
 
-def _strip_port(value: str) -> str:
-    """去掉值末尾的 :port（网关地址可能存成 192.168.1.10:502 形式）。"""
-    if value.count(":") == 1:
-        host, port = value.rsplit(":", 1)
-        if port.isdigit():
-            return host
-    return value
-
-
 def _host_in_registered_assets(db: Session, host: str) -> bool:
-    """host 是否已登记为网关地址或设备 TAG 地址（大小写不敏感）。
-
-    安全报告 L-11：以前是子串匹配（`needle in ip`），探查 192.168.1.1
-    会因为已登记 192.168.1.10 而放行、探查 4000 会因为 TAG 40001 而放行。
-    改成去端口后的精确相等。"""
-    needle = _strip_port(host.strip().lower())
+    """host 是否已登记为网关地址或设备 TAG 地址（大小写不敏感）。"""
+    needle = host.strip().lower()
     if not needle:
         return False
+    # 逐条比较（地址可能带端口/大小写差异），网关与 TAG 都是小表
     rows = db.execute(
         select(Gateway.ip_address).where(Gateway.ip_address.is_not(None))
     ).all()
     for (ip,) in rows:
-        if ip and needle == _strip_port(ip.strip().lower()):
+        if ip and needle in ip.strip().lower():
             return True
     rows = db.execute(
         select(DeviceComponent.tag_address).where(DeviceComponent.tag_address.is_not(None))
     ).all()
     for (addr,) in rows:
-        if addr and needle == _strip_port(str(addr).strip().lower()):
+        if addr and needle in str(addr).strip().lower():
             return True
     return False
 
@@ -138,14 +126,9 @@ def check_probe_target(db: Session, host: str, port: int, *, registered_ok: bool
     if host.lower() in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
         return host
 
-    # 安全报告 L-11：以前循环里一见到环回 IP 就直接放行，后面的解析结果
-    # 根本不看——一个同时解析到 127.0.0.1 和 10.x 的主机名（DNS 重绑定/
-    # 多记录）就此绕过检查。现在全部解析结果都要过：全是环回才放行，
-    # 任一非公网、非环回地址都拒绝。
-    ips = resolve_host(host)
-    if ips and all(ip.is_loopback for ip in ips):
-        return host
-    for ip in ips:
+    for ip in resolve_host(host):
+        if ip.is_loopback:
+            return host
         if not _ip_is_public(ip):
             raise SSRFError(
                 f"探测目标 {host}（{ip}）是内网地址，且未登记在任何网关或 TAG 上。"

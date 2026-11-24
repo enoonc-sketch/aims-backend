@@ -478,17 +478,21 @@ def _diagnose(base: Path, reason: str) -> Path | None:
 def _hold_app_mutex():
     """Windows only: create a named mutex so the installer (AppMutex in AIMS-Backend.iss)
     can tell AIMS is running and ask the user to close it before upgrading / uninstalling.
-    Returns the handle (or None elsewhere / on failure). Never raises."""
+    Returns (handle, already_exists): already_exists is True when another AIMS
+    process created the mutex first (ERROR_ALREADY_EXISTS). Never raises."""
     global _MUTEX_HANDLE
     if os.name != "nt":
-        return None
+        return None, False
     try:
         import ctypes
 
-        _MUTEX_HANDLE = ctypes.windll.kernel32.CreateMutexW(None, False, _MUTEX_NAME)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        _MUTEX_HANDLE = kernel32.CreateMutexW(None, False, _MUTEX_NAME)
+        already = ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS
     except Exception:  # noqa: BLE001
         _MUTEX_HANDLE = None
-    return _MUTEX_HANDLE
+        already = False
+    return _MUTEX_HANDLE, already
 
 
 def _list_backups() -> list:
@@ -771,6 +775,20 @@ def main() -> int:
         # Single instance: if an AIMS server already answers on this port (the user double-clicked
         # twice), do not start a second server (it would die with "address already in use");
         # just show a window onto the running one. We do not own that server, so we never stop it.
+        # Claim the mutex before probing the port: the probe needs the first
+        # instance's /health to answer, so two near-simultaneous starts would
+        # both probe empty and race to bind the port.
+        _mutex_handle, _mutex_exists = _hold_app_mutex()
+        if _mutex_exists:
+            for _ in range(60):  # the first instance may still be starting; wait up to 30s
+                if _probe_health(base_url, scheme) is not None:
+                    break
+                time.sleep(0.5)
+            print(f"{settings.APP_NAME} is already running (or starting) at {base_url}; opening it instead of starting a second server.")
+            if os.environ.get("AIMS_OPEN_BROWSER", "1") == "1":
+                _open_ui_window(base_url, settings)
+            return 0
+
         existing = _probe_health(base_url, scheme)
         if existing is not None:
             if existing.get("app") == settings.APP_NAME:
@@ -784,7 +802,7 @@ def main() -> int:
                 _pause()
             return 1
 
-        _hold_app_mutex()  # lets the installer detect a running AIMS (after the single-instance check)
+        # (mutex already claimed above, before the single-instance probe)
         _backup_database()  # before anything touches the DB (after the single-instance check)
 
         # AIMS_OPEN_BROWSER semantics: "1" (default) = open the UI in the
@@ -815,15 +833,15 @@ def main() -> int:
         server_thread.start()
         _watch_parent(server)
 
-        # Wait until the server really answers /health (max 15 s, no proxy:
+        # Wait until the server really answers /health (max 60 s, no proxy:
         # a system proxy would break localhost). Same pattern as sing-box
         # (app.py:285-296). /health needs no auth and is exempt from HTTPS
         # enforcement, so this also works in TLS mode.
         healthy = False
-        deadline = time.time() + 15
+        deadline = time.time() + 60
         while time.time() < deadline:
             if not server_thread.is_alive():
-                break  # uvicorn exited already (e.g. port in use): no point waiting 15 s
+                break  # uvicorn exited already (e.g. port in use): no point waiting 60 s
             if _probe_health(base_url, scheme) is not None:
                 healthy = True
                 break
@@ -833,10 +851,10 @@ def main() -> int:
                 print(f"The server stopped right after starting. Most likely port {port} is already in use "
                       "by another program: set PORT in .env or free the port. See the messages above.")
             else:
-                print("Server did not become ready in 15 s.")
+                print("Server did not become ready in 60 s.")
                 print(f"If it actually started, open manually: {base_url}/ui")
             server.should_exit = True
-            _diagnose(base, f"服务未能在 15 秒内就绪（端口 {port}）")
+            _diagnose(base, f"服务未能在 60 秒内就绪（端口 {port}）")
             if getattr(sys, "frozen", False):
                 _pause()  # keep the console open so a double-click user can read the message
             return 1

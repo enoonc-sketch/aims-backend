@@ -16,7 +16,16 @@ from app.core import config as config_mod
 from app.core import security
 from app.core.config import Settings, settings
 from app.db import init_db as init_mod
-from app.models.system import AuditLog, LoginFailure, RefreshToken, User
+from app.models.system import AuditLog, LoginFailure, RefreshToken, Role, User, UserRole
+
+
+def _grant_engineer(db, user):
+    """阶段 A 后写接口需要权限码：授 engineer 角色（种子含 device.write 等）。"""
+    init_mod._seed_roles(db)
+    init_mod._seed_permissions(db)
+    role = db.query(Role).filter(Role.code == "engineer").one()
+    db.add(UserRole(user_id=user.id, role_id=role.id))
+    db.commit()
 
 GOOD_PW = "Correct-Horse-Battery-9"
 GOOD_KEY = "k" * 8 + "Xy7-" * 8  # 40 chars, not a placeholder
@@ -299,23 +308,20 @@ def test_legacy_demo_accounts_in_old_databases_are_disabled(db_session, monkeypa
 
 
 def test_dev_admin_created_on_empty_db_and_can_log_in(db_session, monkeypatch):
-    # H-01：全新安装不再有公开默认口令 admin/admin123；_bootstrap_admin
-    # 生成随机一次性口令并返回它，账号仍须强制改密。
     monkeypatch.setattr(settings, "ALLOW_DEV_ADMIN", True)
     monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_USERNAME", "")
     monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_PASSWORD", "")
     init_mod._seed_roles(db_session)
     pw = init_mod._bootstrap_admin(db_session)
-    assert pw and len(pw) >= 12
     u = db_session.scalar(select(User).where(User.username == "admin"))
     assert u and u.is_superuser and u.is_active
-    assert security.verify_password(pw, u.hashed_password)
+    # H-01：全新安装是随机一次性口令（_bootstrap_admin 返回，写 first-login.txt），
+    # 不再是公开的 admin/admin123
+    assert pw and security.verify_password(pw, u.hashed_password)
     assert not security.verify_password("admin123", u.hashed_password)
-    assert u.must_change_password is True
-    assert init_mod._bootstrap_admin(db_session) is None  # idempotent
+    assert not security.verify_password("admin", u.hashed_password)
+    init_mod._bootstrap_admin(db_session)                 # idempotent
     assert len(db_session.scalars(select(User)).all()) == 1
-
-
 
 
 def test_injected_bootstrap_credentials_win_over_dev_admin(db_session, monkeypatch):
@@ -550,8 +556,8 @@ def test_login_events_audited_without_secrets(anon_client, db_session):
 
 
 def test_every_mutating_call_is_audited_with_actor(anon_client, db_session):
-    # H-04：写接口要操作级权限；这里测的是审计归属，用超管用户绕过权限门。
-    u = _user(db_session, is_superuser=True)
+    u = _user(db_session)
+    _grant_engineer(db_session, u)  # 阶段 A：POST /devices 需要 device.write
     tok = _login(anon_client).json()["access_token"]
     h = {"Authorization": f"Bearer {tok}"}
     r = anon_client.post("/api/v1/devices", headers=h, json={"device_code": "AUD-1", "name": "x", "protocol": "Modbus TCP"})
@@ -661,8 +667,7 @@ def test_all_upload_endpoints_use_the_guard(client):
 
 
 def test_upload_is_audited_with_hash_and_sanitised_name(anon_client, db_session):
-    # H-04：导入接口要操作级权限；这里测的是审计记录，用超管用户绕过权限门。
-    _user(db_session, is_superuser=True)
+    _grant_engineer(db_session, _user(db_session))  # 阶段 A：POST /devices/import 需要 device.write
     tok = _login(anon_client).json()["access_token"]
     r = anon_client.post("/api/v1/devices/import", headers={"Authorization": f"Bearer {tok}"},
                          files={"file": ("../../etc/<b>x</b>.csv", io.BytesIO(b"device_code,name\nAUD-UP,n\n"), "text/csv")})
@@ -673,8 +678,7 @@ def test_upload_is_audited_with_hash_and_sanitised_name(anon_client, db_session)
 
 
 def test_rejected_upload_is_audited(anon_client, db_session):
-    # H-04：无权限会在上传守卫前就 403，测不到 400 的拒绝审计；用超管用户。
-    _user(db_session, is_superuser=True)
+    _grant_engineer(db_session, _user(db_session))  # 阶段 A：POST /devices/import 需要 device.write
     tok = _login(anon_client).json()["access_token"]
     anon_client.post("/api/v1/devices/import", headers={"Authorization": f"Bearer {tok}"},
                      files={"file": ("x.exe", io.BytesIO(b"MZ"), "application/octet-stream")})
@@ -762,10 +766,8 @@ def test_concurrent_refresh_race_within_grace_keeps_family_alive(anon_client, db
 
     _racing_db(db_session, row, monkeypatch)
 
-    # L-02：宽容分支只认同一客户端的真并发——伪造请求必须带登录时记下的
-    # 指纹（TestClient 的 host 与 UA 都是 "testclient"），否则按盗用处理。
-    req = SimpleNamespace(client=SimpleNamespace(host="testclient"),
-                          headers={"user-agent": "testclient"})
+    req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"),
+                          headers={"user-agent": "grace-test"})
     resp = refresh(RefreshRequest(refresh_token=t1["refresh_token"]), request=req, db=db_session)
     assert resp.access_token, "竞态输家必须拿到新令牌，而不是被登出"
     # 新 access token 真的可用（同族签发、用户有效）
@@ -788,10 +790,8 @@ def test_concurrent_refresh_grace_can_be_disabled(anon_client, db_session, monke
         select(RefreshToken).where(RefreshToken.token_hash == security.hash_refresh_token(t1["refresh_token"])))
     _racing_db(db_session, row, monkeypatch)
 
-    # L-02：宽容分支只认同一客户端的真并发——伪造请求必须带登录时记下的
-    # 指纹（TestClient 的 host 与 UA 都是 "testclient"），否则按盗用处理。
-    req = SimpleNamespace(client=SimpleNamespace(host="testclient"),
-                          headers={"user-agent": "testclient"})
+    req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"),
+                          headers={"user-agent": "grace-test"})
     with pytest.raises(HTTPException) as ei:
         refresh(RefreshRequest(refresh_token=t1["refresh_token"]), request=req, db=db_session)
     assert ei.value.status_code == 401

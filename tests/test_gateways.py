@@ -118,3 +118,44 @@ def test_gateway_not_found(client):
     assert resp.status_code == 404
     resp = client.delete("/api/v1/gateways/999999")
     assert resp.status_code == 404
+
+
+def test_gateway_ingest_key_issued_once_and_rotatable(client):
+    """H-03：建网关返回一次明文密钥；列表/详情不暴露；轮换后旧密钥失效。"""
+    created = _create_gateway(client, gateway_code="GW-KEY")
+    key1 = created["ingest_key"]
+    assert key1
+    gid = created["id"]
+
+    # 之后任何读接口都不再返回密钥（也不返回哈希）
+    got = client.get(f"/api/v1/gateways/{gid}").json()
+    assert "ingest_key" not in got and "ingest_secret_hash" not in got
+    listed = [g for g in client.get("/api/v1/gateways").json() if g["id"] == gid][0]
+    assert "ingest_key" not in listed and "ingest_secret_hash" not in listed
+
+    # 用密钥能 ingest（无 TAG 绑定时 accepted=0 但鉴权通过返回 200）
+    ok = client.post("/api/v1/communication/ingest",
+                     json={"gateway_code": "GW-KEY", "points": [{"tag_address": "1", "value": 1}]},
+                     headers={"X-Gateway-Key": key1})
+    assert ok.status_code == 200, ok.text
+    # 错密钥 / 无密钥 -> 401（points 至少一条，否则先被 schema 校验拦成 422）
+    one_pt = [{"tag_address": "1", "value": 1}]
+    assert client.post("/api/v1/communication/ingest",
+                       json={"gateway_code": "GW-KEY", "points": one_pt},
+                       headers={"X-Gateway-Key": "nope"}).status_code == 401
+    assert client.post("/api/v1/communication/ingest",
+                       json={"gateway_code": "GW-KEY", "points": one_pt}).status_code == 401
+
+    # 轮换：新密钥可用，旧密钥立即失效
+    rotated = client.post(f"/api/v1/gateways/{gid}/rotate-ingest-key")
+    assert rotated.status_code == 200, rotated.text
+    key2 = rotated.json()["ingest_key"]
+    assert key2 and key2 != key1
+    assert client.post("/api/v1/communication/ingest",
+                       json={"gateway_code": "GW-KEY", "points": one_pt},
+                       headers={"X-Gateway-Key": key1}).status_code == 401
+    assert client.post("/api/v1/communication/ingest",
+                       json={"gateway_code": "GW-KEY", "points": one_pt},
+                       headers={"X-Gateway-Key": key2}).status_code == 200
+    # 不存在的网关轮换 -> 404
+    assert client.post("/api/v1/gateways/999999/rotate-ingest-key").status_code == 404

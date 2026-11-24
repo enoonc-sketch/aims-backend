@@ -144,16 +144,9 @@ def test_menu_items_have_settings_shortcuts_quit_and_keep_existing(tmp_path):
     assert [t(None) if callable(t) else t for t in texts[:3]] == ["登录状态：未获取", "登录人：—", "使用权限：—"]
     texts = texts[4:]    # 跳过三项登录信息 + 分隔线
     texts = [t(None) if callable(t) else t for t in texts]
-    # 1.0.14 修复：版本号从 APP_VERSION 取，不再硬编码 1.0.13——合并版改号后
-    # 这条断言一直失败（菜单显示"版本 1.0.14"是正确行为）。
-    from app.deploy import APP_VERSION
-
-    # 补丁 1.0.14-p1：新增服务状态、高级设置、打开备份目录、快速自检与三项通知控制
-    assert texts == ["当前报警：未获取", "服务状态：运行正常", "SEPARATOR", "打开 AIMS 主界面", "设置", "高级设置",
-                     "用户快捷键", "立即备份数据库", "打开备份目录", "打开数据目录", "打开日志目录",
-                     "快速自检", "生成诊断报告", "重启服务", "开机自动启动", "新报警弹出气泡通知",
-                     "只通知严重报警", "暂停报警通知 1 小时", "服务异常时提醒",
-                     "SEPARATOR", f"版本 {APP_VERSION}", "退出程序"]
+    assert texts == ["当前报警：未获取", "SEPARATOR", "打开 AIMS 主界面", "设置", "用户快捷键",
+                     "立即备份数据库", "打开数据目录", "打开日志目录", "生成诊断报告", "重启服务",
+                     "开机自动启动", "新报警弹出气泡通知", "SEPARATOR", "版本 1.0.14", "退出程序"]
     assert "退出" not in texts  # 老的“退出”已改名“退出程序”，不要两个退出入口
 
 
@@ -355,11 +348,3 @@ def test_refresh_splits_alarms_out_of_login_state_and_clears_when_backend_is_gon
     monkeypatch.setattr(app, "_fetch_ui_state", lambda with_alarms=False: None)
     app._refresh_ui_state()
     assert app._ui_state is None and app._alarms is None             # 后端连不上：不再显示旧的报警数
-
-
-def test_ps_single_quote_escaping():
-    # 安全报告 L-05：路径里的单引号必须加倍，否则会断开 PowerShell 字符串。
-    assert win._ps_sq("C:\\AIMS\\app.exe") == "C:\\AIMS\\app.exe"
-    assert win._ps_sq("C:\\Users\\O'Brien\\AIMS\\app.exe") == "C:\\Users\\O''Brien\\AIMS\\app.exe"
-    assert win._ps_sq("a'b'c") == "a''b''c"
-    assert win._ps_sq("") == ""

@@ -50,8 +50,8 @@ def list_samples(
     return db.scalars(stmt).all()
 
 
-@router.post("/samples", response_model=LabSampleOut, status_code=201)
-def create_sample(payload: LabSampleCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("lab.write"))):
+@router.post("/samples", response_model=LabSampleOut, status_code=201, dependencies=[Depends(require_permission("lab.write"))])
+def create_sample(payload: LabSampleCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     row = LabSample(**payload.model_dump())
     db.add(row)
     db.commit()
@@ -59,8 +59,8 @@ def create_sample(payload: LabSampleCreate, db: Session = Depends(get_db), user:
     return row
 
 
-@router.delete("/samples/{sample_id}", status_code=204)
-def delete_sample(sample_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("lab.write"))):
+@router.delete("/samples/{sample_id}", status_code=204, dependencies=[Depends(require_permission("lab.write"))])
+def delete_sample(sample_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     row = db.get(LabSample, sample_id)
     if not row:
         raise HTTPException(status_code=404, detail="Sample not found")
@@ -82,8 +82,8 @@ def download_samples_import_template():
     )
 
 
-@router.post("/samples/import", response_model=TableImportResult, status_code=201)
-async def import_samples(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(require_permission("lab.write"))):
+@router.post("/samples/import", response_model=TableImportResult, status_code=201, dependencies=[Depends(require_permission("lab.write"))])
+async def import_samples(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-import lab-vs-online paired samples from an uploaded CSV/Excel
     file (实验室 -> 批量导入). Auto-detects device_code/component_name/
     sample_no/lab_value/online_value/sampled_at columns (English or Chinese
@@ -181,8 +181,8 @@ def list_correlations(
     return db.scalars(stmt).all()
 
 
-@router.post("/correlations/compute", response_model=LabCorrelationOut)
-def compute_correlation(payload: LabCorrelationRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("lab.write"))):
+@router.post("/correlations/compute", response_model=LabCorrelationOut, dependencies=[Depends(require_permission("lab.write"))])
+def compute_correlation(payload: LabCorrelationRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Simple linear regression between lab_value (x) and online_value (y)."""
     samples = db.scalars(
         select(LabSample).where(

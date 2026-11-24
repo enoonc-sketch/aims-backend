@@ -52,27 +52,14 @@ class WindowSet:
 
 
 def load_windows(db: Session, device_id: int, start: datetime, end: datetime) -> WindowSet:
-    """取与 [start, end] 有交集的窗口（一次查询，供一批读数使用）。
-
-    1.0.14 修复两处：
-    - 预筛条件与 effective_end() 同口径：窗口生效到 min(ends_at, ended_at)，
-      旧代码用 coalesce(ended_at, ends_at)——ended_at 晚于 ends_at 的脏数据
-      会被预筛放行、再被 match() 拒掉，两处口径不一致。
-    - 只按设备过滤会漏掉"只填点位不填设备"的窗口（1.0.13 的模型文档明确允许
-      device_id 为空、只按 component_name 抑制全设备同名点位；alarm_suppression
-      本来就认这种窗口，data_quality 却看不见它——同一窗口两边判定打架）。
-      这里把设备为空且点位不为空的窗口也取回来，点位匹配仍由 match() 把关。
-    - 排序固定（starts_at, id），重叠窗口的 window_id 归属不再看运气。
-    """
+    """取与 [start, end] 有交集的窗口（一次查询，供一批读数使用）。"""
     start, end = aware(start), aware(end)
     rows = db.scalars(
         select(MaintenanceWindow).where(
-            (MaintenanceWindow.device_id == device_id)
-            | ((MaintenanceWindow.device_id.is_(None)) & (MaintenanceWindow.component_name.is_not(None))),
+            MaintenanceWindow.device_id == device_id,
             MaintenanceWindow.starts_at <= end,
-            MaintenanceWindow.ends_at > start,
-            (MaintenanceWindow.ended_at.is_(None)) | (MaintenanceWindow.ended_at > start),
-        ).order_by(MaintenanceWindow.starts_at, MaintenanceWindow.id)
+            func.coalesce(MaintenanceWindow.ended_at, MaintenanceWindow.ends_at) > start,
+        )
     ).all()
     return WindowSet(list(rows))
 

@@ -64,14 +64,10 @@ class SecureUpload:
 def default_limits() -> UploadLimits:
     from app.core.config import settings
 
-    from app.services.settings_registry import runtime
-
-    # 补丁 1.0.14-p1：高级设置可运行时覆盖；字节上限只能调低，不超过环境变量值
-    max_bytes = min(int(settings.MAX_UPLOAD_BYTES), int(runtime("upload.max_mb")) * 1024 * 1024)
     return UploadLimits(
-        max_bytes=max_bytes,
-        max_rows=int(runtime("upload.max_rows")),
-        max_columns=int(runtime("upload.max_columns")),
+        max_bytes=settings.MAX_UPLOAD_BYTES,
+        max_rows=settings.MAX_UPLOAD_ROWS,
+        max_columns=settings.MAX_UPLOAD_COLUMNS,
         max_xlsx_uncompressed=settings.MAX_XLSX_UNCOMPRESSED_BYTES,
         max_xlsx_entries=settings.MAX_XLSX_ENTRIES,
         max_xlsx_ratio=settings.MAX_XLSX_COMPRESSION_RATIO,

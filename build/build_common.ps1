@@ -76,6 +76,10 @@ function Invoke-Checked {
     $p = @{ FilePath = $Exe; ArgumentList = $Arguments; NoNewWindow = $true; PassThru = $true }
     if ($WorkDir) { $p['WorkingDirectory'] = $WorkDir }
     $proc = Start-Process @p
+    # Windows PowerShell 5.1 已知问题：Start-Process -PassThru（不带 -Wait）的进程结束后，
+    # 若没访问过 .Handle，ExitCode 会是空值，于是命令明明成功了也被判成"失败（退出码 ）"。
+    # 先取一次句柄把它缓存住，再等待。
+    $null = $proc.Handle
     $proc.WaitForExit()
     if ($proc.ExitCode -ne 0) {
         throw ("$What 失败（退出码 " + $proc.ExitCode + "）：" + $Exe + " " + ($Arguments -join ' '))

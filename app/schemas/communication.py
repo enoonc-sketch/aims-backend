@@ -47,6 +47,7 @@ class GatewayIngestOut(BaseModel):
     comm_alarms_resolved: int = 0
     work_orders_created: int = 0
     backfill: bool = False
+    spooled: int = Field(0, description="主库写入失败转入服务端本地缓冲的条数（恢复后自动重放，不算丢失）")
     oldest_point_time: Optional[datetime] = None
     newest_point_time: Optional[datetime] = None
     lag_seconds: Optional[int] = Field(None, description="服务端收到时刻 - 这批读数里最新一条的时间")

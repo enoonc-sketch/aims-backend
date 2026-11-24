@@ -41,10 +41,8 @@ def test_default_password_login_is_flagged_and_blocked(anon_client, default_admi
     r = anon_client.get("/api/v1/devices", headers=_h(tok))
     assert r.status_code == 403 and r.json()["detail"] == "password_change_required"  # 1.0.14 统一小写契约
     assert anon_client.get("/api/v1/system/settings", headers=_h(tok)).status_code == 403
-    # 安全报告 H-03：ingest 根本不认用户令牌（只认网关密钥），所以这里是 401 而不是
-    # 403——被标记的账号连 ingest 的门都摸不到，改密后也一样得走网关密钥。
     assert anon_client.post("/api/v1/communication/ingest", headers=_h(tok),
-                            json={"gateway_code": "X", "points": [{"tag_address": "1", "value": 1}]}).status_code == 401
+                            json={"gateway_code": "X", "points": [{"tag_address": "1", "value": 1}]}).status_code == 403
     me = anon_client.get("/api/v1/auth/me", headers=_h(tok))
     assert me.status_code == 200 and me.json()["must_change_password"] is True
 

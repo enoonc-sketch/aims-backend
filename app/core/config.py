@@ -195,6 +195,7 @@ class Settings(BaseSettings):
     TRUSTED_PROXY_IPS: str = ""
     ALLOWED_HOSTS: str = ""                  # optional Host header whitelist
     ENABLE_DOCS: bool | None = None          # None => enabled outside production
+    DISABLED_MODULES: str = ""               # 逗号分隔，关闭可选功能：ai,templates,lab,external（默认全开）
 
     # ---- Upload safety ----
     MAX_UPLOAD_BYTES: int = 20 * 1024 * 1024

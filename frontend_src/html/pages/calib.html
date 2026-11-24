@@ -1,0 +1,40 @@
+<div class="page" id="page-calib">
+<div class="toolbar">
+<select id="calibDev" class="da-select" style="flex:1" onchange="calibDevChanged()"><option value="">Select device</option></select>
+<input id="calibCompFilter" class="da-input" style="width:130px" placeholder="Component">
+<button class="btn btn-primary" onclick="loadCalibrationList()">Refresh</button>
+<button class="btn btn-gray" onclick="loadCalibrationDue()">Due soon</button>
+</div>
+<div id="calibDue" style="margin-bottom:16px"></div>
+<div class="table-wrap" style="margin-bottom:16px">
+<h4 style="margin:0 0 12px">New calibration record</h4>
+<div class="ai-row">
+<label>Calibrated at <input id="calibAt" type="datetime-local" class="da-input" style="width:200px"></label>
+<label>Component <input id="calibComp" class="da-input" style="width:110px" placeholder="CH4"></label>
+<label>Result <select id="calibResult" class="da-select" style="width:110px"><option value="pass">pass</option><option value="fail">fail</option></select></label>
+<label>Operator <input id="calibOperator" class="da-input" style="width:120px"></label>
+</div>
+<div class="ai-row">
+<label>Standard gas <input id="calibGas" class="da-input" style="width:170px" placeholder="CH4 1000ppm"></label>
+<label>Gas batch <input id="calibGasBatch" class="da-input" style="width:130px" placeholder="B-2026-001"></label>
+<label>Concentration <input id="calibGasConc" type="number" step="any" class="da-input" style="width:110px" placeholder="1000"></label>
+<label>Gas expires <input id="calibGasExp" type="date" class="da-input" style="width:160px"></label>
+</div>
+<div class="ai-row">
+<label>Deviation before <input id="calibDevBefore" type="number" step="any" class="da-input" style="width:120px"></label>
+<label>Deviation after <input id="calibDevAfter" type="number" step="any" class="da-input" style="width:120px"></label>
+<label>Next due <input id="calibNextDue" type="date" class="da-input" style="width:160px"></label>
+<label style="flex:1">Notes <input id="calibNotes" class="da-input" style="width:100%"></label>
+<button class="btn btn-primary" onclick="submitCalibration()">Save record</button>
+</div>
+<div id="calibFormMsg" style="margin-top:8px"></div>
+</div>
+<div class="table-wrap" style="margin-bottom:16px">
+<h4 style="margin:0 0 12px">Drift trend</h4>
+<div id="calibTrend"></div>
+</div>
+<div class="table-wrap">
+<table><thead><tr><th>Calibrated at</th><th>Component</th><th>Gas batch</th><th>Concentration</th><th>Gas expires</th><th>Deviation before</th><th>Deviation after</th><th>Result</th><th>Operator</th><th></th></tr></thead><tbody id="calibBody"></tbody></table>
+</div>
+</div>
+

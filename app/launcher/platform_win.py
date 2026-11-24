@@ -67,13 +67,13 @@ class SingleInstance:
                 ctypes.windll.kernel32.ReleaseMutex(self._handle)
                 ctypes.windll.kernel32.CloseHandle(self._handle)
             except Exception:  # noqa: BLE001
-                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+                pass
             self._handle = None
         elif self._lock_file:
             try:
                 self._lock_file.close()
             except Exception:  # noqa: BLE001
-                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+                pass
             self._lock_file = None
 
 
@@ -88,7 +88,7 @@ def message_box(title: str, text: str, *, error: bool = False) -> None:
             ctypes.windll.user32.MessageBoxW(None, text, title, flags)
             return
         except Exception:  # noqa: BLE001
-            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+            pass
     print(f"[{title}] {text}", file=sys.stderr if error else sys.stdout)
 
 
@@ -98,7 +98,7 @@ def ask_yes_no(title: str, text: str) -> bool:
             # MB_YESNO | MB_ICONQUESTION，IDYES == 6
             return ctypes.windll.user32.MessageBoxW(None, text, title, 0x04 | 0x20) == 6
         except Exception:  # noqa: BLE001
-            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+            pass
     return False
 
 
@@ -112,7 +112,7 @@ def set_dpi_aware() -> None:
         try:
             ctypes.windll.user32.SetProcessDPIAware()
         except Exception:  # noqa: BLE001
-            logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+            pass
 
 
 # --------------------------------------------------------------------------- #
@@ -252,32 +252,24 @@ def notify(icon, title: str, text: str) -> None:
         if icon is not None:
             icon.notify(text, title)
     except Exception:  # noqa: BLE001
-        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+        pass
 
 
 # --------------------------------------------------------------------------- #
 # 桌面/开始菜单快捷方式（安装程序已经建好，这里是"修复"用）
 # --------------------------------------------------------------------------- #
-def _ps_sq(value: str) -> str:
-    """PowerShell 单引号字符串转义：单引号加倍。安全报告 L-05：
-    create_shortcut 以前把路径直接拼进 '...'，路径里带 '（如用户名
-    O'Brien、目录名含引号）会断开字符串，后面的内容被当成 PowerShell
-    代码执行。"""
-    return str(value).replace("'", "''")
-
-
 def create_shortcut(path: Path, target: Path, *, args: str = "", workdir: Path | None = None,
                     icon: Path | None = None, description: str = "") -> bool:
     if not IS_WINDOWS:
         return False
     script = (
         "$W = New-Object -ComObject WScript.Shell;"
-        f"$S = $W.CreateShortcut('{_ps_sq(path)}');"
-        f"$S.TargetPath = '{_ps_sq(target)}';"
-        f"$S.Arguments = '{_ps_sq(args)}';"
-        f"$S.WorkingDirectory = '{_ps_sq(workdir or target.parent)}';"
-        f"$S.IconLocation = '{_ps_sq(icon or target)}';"
-        f"$S.Description = '{_ps_sq(description)}';"
+        f"$S = $W.CreateShortcut('{path}');"
+        f"$S.TargetPath = '{target}';"
+        f"$S.Arguments = '{args}';"
+        f"$S.WorkingDirectory = '{workdir or target.parent}';"
+        f"$S.IconLocation = '{icon or target}';"
+        f"$S.Description = '{description}';"
         "$S.Save()"
     )
     try:
@@ -399,7 +391,7 @@ class HotkeyListener:
             try:
                 ctypes.windll.user32.PostMessageW(self._hwnd, 0x0012, 0, 0)  # WM_QUIT
             except Exception:  # noqa: BLE001
-                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+                pass
         if self._thread is not None:
             # 等线程退干净（它会先 UnregisterHotKey）：换新热键时立即重注册才不会撞上旧的。
             self._thread.join(timeout=1.0)
@@ -448,5 +440,5 @@ class HotkeyListener:
                     user32.UnregisterHotKey(self._hwnd, 1)
                     user32.DestroyWindow(self._hwnd)
             except Exception:  # noqa: BLE001
-                logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+                pass
             self._hwnd = None

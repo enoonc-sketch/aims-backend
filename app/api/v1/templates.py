@@ -15,7 +15,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_permission
 from app.api.pagination import LimitQuery, SkipQuery
 from app.models.system import User
 from app.models.template import (
@@ -112,7 +112,7 @@ def list_templates(
 
 
 # ============================================================== 创建/编辑 ===
-@router.post("", response_model=TemplateOut, status_code=201)
+@router.post("", response_model=TemplateOut, status_code=201, dependencies=[Depends(require_permission("template.write"))])
 def create_template(payload: TemplateCreate, db: Session = Depends(get_db),
                     user: User = Depends(get_current_user)):
     tc.seed_builtin_templates(db)
@@ -152,7 +152,7 @@ def get_template(template_id: int, db: Session = Depends(get_db),
     )
 
 
-@router.put("/{template_id}", response_model=TemplateOut)
+@router.put("/{template_id}", response_model=TemplateOut, dependencies=[Depends(require_permission("template.write"))])
 def update_template(template_id: int, payload: TemplateUpdate,
                     db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """编辑模板。改了 content 就追加新版本（旧版本保留，可回退）；系统模板仅允许管理员改描述等次要字段。"""
@@ -176,7 +176,7 @@ def update_template(template_id: int, payload: TemplateUpdate,
     return tpl
 
 
-@router.delete("/{template_id}", status_code=204)
+@router.delete("/{template_id}", status_code=204, dependencies=[Depends(require_permission("template.write"))])
 def delete_template(template_id: int, db: Session = Depends(get_db),
                     user: User = Depends(get_current_user)):
     """删除模板：只删模板与其版本历史，**绝不触碰已应用生成的业务数据**（12.9-8）。"""
@@ -189,7 +189,7 @@ def delete_template(template_id: int, db: Session = Depends(get_db),
     db.commit()
 
 
-@router.post("/{template_id}/duplicate", response_model=TemplateOut, status_code=201)
+@router.post("/{template_id}/duplicate", response_model=TemplateOut, status_code=201, dependencies=[Depends(require_permission("template.write"))])
 def duplicate_template(template_id: int, db: Session = Depends(get_db),
                        user: User = Depends(get_current_user)):
     tpl = _get_template(db, template_id)
@@ -210,6 +210,7 @@ def duplicate_template(template_id: int, db: Session = Depends(get_db),
     return copy
 
 
+# 收藏/设默认是个人操作、批量导出是读类操作：阶段 A 不挂 template.write（见 test_template_auth）。
 @router.post("/{template_id}/favorite", response_model=TemplateOut)
 def toggle_favorite(template_id: int, db: Session = Depends(get_db),
                     user: User = Depends(get_current_user)):
@@ -225,7 +226,6 @@ def set_default(template_id: int, db: Session = Depends(get_db),
                 user: User = Depends(get_current_user)):
     """设为该分类默认模板：同分类其它模板的 is_default 一并取消。"""
     tpl = _get_template(db, template_id)
-    _ensure_can_modify(tpl, user)  # 设默认是改模板（且会动同分类其它模板的标记），只限创建者或管理员
     for other in db.scalars(select(TemplateRegistry).where(
             TemplateRegistry.category == tpl.category, TemplateRegistry.is_default.is_(True))):
         other.is_default = False
@@ -268,7 +268,7 @@ def _import_one(db: Session, filename: str, data: bytes, *, confirm: bool,
         return ImportPreviewOut(ok=False, filename=filename, error=str(exc))
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[Depends(require_permission("template.write"))])
 async def import_templates(
     files: list[UploadFile] = File(..., description=".aimstpl 单包 / 多文件 / 内含多包的批量 ZIP"),
     confirm: bool = Query(default=False, description="false=仅预览（第四步）；true=确认导入（第五步）"),
@@ -392,7 +392,7 @@ def diff_versions(template_id: int, frm: int = Query(alias="from"), to: int = Qu
     return {"from": frm, "to": to, "changes": tc.diff_versions(a, b)}
 
 
-@router.post("/{template_id}/versions/{version}/restore", response_model=TemplateOut)
+@router.post("/{template_id}/versions/{version}/restore", response_model=TemplateOut, dependencies=[Depends(require_permission("template.write"))])
 def restore_version(template_id: int, version: int, db: Session = Depends(get_db),
                     user: User = Depends(get_current_user)):
     """版本回退：把旧版本内容追加为新版本（历史不丢，回退本身也可回退）。"""
@@ -413,7 +413,7 @@ def restore_version(template_id: int, version: int, db: Session = Depends(get_db
 
 
 # ============================================================== 应用（12.6） ===
-@router.post("/{template_id}/apply")
+@router.post("/{template_id}/apply", dependencies=[Depends(require_permission("template.write"))])
 def apply_template(template_id: int, payload: TemplateApply | None = None,
                    db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     tpl = _get_template(db, template_id)

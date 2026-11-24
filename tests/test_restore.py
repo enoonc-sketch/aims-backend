@@ -102,13 +102,16 @@ def test_cli_subcommands(rs, env, monkeypatch, capsys):
 
 
 def test_app_mutex_only_on_windows(rs, monkeypatch):
-    assert rs._hold_app_mutex() is None  # this sandbox is not Windows
+    assert rs._hold_app_mutex() == (None, False)  # this sandbox is not Windows
     calls = []
     fake = types.ModuleType("ctypes")
-    fake.windll = types.SimpleNamespace(kernel32=types.SimpleNamespace(
-        CreateMutexW=lambda sec, owner, name: calls.append(name) or 4242))
+    fake.WinDLL = lambda name, use_last_error=False: types.SimpleNamespace(
+        CreateMutexW=lambda sec, owner, name: calls.append(name) or 4242)
+    fake.get_last_error = lambda: 0
     monkeypatch.setitem(sys.modules, "ctypes", fake)
     monkeypatch.setattr(rs.os, "name", "nt")
-    assert rs._hold_app_mutex() == 4242
+    assert rs._hold_app_mutex() == (4242, False)
     assert calls == ["AIMS-Backend-Mutex"]
+    fake.get_last_error = lambda: 183  # ERROR_ALREADY_EXISTS: second instance defers
+    assert rs._hold_app_mutex() == (4242, True)
     assert "AppMutex=AIMS-Backend-Mutex" in (_ROOT / "installer" / "AIMS-Backend.iss").read_text(encoding="utf-8-sig")

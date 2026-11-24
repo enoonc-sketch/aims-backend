@@ -1,0 +1,71 @@
+<div class="page" id="page-maint">
+<div class="tabs">
+<button class="tab-btn active" onclick="switchMaintTab('sop',this)">SOP</button>
+<button class="tab-btn" onclick="switchMaintTab('pdf',this)">PDF Import</button>
+<button class="tab-btn" onclick="switchMaintTab('roi',this)">ROI Calculator</button>
+<button class="tab-btn" onclick="switchMaintTab('import',this)">批量导入</button>
+<button class="tab-btn" onclick="switchMaintTab('mwin',this)">Maintenance Windows</button>
+</div>
+<div class="tc active" id="maint-sop">
+<div class="ai-row">
+<select id="sopDev" class="da-select" style="flex:1" onchange="studioFillComps('sopDev','sopComp',true)"><option>Analyzer-001</option><option>Analyzer-002</option></select>
+<select id="sopType" class="da-select" style="flex:1"><option>Calibration</option><option>Replacement</option><option>Maintenance</option></select>
+<select id="sopComp" class="da-select" style="flex:1"><option value="">(any component)</option></select>
+<button class="btn btn-primary" onclick="generateSOP()" data-ai-i18n="sopGen">AI Generate SOP</button>
+</div>
+<div id="sopMeta"></div>
+<div id="sopOutput" style="white-space:pre-wrap;font-family:monospace;font-size:13px;padding:16px;background:#f9f9f9;border-radius:8px;min-height:200px;margin-top:8px"></div>
+<div id="sopActions"></div>
+<div id="sopSources"></div>
+</div>
+<div class="tc" id="maint-pdf">
+<div class="upload-zone" onclick="document.getElementById('faultPdf').click()" style="margin-bottom:16px">
+<div style="font-size:48px;margin-bottom:12px">📋</div>
+<div style="font-size:16px;color:#333;margin-bottom:8px">Import Fault PDF</div>
+<div style="font-size:12px;color:#999">Upload fault analysis PDF reports</div>
+<input type="file" id="faultPdf" style="display:none" accept=".pdf" onchange="handleFaultPdf(this)">
+</div>
+<div id="pdfAnalysis"></div>
+</div>
+<div class="tc" id="maint-roi">
+<div class="ai-row">
+<select id="roiDev" class="da-select" style="flex:1"><option>Analyzer-001</option></select>
+<input type="number" id="roiPer" class="da-input" value="12" min="1" max="120" placeholder="Months" style="width:100px">
+<input type="number" id="roiBenefit" class="da-input" min="0" data-ai-ph="roiBenefitPh" placeholder="Annual benefit (optional)" style="width:190px">
+<button class="btn btn-primary" onclick="calcROI()" data-ai-i18n="roiGen">AI ROI</button>
+</div>
+<div id="roiResult" style="padding:16px;background:#f9f9f9;border-radius:8px"></div>
+</div>
+<div class="tc" id="maint-import">
+<div style="margin-bottom:8px"><button class="btn btn-link" style="padding-left:0" onclick="downloadTemplate('/maintenance/work-orders/import/template')">下载导入模板</button></div>
+<div class="upload-zone" onclick="document.getElementById('woImportInput').click()" style="margin-bottom:16px">
+<div style="font-size:48px;margin-bottom:12px">📋</div>
+<div style="font-size:16px;color:#333;margin-bottom:8px">批量导入工单</div>
+<div style="font-size:12px;color:#999">支持 .csv / .xlsx / .xls，自动识别 标题/设备编号/类型/优先级/状态/截止日期</div>
+<input type="file" id="woImportInput" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleTableImport(this,'/maintenance/work-orders/import','woImportStatus',null,function(){loadWorkOrdersFromDatabase();})">
+</div>
+<div id="woImportStatus" style="margin-bottom:16px"></div>
+<div class="table-wrap">
+<table><thead><tr><th>ID</th><th>Title</th><th>Type</th><th>Priority</th><th>Status</th><th>Due Date</th><th>Device</th></tr></thead><tbody id="woBody"></tbody></table>
+</div>
+<div class="tc" id="maint-mwin">
+<p class="ai-muted" style="margin:0 0 12px">While a window is active, readings for the device (or component) are marked “maintenance”: they raise no process alarms and are excluded from AI analysis. Every window needs a reason and an expiry (max 7 days).</p>
+<div class="ai-row">
+<select id="mwDev" class="da-select" style="flex:1" onchange="studioFillComps('mwDev','mwComp',true)"></select>
+<select id="mwComp" class="da-select" style="flex:1"><option value="">(whole device)</option></select>
+<select id="mwKind" class="da-select" style="flex:1"><option value="maintenance">Maintenance</option><option value="calibration">Calibration</option><option value="other">Other</option></select>
+<input id="mwMinutes" type="number" min="1" max="10080" value="60" class="da-select" style="width:110px">
+<span class="ai-muted">minutes</span>
+</div>
+<div class="ai-row" style="margin-top:8px">
+<input id="mwReason" type="text" maxlength="500" placeholder="Reason (required)" class="da-select" style="flex:1" onkeydown="if(event.key==='Enter')mwCreate()">
+<button class="btn btn-primary" onclick="mwCreate()">Start window</button>
+</div>
+<div id="mwMsg" style="margin:8px 0;font-size:13px"></div>
+<label style="font-size:13px;color:#666"><input type="checkbox" id="mwShowEnded" onchange="mwLoad()"> Show ended windows</label>
+<div class="table-wrap" style="margin-top:8px">
+<table><thead><tr><th>Device</th><th>Component</th><th>Type</th><th>Reason</th><th>Start</th><th>Until</th><th>Status</th><th>Suppressed breaches</th><th>Readings flagged</th><th>Actions</th></tr></thead>
+<tbody id="mwBody"></tbody></table>
+</div>
+</div>
+</div>

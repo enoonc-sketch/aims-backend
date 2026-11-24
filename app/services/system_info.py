@@ -92,13 +92,13 @@ def _read_macos_meminfo() -> tuple[float, float] | None:
                 try:
                     page_size = int(line.split("page size of")[1].strip().split()[0])
                 except Exception:
-                    logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+                    pass
             for label in ("Pages free", "Pages inactive"):
                 if line.startswith(label):
                     try:
                         free_pages += int(line.split(":")[1].strip().rstrip("."))
                     except Exception:
-                        logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
+                        pass
         available_bytes = free_pages * page_size
         return total_bytes / 1e9, (available_bytes / 1e9) or (total_bytes / 1e9 * 0.4)
     except Exception:

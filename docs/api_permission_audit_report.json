@@ -1,0 +1,4552 @@
+[
+  {
+    "method": "GET",
+    "path": "/",
+    "endpoint": "app.main.root",
+    "has_auth": false,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "CRITICAL_NO_AUTH",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user_optional",
+      "get_db",
+      "root"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/logout",
+    "endpoint": "app.api.v1.auth.logout",
+    "has_auth": false,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "CRITICAL_NO_AUTH",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user_optional",
+      "get_db",
+      "logout"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/auth/ui-state",
+    "endpoint": "app.api.v1.auth.read_ui_state",
+    "has_auth": false,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "CRITICAL_NO_AUTH",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user_optional",
+      "get_db",
+      "read_ui_state"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/favicon.ico",
+    "endpoint": "app.main.favicon",
+    "has_auth": false,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "CRITICAL_NO_AUTH",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "favicon",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/change-password",
+    "endpoint": "app.api.v1.auth.change_password",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "HIGH_WRITE_WITHOUT_RBAC",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "change_password",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/auth/me",
+    "endpoint": "app.api.v1.auth.update_me",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "HIGH_WRITE_WITHOUT_RBAC",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "update_me"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/templates/export/batch",
+    "endpoint": "app.api.v1.templates.export_templates_batch",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "HIGH_WRITE_WITHOUT_RBAC",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "export_templates_batch",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/templates/{template_id}/default",
+    "endpoint": "app.api.v1.templates.set_default",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "HIGH_WRITE_WITHOUT_RBAC",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "set_default"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/templates/{template_id}/favorite",
+    "endpoint": "app.api.v1.templates.toggle_favorite",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "HIGH_WRITE_WITHOUT_RBAC",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "toggle_favorite"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/cores",
+    "endpoint": "app.api.v1.ai.list_cores",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_cores"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/cores-info",
+    "endpoint": "app.api.v1.ai.ai_cores_info",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "ai_cores_info",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/cores/{core_id}/content",
+    "endpoint": "app.api.v1.ai.core_content",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "core_content",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/devices/facets",
+    "endpoint": "app.api.v1.ai_devices.device_facets",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "device_facets",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/devices/search",
+    "endpoint": "app.api.v1.ai_devices.search_devices",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "search_devices"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/devices/{device_id}/context",
+    "endpoint": "app.api.v1.ai_devices.device_context",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "device_context",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/diagnoses",
+    "endpoint": "app.api.v1.ai_feedback.list_diagnoses",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_diagnoses"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/diagnoses/{diagnosis_id}",
+    "endpoint": "app.api.v1.ai_feedback.get_diagnosis",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_diagnosis"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/engine",
+    "endpoint": "app.api.v1.ai.engine_info",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "engine_info",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/engines",
+    "endpoint": "app.api.v1.ai.list_native_engines",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_native_engines"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/feedback/pending",
+    "endpoint": "app.api.v1.ai_feedback.pending_feedback",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "pending_feedback"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/feedback/stats",
+    "endpoint": "app.api.v1.ai_feedback.feedback_stats",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "feedback_stats",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/health/{device_id}",
+    "endpoint": "app.api.v1.ai.health_score",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "health_score"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/models",
+    "endpoint": "app.api.v1.ai.models_status",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "models_status"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/models/recommend",
+    "endpoint": "app.api.v1.ai.models_recommend",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "models_recommend"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ai/packages",
+    "endpoint": "app.api.v1.ai.list_py_packages",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_py_packages"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/alarms",
+    "endpoint": "app.api.v1.alarms.list_alarms",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_alarms"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/alarms/maintenance-windows",
+    "endpoint": "app.api.v1.alarms.list_maintenance_windows",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_maintenance_windows"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/alarms/rules",
+    "endpoint": "app.api.v1.alarms.list_rules",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_rules"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/alarms/shelves",
+    "endpoint": "app.api.v1.alarms.list_shelves",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_shelves"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/alarms/stats",
+    "endpoint": "app.api.v1.alarms.alarm_stats",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "alarm_stats",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/alarms/{alarm_id}/chain",
+    "endpoint": "app.api.v1.alarms.alarm_chain",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "alarm_chain",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/analysis/components/{device_id}",
+    "endpoint": "app.api.v1.analysis.list_analysis_components",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_analysis_components"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/analysis/cores-info",
+    "endpoint": "app.api.v1.analysis.cores_info",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "cores_info",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/analysis/datasets",
+    "endpoint": "app.api.v1.analysis.list_datasets",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_datasets"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/analysis/datasets/{dataset_id}",
+    "endpoint": "app.api.v1.analysis.get_dataset",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_dataset",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/analysis/import/template",
+    "endpoint": "app.api.v1.analysis.download_analysis_import_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "download_analysis_import_template",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/assets",
+    "endpoint": "app.api.v1.assets.list_assets",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_assets"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/assets/by-device/{device_id}/roi",
+    "endpoint": "app.api.v1.assets.get_asset_roi_by_device",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_asset_roi_by_device",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/assets/import/template",
+    "endpoint": "app.api.v1.assets.download_assets_import_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "download_assets_import_template",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/assets/{asset_id}",
+    "endpoint": "app.api.v1.assets.get_asset",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_asset",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/assets/{asset_id}/documents",
+    "endpoint": "app.api.v1.assets.list_asset_documents",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_asset_documents"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/assets/{asset_id}/roi",
+    "endpoint": "app.api.v1.assets.get_asset_roi",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_asset_roi",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/auth/me",
+    "endpoint": "app.api.v1.auth.me",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "me"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/calibration/",
+    "endpoint": "app.api.v1.calibration.list_records",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_records"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/calibration/due",
+    "endpoint": "app.api.v1.calibration.list_due",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_due"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/calibration/{device_id}/trend",
+    "endpoint": "app.api.v1.calibration.calibration_trend",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "calibration_trend",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/calibration/{record_id}",
+    "endpoint": "app.api.v1.calibration.get_record",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_record"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/communication/sync-status",
+    "endpoint": "app.api.v1.communication.gateway_sync_status",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "gateway_sync_status",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/dashboard/health-overview",
+    "endpoint": "app.api.v1.dashboard.get_health_overview",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_health_overview"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/dashboard/stats",
+    "endpoint": "app.api.v1.dashboard.get_stats",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_stats"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/devices",
+    "endpoint": "app.api.v1.devices.list_devices",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_devices"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/devices/import/template",
+    "endpoint": "app.api.v1.devices.download_devices_import_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "download_devices_import_template",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/devices/tags/import/template",
+    "endpoint": "app.api.v1.devices.download_tags_import_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "download_tags_import_template",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/devices/{device_id}",
+    "endpoint": "app.api.v1.devices.get_device",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_device"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/devices/{device_id}/components",
+    "endpoint": "app.api.v1.devices.list_components",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_components"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/gateways",
+    "endpoint": "app.api.v1.gateways.list_gateways",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_gateways"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/gateways/import/template",
+    "endpoint": "app.api.v1.gateways.download_gateways_import_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "download_gateways_import_template",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/gateways/{gateway_id}",
+    "endpoint": "app.api.v1.gateways.get_gateway",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_gateway"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/industrial/acquisition-events",
+    "endpoint": "app.api.v1.industrial.list_acquisition_events",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_acquisition_events"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/industrial/ai-feedback",
+    "endpoint": "app.api.v1.industrial.list_ai_feedback",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_ai_feedback"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/industrial/connections",
+    "endpoint": "app.api.v1.industrial.list_connections",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_connections"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/industrial/models",
+    "endpoint": "app.api.v1.industrial.list_model_versions",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_model_versions"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/industrial/quality-events",
+    "endpoint": "app.api.v1.industrial.list_quality_events",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_quality_events"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/industrial/tag-mappings",
+    "endpoint": "app.api.v1.industrial.list_tag_mappings",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_tag_mappings"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/industrial/tags/{device_id}",
+    "endpoint": "app.api.v1.industrial.list_tags",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_tags"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/knowledge/documents",
+    "endpoint": "app.api.v1.knowledge.list_documents",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_documents"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/knowledge/documents/import/template",
+    "endpoint": "app.api.v1.knowledge.download_documents_import_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "download_documents_import_template",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/knowledge/documents/{doc_id}",
+    "endpoint": "app.api.v1.knowledge.get_document",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_document"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/knowledge/documents/{doc_id}/chunks",
+    "endpoint": "app.api.v1.knowledge.list_chunks",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_chunks"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/knowledge/search",
+    "endpoint": "app.api.v1.knowledge.search_knowledge",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "search_knowledge"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/lab/certifications",
+    "endpoint": "app.api.v1.ai_studio.list_certifications",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_certifications"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/lab/correlations",
+    "endpoint": "app.api.v1.lab.list_correlations",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_correlations"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/lab/data-coverage",
+    "endpoint": "app.api.v1.lab.lab_data_coverage",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "lab_data_coverage"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/lab/samples",
+    "endpoint": "app.api.v1.lab.list_samples",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_samples"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/lab/samples/import/template",
+    "endpoint": "app.api.v1.lab.download_samples_import_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "download_samples_import_template",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/records",
+    "endpoint": "app.api.v1.maintenance.list_records",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_records"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/sop",
+    "endpoint": "app.api.v1.maintenance.list_sop",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_sop"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/sop/generate",
+    "endpoint": "app.api.v1.maintenance.generate_sop",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "generate_sop",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/spare-parts",
+    "endpoint": "app.api.v1.maintenance.list_spare_parts",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_spare_parts"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/windows",
+    "endpoint": "app.api.v1.maintenance_windows.list_windows",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_windows"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/work-orders",
+    "endpoint": "app.api.v1.maintenance.list_work_orders",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_work_orders"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/work-orders/import/template",
+    "endpoint": "app.api.v1.maintenance.download_work_orders_import_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "download_work_orders_import_template",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/work-orders/{work_order_id}",
+    "endpoint": "app.api.v1.maintenance.get_work_order",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_work_order"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/measurements",
+    "endpoint": "app.api.v1.measurements.query_measurements",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "query_measurements"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/measurements/components",
+    "endpoint": "app.api.v1.measurements.list_components",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_components"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/measurements/history",
+    "endpoint": "app.api.v1.measurements.measurement_history",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "measurement_history"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/measurements/imports",
+    "endpoint": "app.api.v1.measurements.list_import_batches",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_import_batches"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/measurements/trend",
+    "endpoint": "app.api.v1.measurements.get_trend",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_trend"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/advanced",
+    "endpoint": "app.api.v1.system.get_advanced_settings",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_advanced_settings",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/components",
+    "endpoint": "app.api.v1.system.list_components",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_components"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/modules",
+    "endpoint": "app.api.v1.system.read_modules",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "read_modules"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/roles",
+    "endpoint": "app.api.v1.system.list_roles",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_roles"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/settings",
+    "endpoint": "app.api.v1.system.list_settings",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_settings"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/settings/{key}",
+    "endpoint": "app.api.v1.system.get_setting",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_setting"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/templates",
+    "endpoint": "app.api.v1.templates.list_templates",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_templates"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/templates/categories",
+    "endpoint": "app.api.v1.templates.list_categories",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_categories"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/templates/import/logs",
+    "endpoint": "app.api.v1.templates.list_import_logs",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_import_logs"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/templates/{template_id}",
+    "endpoint": "app.api.v1.templates.get_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_template"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/templates/{template_id}/diff",
+    "endpoint": "app.api.v1.templates.diff_versions",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "diff_versions",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/templates/{template_id}/export",
+    "endpoint": "app.api.v1.templates.export_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "export_template",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/templates/{template_id}/usage",
+    "endpoint": "app.api.v1.templates.template_usage",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "template_usage"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/templates/{template_id}/versions",
+    "endpoint": "app.api.v1.templates.list_versions",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "MEDIUM_READ_ONLY_LOGIN",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_versions"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/analysis/read",
+    "endpoint": "app.api.v1.ai_studio.read_analysis",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.run"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "read_analysis"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/chat",
+    "endpoint": "app.api.v1.ai.chat",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.run"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "chat",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/cores/download-all",
+    "endpoint": "app.api.v1.ai.download_all_cores",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.admin"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "download_all_cores",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/cores/scan-local",
+    "endpoint": "app.api.v1.ai.scan_local_models",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "scan_local_models"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/ai/cores/{core_id}",
+    "endpoint": "app.api.v1.ai.delete_model",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_model",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/cores/{core_id}/download",
+    "endpoint": "app.api.v1.ai.download_core",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.admin"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "download_core",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/cores/{core_id}/unload",
+    "endpoint": "app.api.v1.ai.unload_model",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.admin"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "unload_model"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/devices/select",
+    "endpoint": "app.api.v1.ai_devices.select_devices",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.run"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "select_devices"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/diagnose",
+    "endpoint": "app.api.v1.ai.diagnose",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.run"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "diagnose",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/diagnoses/{diagnosis_id}/feedback",
+    "endpoint": "app.api.v1.ai_feedback.rate_diagnosis",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.feedback"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "rate_diagnosis"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/diagnosis/train",
+    "endpoint": "app.api.v1.ai.train_diagnosis_model",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.admin"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "train_diagnosis_model"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/ai/engines/{engine_id}",
+    "endpoint": "app.api.v1.ai.uninstall_native_engine",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "uninstall_native_engine"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/engines/{engine_id}/install",
+    "endpoint": "app.api.v1.ai.install_native_engine",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "install_native_engine"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/knowledge/ask",
+    "endpoint": "app.api.v1.ai_studio.ask_knowledge",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.run"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "ask_knowledge",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/models/active",
+    "endpoint": "app.api.v1.ai.set_active_model",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.admin"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "set_active_model"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/packages/{package_id}/install",
+    "endpoint": "app.api.v1.ai.install_py_package",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "install_py_package"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/predict",
+    "endpoint": "app.api.v1.ai.predict",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.run"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "predict"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/roi/generate",
+    "endpoint": "app.api.v1.ai_studio.generate_roi",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.run"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "generate_roi",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/sop/generate",
+    "endpoint": "app.api.v1.ai_studio.generate_sop",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.run"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "generate_sop",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/alarms",
+    "endpoint": "app.api.v1.alarms.create_alarm",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "alarm.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_alarm",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/alarms/maintenance-windows",
+    "endpoint": "app.api.v1.alarms.create_maintenance_window",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_maintenance_window",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/alarms/maintenance-windows/{window_id}",
+    "endpoint": "app.api.v1.alarms.delete_maintenance_window",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_maintenance_window",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/alarms/rules",
+    "endpoint": "app.api.v1.alarms.create_rule",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "alarm.rule.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_rule",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/alarms/shelves",
+    "endpoint": "app.api.v1.alarms.create_shelf",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "alarm.ack"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_shelf",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/alarms/shelves/{shelf_id}",
+    "endpoint": "app.api.v1.alarms.delete_shelf",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "alarm.ack"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_shelf",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/alarms/{alarm_id}/acknowledge",
+    "endpoint": "app.api.v1.alarms.acknowledge_alarm",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "alarm.ack"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "acknowledge_alarm",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/alarms/{alarm_id}/diagnose",
+    "endpoint": "app.api.v1.alarms.diagnose_alarm",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.run"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "diagnose_alarm",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/alarms/{alarm_id}/resolve",
+    "endpoint": "app.api.v1.alarms.resolve_alarm",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "alarm.close"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "resolve_alarm"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/analysis/cores",
+    "endpoint": "app.api.v1.analysis.compute_cores",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "analysis.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "compute_cores",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/analysis/datasets",
+    "endpoint": "app.api.v1.analysis.create_dataset",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "analysis.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_dataset",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/analysis/datasets/{dataset_id}",
+    "endpoint": "app.api.v1.analysis.delete_dataset",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "analysis.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_dataset",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/analysis/import",
+    "endpoint": "app.api.v1.analysis.import_analysis_file",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "analysis.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "import_analysis_file"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/analysis/multi-trend",
+    "endpoint": "app.api.v1.analysis.multi_trend",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "analysis.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "multi_trend"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/assets",
+    "endpoint": "app.api.v1.assets.create_asset",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "asset.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_asset",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/assets/import",
+    "endpoint": "app.api.v1.assets.import_assets",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "asset.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "import_assets"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/assets/{asset_id}",
+    "endpoint": "app.api.v1.assets.delete_asset",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "asset.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_asset",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/assets/{asset_id}",
+    "endpoint": "app.api.v1.assets.update_asset",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "asset.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "update_asset"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/assets/{asset_id}/documents",
+    "endpoint": "app.api.v1.assets.add_asset_document",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "asset.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "add_asset_document",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/calibration/",
+    "endpoint": "app.api.v1.calibration.create_record",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "calibration.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_record",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/calibration/{record_id}",
+    "endpoint": "app.api.v1.calibration.delete_record",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "calibration.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_record",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/calibration/{record_id}",
+    "endpoint": "app.api.v1.calibration.update_record",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "calibration.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "update_record"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/communication/scan-stale",
+    "endpoint": "app.api.v1.communication.scan_stale_tags_endpoint",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "communication.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "scan_stale_tags_endpoint"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/communication/test",
+    "endpoint": "app.api.v1.communication.test_connection",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "communication.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "test_connection"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/devices",
+    "endpoint": "app.api.v1.devices.create_device",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "device.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_device",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/devices/import",
+    "endpoint": "app.api.v1.devices.import_devices",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "device.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "import_devices"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/devices/tags/import",
+    "endpoint": "app.api.v1.devices.import_tags",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "tag.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "import_tags"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/devices/{device_id}",
+    "endpoint": "app.api.v1.devices.delete_device",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "device.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_device",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/devices/{device_id}",
+    "endpoint": "app.api.v1.devices.update_device",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "device.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "update_device"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/devices/{device_id}/components",
+    "endpoint": "app.api.v1.devices.configure_component",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "device.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "configure_component",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/devices/{device_id}/test-connection",
+    "endpoint": "app.api.v1.devices.test_device_connection",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "device.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "test_device_connection"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/external/coverage",
+    "endpoint": "app.api.v1.external_data.data_coverage",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "data_coverage",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/external/databases",
+    "endpoint": "app.api.v1.external_data.list_databases",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_databases"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/external/databases",
+    "endpoint": "app.api.v1.external_data.create_database",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_database",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/external/databases/{database_id}",
+    "endpoint": "app.api.v1.external_data.delete_database",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_database",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/external/databases/{database_id}",
+    "endpoint": "app.api.v1.external_data.get_database",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_database",
+      "get_db"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/external/databases/{database_id}",
+    "endpoint": "app.api.v1.external_data.update_database",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "update_database"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/external/databases/{database_id}/continuity",
+    "endpoint": "app.api.v1.external_data.list_continuity_gaps_for_database",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_continuity_gaps_for_database"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/external/databases/{database_id}/health",
+    "endpoint": "app.api.v1.external_data.database_health",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "database_health",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/external/databases/{database_id}/logs",
+    "endpoint": "app.api.v1.external_data.list_logs",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_logs"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/external/databases/{database_id}/refresh",
+    "endpoint": "app.api.v1.external_data.refresh_database",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "refresh_database"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/external/gaps",
+    "endpoint": "app.api.v1.external_data.list_continuity_gaps",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_continuity_gaps"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/external/gaps/{gap_id}/resolve",
+    "endpoint": "app.api.v1.external_data.resolve_gap",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "resolve_gap"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/external/sources",
+    "endpoint": "app.api.v1.external_data.list_sources",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_sources"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/external/sources",
+    "endpoint": "app.api.v1.external_data.create_source",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_source",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/external/sources/{source_id}",
+    "endpoint": "app.api.v1.external_data.delete_source",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_source",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/external/sources/{source_id}",
+    "endpoint": "app.api.v1.external_data.get_source",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_source"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/external/sources/{source_id}",
+    "endpoint": "app.api.v1.external_data.update_source",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "update_source"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/external/sources/{source_id}/test-login",
+    "endpoint": "app.api.v1.external_data.test_login",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "test_login"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gateways",
+    "endpoint": "app.api.v1.gateways.create_gateway",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "communication.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_gateway",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gateways/import",
+    "endpoint": "app.api.v1.gateways.import_gateways",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "communication.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "import_gateways"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/gateways/{gateway_id}",
+    "endpoint": "app.api.v1.gateways.delete_gateway",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "communication.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_gateway",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/gateways/{gateway_id}",
+    "endpoint": "app.api.v1.gateways.update_gateway",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "communication.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "update_gateway"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gateways/{gateway_id}/rotate-ingest-key",
+    "endpoint": "app.api.v1.gateways.rotate_ingest_key",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "communication.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "rotate_ingest_key"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gateways/{gateway_id}/test-connection",
+    "endpoint": "app.api.v1.gateways.test_gateway_connection",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "communication.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "test_gateway_connection"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/import-validation/preview",
+    "endpoint": "app.api.v1.import_validation.preview",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "measurement.import"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "preview"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/industrial/acquisition-events",
+    "endpoint": "app.api.v1.industrial.ingest_event",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "measurement.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "ingest_event"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/industrial/ai-feedback",
+    "endpoint": "app.api.v1.industrial.create_ai_feedback",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.feedback"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_ai_feedback",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/industrial/connections",
+    "endpoint": "app.api.v1.industrial.create_connection",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "communication.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_connection",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/industrial/models",
+    "endpoint": "app.api.v1.industrial.register_model",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.admin"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "register_model"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/industrial/tag-mappings",
+    "endpoint": "app.api.v1.industrial.create_mapping",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "tag.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_mapping",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/industrial/tags",
+    "endpoint": "app.api.v1.industrial.create_tag",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "tag.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_tag",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/knowledge/chunks",
+    "endpoint": "app.api.v1.knowledge.create_chunk",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "knowledge.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_chunk",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/knowledge/documents",
+    "endpoint": "app.api.v1.knowledge.create_document",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "knowledge.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_document",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/knowledge/documents/import",
+    "endpoint": "app.api.v1.knowledge.import_documents",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "knowledge.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "import_documents"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/knowledge/documents/{doc_id}",
+    "endpoint": "app.api.v1.knowledge.delete_document",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "knowledge.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_document",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/lab/analysis-compare",
+    "endpoint": "app.api.v1.ai_studio.analysis_compare",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "lab.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "analysis_compare",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/lab/certify",
+    "endpoint": "app.api.v1.ai_studio.certify",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "lab.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "certify",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/lab/correlations/compute",
+    "endpoint": "app.api.v1.lab.compute_correlation",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "lab.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "compute_correlation",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/lab/samples",
+    "endpoint": "app.api.v1.lab.create_sample",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "lab.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_sample",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/lab/samples/import",
+    "endpoint": "app.api.v1.lab.import_samples",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "lab.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "import_samples"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/lab/samples/{sample_id}",
+    "endpoint": "app.api.v1.lab.delete_sample",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "lab.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_sample",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/fault-pdf/analyze",
+    "endpoint": "app.api.v1.maintenance.analyze_fault_pdf",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "ai.run"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "analyze_fault_pdf",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/records",
+    "endpoint": "app.api.v1.maintenance.create_record",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_record",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/sop",
+    "endpoint": "app.api.v1.maintenance.create_sop",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_sop",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/spare-parts",
+    "endpoint": "app.api.v1.maintenance.create_spare_part",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_spare_part",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/maintenance/spare-parts/{part_id}",
+    "endpoint": "app.api.v1.maintenance.update_spare_part",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "update_spare_part"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/spare-parts/{part_id}/adjust-stock",
+    "endpoint": "app.api.v1.maintenance.adjust_stock",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "adjust_stock",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/windows",
+    "endpoint": "app.api.v1.maintenance_windows.create_window",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_window",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/windows/{window_id}/end",
+    "endpoint": "app.api.v1.maintenance_windows.end_window",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "end_window",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/work-orders",
+    "endpoint": "app.api.v1.maintenance.create_work_order",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.create"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_work_order",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/work-orders/import",
+    "endpoint": "app.api.v1.maintenance.import_work_orders",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.create"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "import_work_orders"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/maintenance/work-orders/{work_order_id}",
+    "endpoint": "app.api.v1.maintenance.update_work_order",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "update_work_order"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/work-orders/{work_order_id}/close",
+    "endpoint": "app.api.v1.maintenance.close_work_order",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.close"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "close_work_order",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/work-orders/{work_order_id}/complete",
+    "endpoint": "app.api.v1.maintenance.complete_work_order",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "maintenance.close"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "complete_work_order",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/measurements",
+    "endpoint": "app.api.v1.measurements.ingest_measurement",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "measurement.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "ingest_measurement"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/measurements/batch",
+    "endpoint": "app.api.v1.measurements.ingest_batch",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "measurement.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "ingest_batch"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/measurements/import",
+    "endpoint": "app.api.v1.measurements.import_measurements_file",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "measurement.import"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "import_measurements_file"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/measurements/imports/{import_id}",
+    "endpoint": "app.api.v1.measurements.delete_import_batch",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "data.delete"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_import_batch",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/system/advanced",
+    "endpoint": "app.api.v1.system.put_advanced_settings",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "put_advanced_settings"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/advanced/export",
+    "endpoint": "app.api.v1.system.export_advanced_settings",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "export_advanced_settings",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/system/advanced/import",
+    "endpoint": "app.api.v1.system.import_advanced_settings",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "import_advanced_settings"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/system/advanced/reset",
+    "endpoint": "app.api.v1.system.reset_advanced_settings",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "reset_advanced_settings"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/system/advanced/retention/preview",
+    "endpoint": "app.api.v1.system.retention_preview",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "retention_preview"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/system/advanced/retention/run",
+    "endpoint": "app.api.v1.system.retention_run",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "retention_run"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/audit-logs",
+    "endpoint": "app.api.v1.system.list_audit_logs",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_audit_logs"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/audit/export",
+    "endpoint": "app.api.v1.system.export_audit_logs",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "audit.export"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "export_audit_logs",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/metrics",
+    "endpoint": "app.api.v1.system.runtime_metrics",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "runtime_metrics"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/network",
+    "endpoint": "app.api.v1.system.get_network_config",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "get_network_config"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/system/network",
+    "endpoint": "app.api.v1.system.put_network_config",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "put_network_config"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/system/network/dns",
+    "endpoint": "app.api.v1.system.network_dns",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "network_dns"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/system/network/gateways",
+    "endpoint": "app.api.v1.system.network_check_gateways",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "network_check_gateways"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/system/network/test",
+    "endpoint": "app.api.v1.system.test_network",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "test_network"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/permissions",
+    "endpoint": "app.api.v1.system.list_permissions",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_permissions"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/role-permissions",
+    "endpoint": "app.api.v1.system.list_role_permissions",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_role_permissions"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/system/roles",
+    "endpoint": "app.api.v1.system.create_role",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_role",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/system/roles/{role_id}",
+    "endpoint": "app.api.v1.system.delete_role",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_role",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/system/roles/{role_id}/permissions",
+    "endpoint": "app.api.v1.system.set_role_permissions",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "set_role_permissions"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/system/security-check",
+    "endpoint": "app.api.v1.system.run_security_check",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "run_security_check"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/system/settings/{key}",
+    "endpoint": "app.api.v1.system.upsert_setting",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "upsert_setting"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/system/users",
+    "endpoint": "app.api.v1.system.list_users",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "list_users"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/system/users",
+    "endpoint": "app.api.v1.system.create_user",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_user",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/system/users/{user_id}",
+    "endpoint": "app.api.v1.system.delete_user",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_user",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/system/users/{user_id}",
+    "endpoint": "app.api.v1.system.update_user",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "update_user"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/system/users/{user_id}/roles",
+    "endpoint": "app.api.v1.system.set_user_roles",
+    "has_auth": true,
+    "superuser_only": true,
+    "permission_codes": [],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_superuser",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "set_user_roles"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/templates",
+    "endpoint": "app.api.v1.templates.create_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "template.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "create_template",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/templates/import",
+    "endpoint": "app.api.v1.templates.import_templates",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "template.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "import_templates"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/templates/{template_id}",
+    "endpoint": "app.api.v1.templates.delete_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "template.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "delete_template",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/templates/{template_id}",
+    "endpoint": "app.api.v1.templates.update_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "template.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "update_template"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/templates/{template_id}/apply",
+    "endpoint": "app.api.v1.templates.apply_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "template.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "apply_template",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/templates/{template_id}/duplicate",
+    "endpoint": "app.api.v1.templates.duplicate_template",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "template.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "duplicate_template",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/templates/{template_id}/versions/{version}/restore",
+    "endpoint": "app.api.v1.templates.restore_version",
+    "has_auth": true,
+    "superuser_only": false,
+    "permission_codes": [
+      "template.write"
+    ],
+    "risk_level": "PASS",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "dependency",
+      "enforce_password_change",
+      "get_current_user",
+      "get_current_user_optional",
+      "get_db",
+      "restore_version"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/login",
+    "endpoint": "app.api.v1.auth.login",
+    "has_auth": false,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "PUBLIC_OK",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user_optional",
+      "get_db",
+      "login"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/refresh",
+    "endpoint": "app.api.v1.auth.refresh",
+    "has_auth": false,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "PUBLIC_OK",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user_optional",
+      "get_db",
+      "refresh"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/ui-state",
+    "endpoint": "app.api.v1.auth.report_ui_state",
+    "has_auth": false,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "PUBLIC_OK",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user_optional",
+      "get_db",
+      "report_ui_state"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/communication/ingest",
+    "endpoint": "app.api.v1.communication.gateway_ingest",
+    "has_auth": false,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "PUBLIC_OK",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "gateway_ingest",
+      "get_current_user_optional",
+      "get_db"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/health",
+    "endpoint": "app.main.health_check",
+    "has_auth": false,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "PUBLIC_OK",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user_optional",
+      "get_db",
+      "health_check"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/ui",
+    "endpoint": "app.main.serve_ui",
+    "has_auth": false,
+    "superuser_only": false,
+    "permission_codes": [],
+    "risk_level": "PUBLIC_OK",
+    "dependencies": [
+      "<fastapi.security.http.HTTPBearer object at 0x7b376ddf0f50>",
+      "enforce_password_change",
+      "get_current_user_optional",
+      "get_db",
+      "serve_ui"
+    ]
+  }
+]

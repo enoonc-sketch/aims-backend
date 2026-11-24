@@ -172,17 +172,33 @@ def gateway_ingest(
         backfill=is_backfill, oldest_point_time=oldest_ts, newest_point_time=newest_ts,
         lag_seconds=max(0, int((now - newest_ts).total_seconds())) if newest_ts else None,
     )
+    # 阶段 F 数据链加固：按设备用 savepoint 隔离——某台设备的处理失败只回滚
+    # 该设备这一段，读数转入本地缓冲队列（ingest_spool）等主库恢复后重放，
+    # 不连累同批其它设备，也不静默丢数据。报警/AI 触发在 process_readings
+    # 内部已与诊断失败隔离（on_alarm_created），这里再隔离到设备粒度。
+    import logging as _logging
+
+    from app.services import ingest_spool
+
+    _log = _logging.getLogger("aims.communication")
+    spooled_rows: list[M] = []
     for dev_id, rows in rows_by_device.items():
         device = db.get(Device, dev_id)
-        out = data_chain.process_readings(db, device, rows, realtime=not is_backfill)
+        try:
+            with db.begin_nested():
+                out = data_chain.process_readings(db, device, rows, realtime=not is_backfill)
+                if device.status == "offline" and not is_backfill:
+                    device.status = "online"      # 补传的是旧数据，不能证明设备"现在"在线
+        except Exception:  # noqa: BLE001
+            _log.exception("ingest 设备 %s 处理失败，%d 条读数转入本地缓冲", dev_id, len(rows))
+            spooled_rows.extend(rows)
+            continue
         for k, v in out.quality.items():
             result.quality[k] = result.quality.get(k, 0) + v
         result.alarms_created += len(out.alarms)
         result.data_quality_alarms_created += len(out.dq_alarms)
         result.comm_alarms_resolved += out.comm_alarms_resolved
         result.work_orders_created += len(out.work_orders)
-        if device.status == "offline" and not is_backfill:
-            device.status = "online"      # 补传的是旧数据，不能证明设备"现在"在线
 
     if rows_by_device:  # 真的收到了有效数据才算链路通（网关此刻在向我们推数据，所以补传时网关本身也算在线）
         gw.status = "online"
@@ -192,7 +208,25 @@ def gateway_ingest(
         duplicates_skipped=dup, unmapped=len(unmapped), oldest_point_time=oldest_ts, newest_point_time=newest_ts,
         is_backfill=is_backfill,
     ))
-    db.commit()
+    try:
+        db.commit()
+    except Exception:  # noqa: BLE001
+        # 整批提交失败：已映射读数全部转入本地缓冲，服务端接管不丢数
+        db.rollback()
+        _log.exception("ingest 整批提交失败，全部读数转入本地缓冲 (gateway=%s)", gw.gateway_code)
+        spooled_rows = [r for rows in rows_by_device.values() for r in rows]
+        result.alarms_created = 0
+        result.data_quality_alarms_created = 0
+        result.comm_alarms_resolved = 0
+        result.work_orders_created = 0
+        result.quality = {"good": 0, "uncertain": 0, "bad": 0}
+    if spooled_rows:
+        try:
+            result.spooled = ingest_spool.spool_rows(gw.gateway_code, spooled_rows, backfill=is_backfill)
+        except Exception:  # noqa: BLE001
+            _log.exception("ingest 本地缓冲写入也失败，拒绝假装接收 (gateway=%s)", gw.gateway_code)
+            raise HTTPException(status_code=503, detail="数据落库与本地缓冲均失败，请稍后重发") from None
+        result.accepted = max(0, result.accepted - result.spooled)
     return result
 
 

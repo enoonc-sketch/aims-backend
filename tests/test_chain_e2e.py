@@ -10,6 +10,7 @@ from app.models.device import DeviceModel
 from app.models.maintenance import MaintenanceSOP
 
 API = "/api/v1"
+_GW_KEYS = {}  # gateway_code -> 明文采集密钥（H-03，建网关时领取）
 
 
 def _model_with_sop(db_session):
@@ -39,6 +40,7 @@ def _setup_chain(client, db_session, code="E2E-1", gw_code="GW-E2E-1", address="
         f"{API}/devices", json={"device_code": code, "name": f"{code} 分析仪", "model_id": model.id}
     ).json()
     gw = client.post(f"{API}/gateways", json={"gateway_code": gw_code, "name": gw_code}).json()
+    _GW_KEYS[gw_code] = gw["ingest_key"]  # H-03：明文密钥只在建网关响应里出现一次
     tag = client.post(
         f"{API}/devices/{device['id']}/components",
         json={"component_name": "Methane", "unit": "%", "low_limit": 0, "high_limit": 100,
@@ -60,18 +62,17 @@ def _setup_chain(client, db_session, code="E2E-1", gw_code="GW-E2E-1", address="
     return device, gw, rule
 
 
-def _push(client, gw, address, values, quality="good", start=None, backfill=None):
-    """gw 是建网关接口返回的 dict（含一次性 ingest_key，安全报告 H-03）。"""
+def _push(client, gw_code, address, values, quality="good", start=None, backfill=None):
     start = start or datetime.now(timezone.utc) - timedelta(minutes=len(values))
     pts = [
         {"tag_address": address, "value": v, "time": (start + timedelta(minutes=i)).isoformat(), "quality": quality}
         for i, v in enumerate(values)
     ]
-    body = {"gateway_code": gw["gateway_code"], "points": pts}
+    body = {"gateway_code": gw_code, "points": pts}
     if backfill is not None:          # 显式声明实时(False)/补传(True)；缺省=服务端按时间自动判断
         body["backfill"] = backfill
     r = client.post(f"{API}/communication/ingest", json=body,
-                    headers={"X-Gateway-Key": gw["ingest_key"]})
+                    headers={"X-Gateway-Key": _GW_KEYS[gw_code]})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -87,7 +88,7 @@ def test_full_chain_from_gateway_push_to_ai_feedback(client, db_session):
     # 通讯 -> 实时数据 -> 数据质量 -> 报警 -> AI诊断 -> 知识库 -> 工单: 一次推送走完
     normal = [20.0, 20.5, 21.0, 20.8, 21.2, 21.0, 20.9, 21.1, 21.0, 20.7]
     rising = [24.0, 27.0, 31.0, 34.0]
-    res = _push(client, gw, "40001", normal + rising)
+    res = _push(client, gw["gateway_code"], "40001", normal + rising)
     assert res["accepted"] == 14 and res["unmapped_addresses"] == []
     assert res["quality"]["bad"] == 0
     assert res["alarms_created"] == 1 and res["work_orders_created"] == 1
@@ -155,7 +156,7 @@ def test_full_chain_from_gateway_push_to_ai_feedback(client, db_session):
 def test_second_diagnosis_cites_the_repair_case_written_back_by_first(client, db_session):
     """维修结果 -> 知识库 -> (下一次) AI诊断: 闭环真的会"学"。"""
     device, gw, _ = _setup_chain(client, db_session, code="E2E-LOOP", gw_code="GW-LOOP", address="40010")
-    _push(client, gw, "40010", [20.0] * 5 + [21.0, 20.5, 20.8, 21.2, 20.9] + [33.0])
+    _push(client, gw["gateway_code"], "40010", [20.0] * 5 + [21.0, 20.5, 20.8, 21.2, 20.9] + [33.0])
     alarm = _alarms(client, device["id"])[0]
     wo = client.get(f"{API}/maintenance/work-orders", params={"device_id": device["id"]}).json()[0]
     client.post(
@@ -173,7 +174,7 @@ def test_second_diagnosis_cites_the_repair_case_written_back_by_first(client, db
 def test_bad_quality_readings_do_not_raise_process_alarms_but_raise_a_data_quality_alarm(client, db_session):
     device, gw, _ = _setup_chain(client, db_session, code="E2E-BAD", gw_code="GW-BAD", address="40020")
     # 设备自己报 bad: 即使数值越限也不该产生工艺报警(这是坏数据, 不是工艺异常)
-    res = _push(client, gw, "40020", [99.0, 98.0, 97.0, 96.0], quality="bad")
+    res = _push(client, gw["gateway_code"], "40020", [99.0, 98.0, 97.0, 96.0], quality="bad")
     assert res["quality"]["bad"] == 4
     assert res["alarms_created"] == 0
     assert res["data_quality_alarms_created"] == 1
@@ -191,7 +192,7 @@ def test_bad_quality_readings_do_not_raise_process_alarms_but_raise_a_data_quali
 def test_uncertain_quality_still_alarms_and_says_so(client, db_session):
     """存疑 ≠ 坏: 统计判断只标 uncertain, 不压制报警(否则真实工艺突变会被当成"尖峰"漏报)。"""
     device, gw, _ = _setup_chain(client, db_session, code="E2E-UNC", gw_code="GW-UNC", address="40030")
-    res = _push(client, gw, "40030", [20.0] * 10 + [45.0], quality="uncertain")
+    res = _push(client, gw["gateway_code"], "40030", [20.0] * 10 + [45.0], quality="uncertain")
     assert res["quality"]["uncertain"] >= 1 and res["alarms_created"] == 1
     assert "数据质量存疑" in _alarms(client, device["id"])[0]["message"]
 
@@ -199,20 +200,20 @@ def test_uncertain_quality_still_alarms_and_says_so(client, db_session):
 def test_readings_after_a_spike_are_flagged_but_only_isolated_points(client, db_session):
     device, gw, _ = _setup_chain(client, db_session, code="E2E-SPK", gw_code="GW-SPK", address="40040", with_rule=False)
     base = [20.0 + 0.1 * (i % 3) for i in range(15)]
-    res = _push(client, gw, "40040", base + [80.0, 20.1])
+    res = _push(client, gw["gateway_code"], "40040", base + [80.0, 20.1])
     assert res["quality"]["uncertain"] == 1  # 只有孤立的那一个尖峰点
     # 水平跃迁(连续多点都在新水平)不应被逐点标成尖峰
-    res2 = _push(client, gw, "40040", [60.0 + 0.1 * i for i in range(8)],
+    res2 = _push(client, gw["gateway_code"], "40040", [60.0 + 0.1 * i for i in range(8)],
                  start=datetime.now(timezone.utc) + timedelta(seconds=30))
     assert res2["quality"]["uncertain"] <= 1
 
 
 def test_acknowledged_alarm_does_not_spawn_a_duplicate_alarm_and_work_order(client, db_session, test_user):
     device, gw, _ = _setup_chain(client, db_session, code="E2E-ACK", gw_code="GW-ACK", address="40050")
-    _push(client, gw, "40050", [31.0])
+    _push(client, gw["gateway_code"], "40050", [31.0])
     alarm = _alarms(client, device["id"])[0]
     client.post(f"{API}/alarms/{alarm['id']}/acknowledge", json={"user_id": test_user.id})
-    res = _push(client, gw, "40050", [33.0, 35.0],
+    res = _push(client, gw["gateway_code"], "40050", [33.0, 35.0],
                 start=datetime.now(timezone.utc) + timedelta(minutes=1))
     assert res["alarms_created"] == 0 and res["work_orders_created"] == 0
     assert len(_alarms(client, device["id"])) == 1
@@ -225,22 +226,22 @@ def test_unmapped_addresses_are_reported_not_silently_dropped(client, db_session
         f"{API}/communication/ingest",
         json={"gateway_code": gw["gateway_code"], "points": [
             {"tag_address": "40060", "value": 1.0}, {"tag_address": "49999", "value": 2.0}]},
-        headers={"X-Gateway-Key": gw["ingest_key"]},
+        headers={"X-Gateway-Key": _GW_KEYS[gw["gateway_code"]]},
     ).json()
     assert r["accepted"] == 1 and r["unmapped_addresses"] == ["49999"]
-    # 安全报告 H-03：未知网关与错密钥都答 401，不泄露网关是否存在；没带密钥也是 401。
+    # H-03：未知网关与错密钥一律 401（不暴露网关是否存在），不再是旧的 404
     assert client.post(f"{API}/communication/ingest",
-                       json={"gateway_code": "NOPE", "points": [{"tag_address": "1", "value": 1}]},
-                       headers={"X-Gateway-Key": gw["ingest_key"]}).status_code == 401
+                       json={"gateway_code": "NOPE", "points": [{"tag_address": "1", "value": 1}]}).status_code == 401
     assert client.post(f"{API}/communication/ingest",
-                       json={"gateway_code": gw["gateway_code"], "points": [{"tag_address": "1", "value": 1}]}).status_code == 401
+                       json={"gateway_code": gw["gateway_code"], "points": [{"tag_address": "40060", "value": 1}]},
+                       headers={"X-Gateway-Key": "wrong-key"}).status_code == 401
 
 
 def test_gateway_retransmission_is_idempotent(client, db_session):
     _device, gw, _ = _setup_chain(client, db_session, code="E2E-DUP", gw_code="GW-DUP", address="40070", with_rule=False)
     t0 = datetime.now(timezone.utc) - timedelta(minutes=5)
-    first = _push(client, gw, "40070", [1.0, 2.0, 3.0], start=t0)
-    second = _push(client, gw, "40070", [1.0, 2.0, 3.0], start=t0)
+    first = _push(client, gw["gateway_code"], "40070", [1.0, 2.0, 3.0], start=t0)
+    second = _push(client, gw["gateway_code"], "40070", [1.0, 2.0, 3.0], start=t0)
     assert first["accepted"] == 3 and second["accepted"] == 0 and second["duplicates_skipped"] == 3
 
 
@@ -258,7 +259,7 @@ def test_comm_loss_scan_raises_alarm_then_data_resumption_resolves_it(client, db
     old = datetime.now(timezone.utc) - timedelta(hours=3)
     # 设备"曾经在线、之后沉默了 3 小时"：显式声明这是实时数据(backfill=False)，
     # 否则服务端会把这批 3 小时前的读数当作补传、不把设备置为在线。（fix-3 §9.6）
-    _push(client, gw, "40090", [20.0, 20.1, 20.2], start=old, backfill=False)
+    _push(client, gw["gateway_code"], "40090", [20.0, 20.1, 20.2], start=old, backfill=False)
 
     scan = client.post(f"{API}/communication/scan-stale", params={"stale_minutes": 30}).json()
     assert scan["comm_alarms_created"] == 1 and scan["stale_tags"][0]["component_name"] == "Methane"
@@ -272,7 +273,7 @@ def test_comm_loss_scan_raises_alarm_then_data_resumption_resolves_it(client, db
     assert client.post(f"{API}/communication/scan-stale", params={"stale_minutes": 30}).json()["comm_alarms_created"] == 0
 
     # 数据恢复 -> 通讯中断报警自动关闭, 网关/设备回到 online
-    _push(client, gw, "40090", [20.3])
+    _push(client, gw["gateway_code"], "40090", [20.3])
     comm_alarm = [a for a in _alarms(client, device["id"]) if a["alarm_type"] == "comm"][0]
     assert comm_alarm["status"] == "resolved"
     assert client.get(f"{API}/gateways/{gw['id']}").json()["status"] == "online"
@@ -294,7 +295,7 @@ def test_chain_view_points_at_the_broken_link(client, db_session):
 
 def test_close_without_result_is_visible_as_pending_feedback(client, db_session):
     device, gw, _ = _setup_chain(client, db_session, code="E2E-CLS", gw_code="GW-CLS", address="40100")
-    _push(client, gw, "40100", [35.0])
+    _push(client, gw["gateway_code"], "40100", [35.0])
     wo = client.get(f"{API}/maintenance/work-orders", params={"device_id": device["id"]}).json()[0]
     client.post(f"{API}/maintenance/work-orders/{wo['id']}/close")
     pending = client.get(f"{API}/ai/feedback/pending").json()
@@ -313,7 +314,7 @@ def test_close_without_result_is_visible_as_pending_feedback(client, db_session)
 def test_confidence_is_calibrated_by_rated_repair_history(client, db_session):
     """3 次同类诊断都被评为 incorrect 之后, 同类新诊断的置信度应明显低于规则包的固定值。"""
     device, gw, _ = _setup_chain(client, db_session, code="E2E-CAL", gw_code="GW-CAL", address="40110", with_rule=False)
-    _push(client, gw, "40110", [20.0 + 0.1 * (i % 3) for i in range(12)])
+    _push(client, gw["gateway_code"], "40110", [20.0 + 0.1 * (i % 3) for i in range(12)])
 
     def diagnose():
         r = client.post(f"{API}/ai/diagnose",
@@ -335,7 +336,7 @@ def test_confidence_is_calibrated_by_rated_repair_history(client, db_session):
 
 def test_partial_repair_keeps_work_order_open_and_alarm_unresolved(client, db_session):
     device, gw, _ = _setup_chain(client, db_session, code="E2E-PRT", gw_code="GW-PRT", address="40120")
-    _push(client, gw, "40120", [40.0])
+    _push(client, gw["gateway_code"], "40120", [40.0])
     wo = client.get(f"{API}/maintenance/work-orders", params={"device_id": device["id"]}).json()[0]
     r = client.post(f"{API}/maintenance/work-orders/{wo['id']}/complete",
                     json={"action_taken": "紧固接头", "outcome": "not_fixed"}).json()
@@ -351,7 +352,7 @@ def test_partial_repair_keeps_work_order_open_and_alarm_unresolved(client, db_se
 
 def test_manual_diagnose_bound_to_alarm_refreshes_open_work_order(client, db_session):
     device, gw, _ = _setup_chain(client, db_session, code="E2E-MAN", gw_code="GW-MAN", address="40130")
-    _push(client, gw, "40130", [20.0] * 6 + [36.0])
+    _push(client, gw["gateway_code"], "40130", [20.0] * 6 + [36.0])
     alarm = _alarms(client, device["id"])[0]
     r = client.post(f"{API}/ai/diagnose",
                     json={"device_id": device["id"], "component_name": "Methane", "alarm_id": alarm["id"]})

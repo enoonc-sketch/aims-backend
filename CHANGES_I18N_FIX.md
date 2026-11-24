@@ -142,34 +142,3 @@ Windows 安装包的 provision 流程仍是安装时生成随机管理员口令�
 **已知限制**：维护窗口按“读数入库时刻所在的窗口”判断，不回溯已入库数据；窗口只能限定到设备或组分，
 不能按角色/班组授权（维护管理 API 目前只要求登录）；边缘端没有加密落盘；真实 Modbus/OPC UA/MQTT 设备与
 Windows 托盘/快捷键这次没有验证。
-
-## 十、打包链修复（本地批处理 / GitHub Actions / Inno Setup）
-症状：“电脑打包失败”“Inno 打不了包”“Failed to CreateArtifact: Artifact storage quota has been hit”。排查后确认是下面几件**互相独立**的问题：
-
-1. **GitHub Actions 产物配额满了**（上面那条报错）：两个工作流每次把 150~250MB 的文件夹和几百 MB 的安装包传成 Actions 产物，
-   默认保留 90 天，免费账号配额只有 500MB，两三次就满。现在默认发布到 **GitHub Release**（附件不占这个配额）：
-   推 `v*` 标签 → 附到同名 Release；手动运行 → 刷新 `dev-build` 预发布版（永远只保留最新一份）。
-   要用 Actions 产物需在手动运行时把 `publish` 选成 `artifact`/`both`，且只保留 3 天、同名覆盖、不二次压缩。
-   新增 `cleanup-artifacts` 工作流（手动 / 每周一）一键清空旧产物；加了 `concurrency`，重复触发不再并行跑两份大构建。
-   **立刻解除当前占满的状态**：Actions → cleanup-artifacts → Run workflow（older_than_days=0）。GitHub 的存储用量
-   每 6~12 小时才重算一次，清理后可能要等一会儿；走 Release 的默认流程不受影响。
-2. **`build_exe.bat` / `build_onefile.bat` / `BUILD_SIMPLE.bat` 会把项目自己的 `build\` 目录整个删掉**
-   （里面是 `build_x64.ps1`、`package_release.ps1` 等发布脚本）：PyInstaller 默认工作目录也叫 `build\`。
-   已改为 `--workpath .pyi-work`，只清理它；这也是之前“交付包缺 build/”的原因。
-3. **`requirements-exe.txt` 漏了 `cryptography`**：它原来靠 `python-jose[cryptography]` 顺带装上，换成 PyJWT 后没人再装，
-   按这个清单装出来的 EXE 一启动就 `ModuleNotFoundError: cryptography`（`requirements-exe.lock` 里有，所以走锁文件的构建没事）。
-   批处理里手写的“兜底安装命令”也还在装 `python-jose`，已删除，缺清单时直接报错而不是打出一个坏 EXE。
-4. **Inno Setup 找不到 / 编译失败**：
-   - 找 `ISCC.exe` 只查 Program Files，漏了“仅为当前用户安装”（winget 默认）的 `%LOCALAPPDATA%\Programs\Inno Setup 6`
-     → 误报“找不到”。现在依次查 `%AIMS_ISCC%`、PATH、Program Files、`%LOCALAPPDATA%\Programs`、注册表
-     （批处理和两个 PowerShell 脚本共用同样的逻辑）。
-   - `ArchitecturesInstallIn64BitMode=x64compatible` 是 **Inno Setup 6.3** 才有的写法，老版本报“值无效”：
-     两个 `.iss` 按 ISPP 的 `Ver` 自动选 `x64compatible` / `x64`。
-   - `AIMS-Backend.iss` 版本号写死 `0.5.9`（程序是 1.0.0）：改为可 `/DMyAppVersion=` 覆盖，默认与 `APP_VERSION` 一致并有测试把关。
-5. **批处理编码/换行**：`build_exe.bat`、`build_onefile.bat`、`run_exe_debug.bat` 混有单独的 LF 行（cmd 在 `goto`/标签跳转时偶发
-   “找不到批处理标签”），`build_installer.bat` / `build_exe_lite.bat` / `run_exe_debug.bat` 含 UTF-8 中文注释
-   （cmd 按 GBK 读，字节可能变成 `^` `|` 悄悄吃掉后面的命令）。全部改为纯 ASCII + CRLF。
-6. 测试：新增 `tests/test_build_scripts.py`（14 项静态检查，旧文件上 6~7 项失败）。用修复后的参数在沙箱里真实跑了一遍
-   PyInstaller：`build\` 完好保留；按 `requirements-exe.lock` 装依赖构建出的程序能启动并通过冒烟检查
-   （前端为新版、默认账号登录并强制改密、维护窗口与补传接口可用）。
-**没有验证**：Windows 上真实运行 `ISCC.exe`、`build_x64.ps1`、安装包安装/卸载（沙箱无 Windows 与 Inno Setup）。

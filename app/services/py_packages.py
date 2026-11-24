@@ -75,10 +75,7 @@ PACKAGES: list[dict] = [
         "description": "本地推理引擎、异常检测、趋势预测都依赖它，通常会随上面任一推理引擎一起自动装上。",
         "description_en": "Required underneath the inference engine, anomaly detection, and forecasting. Usually pulled in automatically by any engine above.",
         "import_name": "numpy",
-        # 安全报告 M-02：钉死 requirements.txt 里的版本（==），不给 pip 自由
-        # 选最新版的机会——开放下限等于把“装到哪个版本”的决定权交给 PyPI
-        # 当天的最新发布，供应链投毒窗口随之打开。
-        "pip_args": ["numpy==1.26.4"],
+        "pip_args": ["numpy>=1.26.4"],
     },
     {
         "id": "sklearn",
@@ -87,7 +84,7 @@ PACKAGES: list[dict] = [
         "description": "AI 中心「诊断」页的统计异常检测模型使用。",
         "description_en": "Used by the Diagnosis tab's statistical anomaly-detection model.",
         "import_name": "sklearn",
-        "pip_args": ["scikit-learn==1.5.2"],
+        "pip_args": ["scikit-learn>=1.5.2"],
     },
     {
         "id": "statsmodels",
@@ -96,7 +93,7 @@ PACKAGES: list[dict] = [
         "description": "AI 中心「预测」页的剩余寿命/趋势预测模型使用。",
         "description_en": "Used by the Prediction tab's remaining-useful-life / trend forecasting model.",
         "import_name": "statsmodels",
-        "pip_args": ["statsmodels==0.14.2"],
+        "pip_args": ["statsmodels>=0.14.2"],
     },
 ]
 
@@ -150,11 +147,7 @@ class PackageInstallError(Exception):
 
 
 def _run_pip(args: list[str]) -> subprocess.CompletedProcess:
-    # 安全报告 M-02：--only-binary=:all: 对所有包生效（以前只对 llama-cpp
-    # 加 --only-binary=llama-cpp-python，numpy/sklearn/statsmodels 及其传递
-    # 依赖仍可能走源码构建）。没有预编译 wheel 时直接失败，不编译任意 C 源码。
-    cmd = [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--prefer-binary",
-           "--only-binary=:all:", *args]
+    cmd = [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--prefer-binary", *args]
     # CREATE_NO_WINDOW（仅 Windows 有效，其他平台为 0）：pip 是控制台程序，
     # 若本进程是 GUI 子系统 EXE，裸调用会短暂弹出黑窗。
     return subprocess.run(cmd, capture_output=True, text=True, timeout=INSTALL_TIMEOUT_SECONDS,

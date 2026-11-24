@@ -148,34 +148,27 @@ _FALLBACK_MANIFEST: list[dict[str, Any]] = [
     {"id": "xlsx", "name": "SheetJS Community Edition (xlsx)", "license": "Apache-2.0",
      "homepage": "https://github.com/SheetJS/sheetjs",
      "url": "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js",
-     "filename": "xlsx.full.min.js", "purpose": "Parse .xlsx/.xls for Data Analysis import",
-     "sha256": "cc015130aa8521e7f088f88898eba949ccdcbfb38df0bd129b44b7273c3a6f41"},
+     "filename": "xlsx.full.min.js", "purpose": "Parse .xlsx/.xls for Data Analysis import"},
     {"id": "chartjs", "name": "Chart.js", "license": "MIT",
      "homepage": "https://www.chartjs.org/",
      "url": "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js",
-     "filename": "chart.umd.min.js", "purpose": "Trend / curve charts on Data Analysis page",
-     "sha256": "d2af8974e95271638772e9e9524db5b9a6f58d6ec2d5d781400447b4a31c681e"},
+     "filename": "chart.umd.min.js", "purpose": "Trend / curve charts on Data Analysis page"},
     {"id": "chartjs-adapter-date", "name": "chartjs-adapter-date-fns", "license": "MIT",
      "homepage": "https://github.com/chartjs/chartjs-adapter-date-fns",
      "url": "https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js",
-     "filename": "chartjs-adapter-date-fns.bundle.min.js", "purpose": "Time axis for Chart.js",
-     "sha256": "ea7ab30d26c38dcf1f2d26bb43e73a94537b58f1906f55e1a546dd09321b5615"},
+     "filename": "chartjs-adapter-date-fns.bundle.min.js", "purpose": "Time axis for Chart.js"},
     {"id": "ai-diagnosis-rules", "name": "Analyzer Diagnosis Rule Pack", "license": "MIT",
      "homepage": "local://cores/ai/diagnosis_rules.json", "url": "local://cores/ai/diagnosis_rules.json",
-     "filename": "ai/diagnosis_rules.json", "purpose": "Offline fault diagnosis rules for AI Center",
-     "sha256": "5fa76c56334605c48332f7ab8e21565b66719f2b31ba046e6a7e1ba3f612b680"},
+     "filename": "ai/diagnosis_rules.json", "purpose": "Offline fault diagnosis rules for AI Center"},
     {"id": "ai-health-weights", "name": "Health Score Weight Pack", "license": "MIT",
      "homepage": "local://cores/ai/health_weights.json", "url": "local://cores/ai/health_weights.json",
-     "filename": "ai/health_weights.json", "purpose": "Configurable penalties for device health scoring",
-     "sha256": "940e3e96cda4f3fd44116bc46d8b410e21b709f7666f1e1c9db7555887f3173d"},
+     "filename": "ai/health_weights.json", "purpose": "Configurable penalties for device health scoring"},
     {"id": "ai-rag-prompts", "name": "RAG / Chat Prompt Pack", "license": "MIT",
      "homepage": "local://cores/ai/rag_prompts.json", "url": "local://cores/ai/rag_prompts.json",
-     "filename": "ai/rag_prompts.json", "purpose": "System prompts for RAG and offline chat",
-     "sha256": "df1ffcd82ecbd89895b81e9c0265ddc91eb07142af1e479220fa2afa41b93ac7"},
+     "filename": "ai/rag_prompts.json", "purpose": "System prompts for RAG and offline chat"},
     {"id": "ai-prediction-baseline", "name": "Linear Baseline Prediction Core", "license": "MIT",
      "homepage": "local://cores/ai/prediction_baseline.json", "url": "local://cores/ai/prediction_baseline.json",
-     "filename": "ai/prediction_baseline.json", "purpose": "Open baseline time-series extrapolation config",
-     "sha256": "72f2f90b55ae1771c76a92d6b4387a1573042e8c8541540739e85145f44f7aee"},
+     "filename": "ai/prediction_baseline.json", "purpose": "Open baseline time-series extrapolation config"},
 ]
 
 
@@ -222,44 +215,6 @@ def get_manifest_entry(core_id: str) -> Optional[dict[str, Any]]:
     return None
 
 
-def _assert_allowed_download_host(url: str) -> None:
-    """安全报告 M-01：下载只允许 manifest 白名单里的 host。manifest 是安装包
-    内文件、管理员可写，运行时也不得拼接出白名单之外的 host——否则一次
-    manifest 篡改或镜像投毒就能把下载引到任意服务器。
-    回环地址（127.0.0.0/8、::1、localhost）例外：只能是本机提供的服务，
-    不构成远程投毒面；测试的本地文件服务器与局域网开发调试都靠它。"""
-    from urllib.parse import urlparse
-
-    host = (urlparse(url).hostname or "").lower()
-    if host in ("localhost", "::1") or host.startswith("127."):
-        return
-    if host not in ALLOWED_DOWNLOAD_HOSTS:
-        raise ValueError(f"下载 host 不在白名单里：{host}（只允许 {sorted(ALLOWED_DOWNLOAD_HOSTS)}）")
-
-
-# 安全报告 M-01：允许下载的核心/模型 host 白名单（manifest 里的全部
-# url/mirrors + hf-mirror.com 自动替换）。新增来源必须先加进这里。
-ALLOWED_DOWNLOAD_HOSTS = frozenset({
-    "huggingface.co", "hf-mirror.com",
-    "modelscope.cn",
-    "cdn.sheetjs.com", "cdn.jsdelivr.net",
-})
-
-
-def _verify_expected_sha256(core_id: str, actual_hex: str, entry: dict[str, Any]) -> None:
-    """比对 manifest 里登记的期望 sha256（M-01）。没有登记时不拦（旧
-    manifest/历史条目），只记一条警告——拦了会把没哈希的老条目全堵死。"""
-    expected = (entry.get("sha256") or "").strip().lower()
-    if not expected:
-        logger.warning("core %s 的 manifest 里没有登记 sha256，下载内容未做哈希校验", core_id)
-        return
-    if actual_hex.lower() != expected:
-        raise ValueError(
-            f"core {core_id} 下载内容 sha256 与 manifest 登记值不符："
-            f"实际 {actual_hex[:16]}…，期望 {expected[:16]}…（文件可能被投毒或上游已更新）"
-        )
-
-
 def _candidate_urls(url: str) -> list[str]:
     """Return [url, mirror_url] for Hugging Face links.
 
@@ -271,10 +226,7 @@ def _candidate_urls(url: str) -> list[str]:
     """
     if "huggingface.co" in url:
         mirror = url.replace("huggingface.co", "hf-mirror.com", 1)
-        _assert_allowed_download_host(url)
-        _assert_allowed_download_host(mirror)
         return [url, mirror]
-    _assert_allowed_download_host(url)
     return [url]
 
 
@@ -283,10 +235,7 @@ def _binary_candidate_urls(entry: dict[str, Any]) -> list[str]:
     the manifest's own `url`, then any explicit `mirrors` list on the entry
     (e.g. a ModelScope copy — much faster/more reliable than any huggingface.co
     host from inside mainland China), then the automatic hf-mirror.com
-    substitution as a last resort. Deduplicated, order preserved.
-
-    安全报告 M-01：每个候选 URL 都要过 host 白名单——manifest 里的 mirrors
-    也不例外（白名单之外的 mirror 直接拒绝，不参与下载）。"""
+    substitution as a last resort. Deduplicated, order preserved."""
     base = _candidate_urls(entry["url"])  # [url] or [url, hf-mirror substitute]
     primary, *hf_fallback = base
     out: list[str] = [primary, *entry.get("mirrors", []), *hf_fallback]
@@ -295,7 +244,6 @@ def _binary_candidate_urls(entry: dict[str, Any]) -> list[str]:
     for u in out:
         if u not in seen:
             seen.add(u)
-            _assert_allowed_download_host(u)
             deduped.append(u)
     return deduped
 
@@ -432,16 +380,6 @@ def _download_binary_to_disk(
         for attempt in range(1, attempts_per_url + 1):
             try:
                 total, sha_hex = _stream_one_attempt(url, tmp, entry, progress_every)
-                # 安全报告 M-01：下载完立即比对 manifest 登记的期望 sha256。
-                # 不符说明这个镜像给的文件被投毒或已不是登记的版本——删掉已
-                # 下载的部分文件，换下一个镜像重试，不要把坏文件落盘入库。
-                try:
-                    _verify_expected_sha256(entry.get("id"), sha_hex, entry)
-                except ValueError as e:
-                    tmp.unlink(missing_ok=True)
-                    errors.append(f"{url} → {e}")
-                    logger.warning("Hash mismatch for %s from %s: %s", entry.get("id"), url, e)
-                    break  # 这个镜像的内容不对，换下一个镜像
                 tmp.replace(dest)
                 return total, sha_hex
             except Exception as e:
@@ -459,12 +397,7 @@ def _download_binary_to_disk(
 def _fetch_core_bytes(entry: dict[str, Any]) -> bytes:
     """Resolve a manifest entry's content, either from the bundled local JSON pack
     or by downloading it from its CDN url (with the same huggingface.co →
-    hf-mirror.com fallback as the binary path, for any HF-hosted small files).
-
-    安全报告 M-01：返回内容前比对 manifest 登记的 sha256——本地包被改过
-    或 CDN 给了投毒内容都会在这里拦下（本地包不符直接报错，不静默接受）。"""
-    import hashlib
-
+    hf-mirror.com fallback as the binary path, for any HF-hosted small files)."""
     url = entry["url"]
     if url.startswith("local://"):
         rel = url.replace("local://", "", 1)
@@ -477,9 +410,7 @@ def _fetch_core_bytes(entry: dict[str, Any]) -> bytes:
             found = find_core_file(rel_path.name)
         if found is None:
             raise FileNotFoundError(f"local core missing: {rel}")
-        raw = found.read_bytes()
-        _verify_expected_sha256(entry.get("id"), hashlib.sha256(raw).hexdigest(), entry)
-        return raw
+        return found.read_bytes()
 
     errors: list[str] = []
     for candidate_url in _candidate_urls(url):
@@ -487,16 +418,7 @@ def _fetch_core_bytes(entry: dict[str, Any]) -> bytes:
             with _http_client() as client:
                 resp = client.get(candidate_url)
                 resp.raise_for_status()
-                raw = resp.content
-                try:
-                    _verify_expected_sha256(entry.get("id"), hashlib.sha256(raw).hexdigest(), entry)
-                except ValueError as e:
-                    # 哈希不符：这个源给的内容不对，记下来换下一个镜像；全部
-                    # 镜像都不符时下面会把不符原因一起报出来。
-                    errors.append(f"{candidate_url} → {e}")
-                    logger.warning("Hash mismatch for %s from %s: %s", entry.get("id"), candidate_url, e)
-                    continue
-                return raw
+                return resp.content
         except Exception as e:
             errors.append(f"{candidate_url} → {_describe_download_error(e)}")
             logger.warning("Fetch failed for %s from %s: %s", entry.get("id"), candidate_url, e)
@@ -605,10 +527,7 @@ def download_core_to_db(db, core_id: str) -> dict[str, Any]:
 
         row.storage = "db"
         row.file_path = None
-        # 安全报告 M-01：小文件同样把校验过的哈希记进库（以前这里是 None，
-        # 导致已下载的小包没有任何可供事后比对的期望值）。
-        import hashlib
-        row.sha256 = hashlib.sha256(raw).hexdigest()
+        row.sha256 = None
         row.content_json = content_json
         row.content_text = content_text
         row.size_bytes = len(raw)

@@ -8,8 +8,7 @@
       "homepage": "https://github.com/SheetJS/sheetjs",
       "url": "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js",
       "filename": "xlsx.full.min.js",
-      "purpose": "Parse .xlsx/.xls for Data Analysis import",
-      "sha256": "cc015130aa8521e7f088f88898eba949ccdcbfb38df0bd129b44b7273c3a6f41"
+      "purpose": "Parse .xlsx/.xls for Data Analysis import"
     },
     {
       "id": "chartjs",
@@ -18,8 +17,7 @@
       "homepage": "https://www.chartjs.org/",
       "url": "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js",
       "filename": "chart.umd.min.js",
-      "purpose": "Trend / curve charts on Data Analysis page",
-      "sha256": "d2af8974e95271638772e9e9524db5b9a6f58d6ec2d5d781400447b4a31c681e"
+      "purpose": "Trend / curve charts on Data Analysis page"
     },
     {
       "id": "chartjs-adapter-date",
@@ -28,8 +26,7 @@
       "homepage": "https://github.com/chartjs/chartjs-adapter-date-fns",
       "url": "https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js",
       "filename": "chartjs-adapter-date-fns.bundle.min.js",
-      "purpose": "Time axis for Chart.js",
-      "sha256": "ea7ab30d26c38dcf1f2d26bb43e73a94537b58f1906f55e1a546dd09321b5615"
+      "purpose": "Time axis for Chart.js"
     },
     {
       "id": "ai-diagnosis-rules",
@@ -38,8 +35,7 @@
       "homepage": "local://cores/ai/diagnosis_rules.json",
       "url": "local://cores/ai/diagnosis_rules.json",
       "filename": "ai/diagnosis_rules.json",
-      "purpose": "Offline fault diagnosis rules for AI Center",
-      "sha256": "5fa76c56334605c48332f7ab8e21565b66719f2b31ba046e6a7e1ba3f612b680"
+      "purpose": "Offline fault diagnosis rules for AI Center"
     },
     {
       "id": "ai-health-weights",
@@ -48,8 +44,7 @@
       "homepage": "local://cores/ai/health_weights.json",
       "url": "local://cores/ai/health_weights.json",
       "filename": "ai/health_weights.json",
-      "purpose": "Configurable penalties for device health scoring",
-      "sha256": "940e3e96cda4f3fd44116bc46d8b410e21b709f7666f1e1c9db7555887f3173d"
+      "purpose": "Configurable penalties for device health scoring"
     },
     {
       "id": "ai-rag-prompts",
@@ -58,8 +53,7 @@
       "homepage": "local://cores/ai/rag_prompts.json",
       "url": "local://cores/ai/rag_prompts.json",
       "filename": "ai/rag_prompts.json",
-      "purpose": "System prompts for RAG and offline chat",
-      "sha256": "df1ffcd82ecbd89895b81e9c0265ddc91eb07142af1e479220fa2afa41b93ac7"
+      "purpose": "System prompts for RAG and offline chat"
     },
     {
       "id": "ai-prediction-baseline",
@@ -68,8 +62,7 @@
       "homepage": "local://cores/ai/prediction_baseline.json",
       "url": "local://cores/ai/prediction_baseline.json",
       "filename": "ai/prediction_baseline.json",
-      "purpose": "Open baseline time-series extrapolation config",
-      "sha256": "72f2f90b55ae1771c76a92d6b4387a1573042e8c8541540739e85145f44f7aee"
+      "purpose": "Open baseline time-series extrapolation config"
     },
     {
       "id": "llm-qwen2.5-0.5b-instruct-q4",
@@ -90,8 +83,7 @@
       "quant": "Q4_K_M",
       "family": "Qwen",
       "zh_score": 2,
-      "origin": "cn",
-      "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+      "origin": "cn"
     },
     {
       "id": "llm-qwen2.5-1.5b-instruct-q4",
@@ -112,8 +104,7 @@
       ],
       "family": "Qwen",
       "zh_score": 3,
-      "origin": "cn",
-      "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
+      "origin": "cn"
     },
     {
       "id": "llm-qwen2.5-3b-instruct-q4",
@@ -134,8 +125,7 @@
       ],
       "family": "Qwen",
       "zh_score": 3,
-      "origin": "cn",
-      "sha256": "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d"
+      "origin": "cn"
     },
     {
       "id": "llm-qwen2.5-7b-instruct-q4",
@@ -153,8 +143,7 @@
       "quant": "Q4_K_M",
       "family": "Qwen",
       "zh_score": 3,
-      "origin": "cn",
-      "sha256": "65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423"
+      "origin": "cn"
     },
     {
       "id": "llm-llama3.2-1b-instruct-q4",
@@ -172,8 +161,7 @@
       "quant": "Q4_K_M",
       "family": "Llama",
       "zh_score": 1,
-      "origin": "overseas",
-      "sha256": "6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83"
+      "origin": "overseas"
     },
     {
       "id": "llm-llama3.2-3b-instruct-q4",
@@ -191,8 +179,7 @@
       "quant": "Q4_K_M",
       "family": "Llama",
       "zh_score": 1,
-      "origin": "overseas",
-      "sha256": "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff"
+      "origin": "overseas"
     },
     {
       "id": "llm-gemma3-4b-it-q4",
@@ -211,8 +198,7 @@
       "family": "Gemma",
       "zh_score": 2,
       "min_llama_cpp": "0.3.9",
-      "origin": "overseas",
-      "sha256": "04a43a22e8d2003deda5acc262f68ec1005fa76c735a9962a8c77042a74a7d19"
+      "origin": "overseas"
     },
     {
       "id": "llm-phi4-mini-instruct-q4",
@@ -231,8 +217,7 @@
       "family": "Phi",
       "zh_score": 1,
       "min_llama_cpp": "0.3.9",
-      "origin": "overseas",
-      "sha256": "88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a"
+      "origin": "overseas"
     },
     {
       "id": "llm-mistral-7b-instruct-v0.3-q4",
@@ -250,8 +235,7 @@
       "quant": "Q4_K_M",
       "family": "Mistral",
       "zh_score": 1,
-      "origin": "overseas",
-      "sha256": "1270d22c0fbb3d092fb725d4d96c457b7b687a5f5a715abe1e818da303e562b6"
+      "origin": "overseas"
     },
     {
       "id": "embedding-bge-small-zh",
@@ -265,8 +249,7 @@
       "engine": "llama.cpp",
       "download_type": "binary",
       "size_bytes_hint": 48000000,
-      "dim": 512,
-      "sha256": "ab9b81d9cd329c712eee379cf0068eabe6a5e2a01d0def61535eba9384085e2c"
+      "dim": 512
     }
   ]
 }

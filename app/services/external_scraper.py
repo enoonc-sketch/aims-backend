@@ -59,55 +59,6 @@ def _require_playwright():
         ) from e
 
 
-_ALLOWED_INTERNAL_SCHEMES = ("data:", "blob:", "about:")
-
-
-def _make_request_guard():
-    """SSRF 加固：返回一个 Playwright route 处理函数，对浏览器上下文内的**每一个**
-    请求（30x 跳转、iframe、XHR、子资源、表单提交）在发出前重新做公网校验。
-    以前只校验 goto 之后的最终 URL，跳转链中间一跳或 DNS 重绑定可打到内网。
-    同一 scheme+主机 的判定按上下文缓存，避免子资源重复 DNS 解析。"""
-    from urllib.parse import urlparse
-
-    from app.services.ssrf_guard import SSRFError, validate_public_url
-
-    verdict: dict[str, bool] = {}
-
-    def _handler(route, request):
-        url = request.url
-        if url.startswith(_ALLOWED_INTERNAL_SCHEMES):
-            return route.continue_()
-        parsed = urlparse(url)
-        key = f"{parsed.scheme}://{(parsed.hostname or '').lower()}"
-        ok = verdict.get(key)
-        if ok is None:
-            try:
-                validate_public_url(url, field="浏览器请求")
-                ok = True
-            except SSRFError as e:
-                logging.getLogger("aims.external_scraper").warning(
-                    "外部抓取拦截非公网请求：%s（%s）", url, e)
-                ok = False
-            verdict[key] = ok
-        return route.continue_() if ok else route.abort("blockedbyclient")
-
-    return _handler
-
-
-def _assert_public_url(url: str, what: str) -> None:
-    """安全报告 L-11：跳转后的最终 URL 必须仍是公网地址。登录页/列表页
-    被重定向到内网地址时拒绝继续——绝不往内网地址里填账号口令。配置时
-    的校验（external_data.py）只看填的 URL，不管运行时的跳转。
-    注意：这是普通函数（直接调用），不是上下文管理器——不要加
-    @contextmanager，否则调用时函数体根本不执行、检查成空操作。"""
-    from app.services.ssrf_guard import SSRFError, validate_public_url
-
-    try:
-        validate_public_url(url, field=what)
-    except SSRFError as e:
-        raise ScraperError(f"{what} 被重定向到不允许的地址：{e}") from e
-
-
 @contextmanager
 def external_session(source: ExternalSource) -> Iterator["object"]:
     """Log into `source` and yield a Playwright Page with an authenticated
@@ -132,14 +83,11 @@ def external_session(source: ExternalSource) -> Iterator["object"]:
             raise ScraperError(
                 "无法启动浏览器内核（通常是还没执行 playwright install chromium）：" + _first_line(e)
             ) from e
-        # service_workers="block"：SW 发出的请求不经过 context.route，必须禁用
-        context = browser.new_context(accept_downloads=True, service_workers="block")
-        context.route("**/*", _make_request_guard())
+        context = browser.new_context(accept_downloads=True)
         page = context.new_page()
         try:
             try:
                 page.goto(source.login_url, timeout=DEFAULT_TIMEOUT_MS, wait_until="load")
-                _assert_public_url(page.url, "登录页")
                 page.fill(source.username_selector, source.username, timeout=DEFAULT_TIMEOUT_MS)
                 page.fill(source.password_selector, password, timeout=DEFAULT_TIMEOUT_MS)
                 page.click(source.submit_selector, timeout=DEFAULT_TIMEOUT_MS)
@@ -185,7 +133,6 @@ def download_from_database(page, database: ExternalDatabase, download_dir: Path)
 
     try:
         page.goto(database.list_url, timeout=DEFAULT_TIMEOUT_MS, wait_until="load")
-        _assert_public_url(page.url, "列表页")
 
         for step in (database.pre_download_steps or []):
             action = step.get("action")

@@ -47,16 +47,19 @@ def _mk_device(client, code="REG-001"):
     return r.json()["id"]
 
 
+_GW_KEYS = {}  # gateway_code -> 明文采集密钥（H-03，建网关时领取）
+
+
 def _mk_gateway(client, code="GW-REG"):
     r = client.post("/api/v1/gateways", json={"gateway_code": code, "name": "reg gw"})
     assert r.status_code in (200, 201), r.text
-    # 安全报告 H-03：建网关一次性返回采集密钥；调用方用它推 ingest。
-    return code, r.json()["ingest_key"]
+    _GW_KEYS[code] = r.json()["ingest_key"]
+    return code
 
 
 def test_configure_new_tag_with_gateway_does_not_500(prod_client):
     did = _mk_device(prod_client)
-    gw, _key = _mk_gateway(prod_client)
+    gw = _mk_gateway(prod_client)
     r = prod_client.post(
         f"/api/v1/devices/{did}/components",
         json={"component_name": "CO2", "gateway_code": gw, "tag_address": "40001"},
@@ -73,7 +76,7 @@ def test_configure_new_tag_with_gateway_does_not_500(prod_client):
 
 def test_configure_existing_tag_then_bind_gateway(prod_client):
     did = _mk_device(prod_client, "REG-002")
-    gw, _key = _mk_gateway(prod_client, "GW-REG2")
+    gw = _mk_gateway(prod_client, "GW-REG2")
     assert prod_client.post(f"/api/v1/devices/{did}/components", json={"component_name": "H2S"}).status_code == 201
     r = prod_client.post(
         f"/api/v1/devices/{did}/components",
@@ -84,7 +87,7 @@ def test_configure_existing_tag_then_bind_gateway(prod_client):
 
 def test_ingest_after_binding_reaches_measurements(prod_client):
     did = _mk_device(prod_client, "REG-003")
-    gw, key = _mk_gateway(prod_client, "GW-REG3")
+    gw = _mk_gateway(prod_client, "GW-REG3")
     prod_client.post(
         f"/api/v1/devices/{did}/components",
         json={"component_name": "CH4", "gateway_code": gw, "tag_address": "30001", "high_limit": 10},
@@ -92,7 +95,7 @@ def test_ingest_after_binding_reaches_measurements(prod_client):
     r = prod_client.post(
         "/api/v1/communication/ingest",
         json={"gateway_code": gw, "points": [{"tag_address": "30001", "value": 3.5}, {"tag_address": "nope", "value": 1}]},
-        headers={"X-Gateway-Key": key},
+        headers={"X-Gateway-Key": _GW_KEYS[gw]},
     )
     assert r.status_code in (200, 201, 202), r.text
     body = r.json()

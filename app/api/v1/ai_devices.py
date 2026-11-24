@@ -42,8 +42,8 @@ def search_devices(
     )
 
 
-@router.post("/select", response_model=DeviceSelectResponse)
-def select_devices(payload: DeviceSelectRequest, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
+@router.post("/select", response_model=DeviceSelectResponse, dependencies=[Depends(require_permission("ai.run"))])
+def select_devices(payload: DeviceSelectRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """选型: rank existing devices — and the device models behind them — against
     a requirement (components to measure, analyzer type, protocol, online only...).
     Every candidate comes with bilingual reasons and any missing components."""

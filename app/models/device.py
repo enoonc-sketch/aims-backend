@@ -74,12 +74,10 @@ class Gateway(Base):
     ip_address = Column(String(64))
     port = Column(Integer)
     protocol = Column(String(30), default="MQTT")
-    status = Column(String(20), nullable=False, default="offline")
-    # Security report H-03: SHA-256 hex of the per-gateway ingest key (the
-    # plaintext key is shown once at creation/rotation and never stored).
-    # NULL = gateway predates H-03 or was created by template/import/seed:
-    # it cannot ingest until an administrator rotates a key for it.
+    # H-03: per-gateway ingest key hash (SHA-256 hex, VARCHAR(128) per init_db DDL).
+    # Plaintext is returned once at create/rotate time and never stored.
     ingest_secret_hash = Column(String(128))
+    status = Column(String(20), nullable=False, default="offline")
     last_heartbeat = Column(DateTime(timezone=True))
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 

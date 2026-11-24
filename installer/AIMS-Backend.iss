@@ -16,9 +16,7 @@
 ; 升版时 MyAppVersion 要和 app/main.py 里的版本号一起改。
 
 #define MyAppName "AIMS Backend"
-#ifndef MyAppVersion
-  #define MyAppVersion "1.0.14"
-#endif
+#define MyAppVersion "1.0.14"
 #define MyAppExeName "AIMS-Backend.exe"
 
 [Setup]
@@ -42,11 +40,7 @@ OutputDir=..\installer_output
 OutputBaseFilename=AIMS-Backend-Setup
 Compression=lzma2
 SolidCompression=yes
-#if Ver >= 0x06030000
 ArchitecturesInstallIn64BitMode=x64compatible
-#else
-ArchitecturesInstallIn64BitMode=x64
-#endif
 WizardStyle=modern
 SetupIconFile=..\assets\aims.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}

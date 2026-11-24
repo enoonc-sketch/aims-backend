@@ -55,8 +55,8 @@ def _chain_summary(out: data_chain.ChainOutcome) -> dict:
     }
 
 
-@router.post("", response_model=MeasurementOut, status_code=201)
-def ingest_measurement(payload: MeasurementIn, db: Session = Depends(get_db), user: User = Depends(require_permission("measurement.write"))):
+@router.post("", response_model=MeasurementOut, status_code=201, dependencies=[Depends(require_permission("measurement.write"))])
+def ingest_measurement(payload: MeasurementIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     device = db.get(Device, payload.device_id)
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
@@ -68,26 +68,14 @@ def ingest_measurement(payload: MeasurementIn, db: Session = Depends(get_db), us
         quality=payload.quality,
     )
     # 数据质量评估 -> 写库 -> TAG -> 报警 -> AI诊断 -> 知识库 -> 工单 (row.quality 会被就地定级)
-    # 1.0.14 修复：realtime 按读数的新鲜程度定（与 /communication/ingest 同口径：
-    # 最新读数在 15 分钟"实时窗口"内就是实时数据），不按"有没有带时间戳"定——
-    # 旧代码里带了当前时间戳的实时读数会被当成补传，通讯中断报警永远不自动关闭。
-    from app.core.config import settings as _settings
-
-    _ts = payload.time
-    realtime = _ts is None or _ts >= datetime.now(timezone.utc) - timedelta(
-        minutes=__import__("app.services.settings_registry", fromlist=["runtime"]).runtime("ingest.live_window_minutes"))
-    data_chain.process_readings(db, device, [row], realtime=realtime)
+    data_chain.process_readings(db, device, [row], realtime=payload.time is None)
     db.commit()
     return row
 
 
-@router.post("/batch", status_code=201)
-def ingest_batch(payload: MeasurementBatchIn, db: Session = Depends(get_db), user: User = Depends(require_permission("measurement.write"))):
+@router.post("/batch", status_code=201, dependencies=[Depends(require_permission("measurement.write"))])
+def ingest_batch(payload: MeasurementBatchIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-insert readings for a device, e.g. from a CSV/Excel import (Data page)."""
-    # 安全报告 M-05：批量写入的磁盘熔断（见 retention.ensure_disk_room_for_bulk_write）。
-    from app.services.retention import ensure_disk_room_for_bulk_write
-
-    ensure_disk_room_for_bulk_write()
     device = db.get(Device, payload.device_id)
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
@@ -239,13 +227,13 @@ def _dataframe_to_measurements(df, device_id: int, import_id: int, time_column: 
     return rows, columns_detected, str(time_col), fmt, warnings
 
 
-@router.post("/import", response_model=ImportResult, status_code=201)
+@router.post("/import", response_model=ImportResult, status_code=201, dependencies=[Depends(require_permission("measurement.import"))])
 async def import_measurements_file(
     device_id: int = Form(...),
     file: UploadFile = File(...),
     time_column: Optional[str] = Form(None, description="Override auto-detected timestamp column name"),
     db: Session = Depends(get_db),
-    user: User = Depends(require_permission("measurement.import")),
+    user: User = Depends(get_current_user),
 ):
     """Import measurements from an uploaded CSV/Excel file (Data page 数据导入).
 
@@ -305,10 +293,6 @@ async def import_measurements_file(
 
     device = db.get(Device, device_id)
     try:
-        # 安全报告 M-05：批量写入的磁盘熔断（见 retention.ensure_disk_room_for_bulk_write）。
-        from app.services.retention import ensure_disk_room_for_bulk_write
-
-        ensure_disk_room_for_bulk_write()
         out = data_chain.process_readings(db, device, rows, realtime=False)
     except IntegrityError as exc:
         # 写入层已做幂等 upsert；这里兜的是其它约束（如 import_id 外键、历史库

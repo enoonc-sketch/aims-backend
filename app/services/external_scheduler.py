@@ -42,6 +42,29 @@ def get_scheduler():
 
 
 def _run_job(database_id: int) -> None:
+    # 阶段 F：经 ReliableTaskRunner 执行并留痕（幂等键按刷新间隔分槽，
+    # 同一时间槽重复触发只跑一次）；触发方式仍是 APScheduler。
+    import time as _time
+
+    from app.services.task_scheduler import run_with_record, slot_key
+
+    interval = 1
+    SessionLocal = get_session_factory()
+    db = SessionLocal()
+    try:
+        database = db.get(ExternalDatabase, database_id)
+        if database is not None and database.refresh_interval_minutes:
+            interval = max(int(database.refresh_interval_minutes), 1)
+    finally:
+        db.close()
+    run_with_record(
+        "external_sync", _do_run_job,
+        slot_key(f"external_sync_{database_id}", str(int(_time.time() // (interval * 60)))),
+        parameters={"database_id": database_id},
+    )
+
+
+def _do_run_job(database_id: int) -> None:
     from app.services.external_sync_service import run_sync_for_database
 
     SessionLocal = get_session_factory()
@@ -51,8 +74,6 @@ def _run_job(database_id: int) -> None:
         if database is None or not database.is_enabled or not database.auto_refresh_enabled:
             return
         run_sync_for_database(db, database, triggered_by="scheduled")
-    except Exception:
-        logger.exception("Scheduled sync failed for external_database_id=%s", database_id)
     finally:
         db.close()
 
@@ -161,6 +182,18 @@ def schedule_comm_stale_scan(interval_minutes: int = 5, stale_minutes: int = 15)
 
 
 def _run_comm_stale_scan(stale_minutes: int) -> None:
+    import time as _time
+
+    from app.services.task_scheduler import run_with_record, slot_key
+
+    run_with_record(
+        "comm_stale_scan", _do_comm_stale_scan,
+        slot_key("comm_stale_scan", str(int(_time.time() // 300))),
+        parameters={"stale_minutes": stale_minutes},
+    )
+
+
+def _do_comm_stale_scan(stale_minutes: int) -> None:
     from app.services.data_health import scan_stale_tags
 
     SessionLocal = get_session_factory()
@@ -169,8 +202,6 @@ def _run_comm_stale_scan(stale_minutes: int) -> None:
         out = scan_stale_tags(db, stale_minutes)
         if out.comm_alarms_created:
             logger.warning("Comm-stale scan: %d new comm alarm(s)", out.comm_alarms_created)
-    except Exception:
-        logger.exception("Scheduled comm-stale scan failed")
     finally:
         db.close()
 
@@ -203,62 +234,28 @@ def schedule_retention(hour: int = 3) -> None:
         coalesce=True,
     )
     logger.info("Scheduled daily retention job at %02d:30 UTC", hour)
-    # 1.0.14 修复：docstring 承诺"启动时也跑一次，让久未开机的机器追上来"，
-    # 旧代码只注册了定时任务、从没兑现——停机几天的机器要等到次日 03:30 才清理。
-    # _run_retention 内部已捕获异常，启动失败不影响主流程。
-    _run_retention()
 
 
 def _run_retention() -> None:
+    from datetime import datetime, timezone
+
+    from app.services.task_scheduler import run_with_record, slot_key
+
+    run_with_record(
+        "retention_daily", _do_retention,
+        slot_key("retention_daily", datetime.now(timezone.utc).strftime("%Y%m%d")),
+    )
+
+
+def _do_retention() -> None:
     from app.services.retention import run_retention
 
     SessionLocal = get_session_factory()
     db = SessionLocal()
     try:
         run_retention(db)
-    except Exception:
-        logger.exception("Scheduled retention run failed")
     finally:
         db.close()
-
-
-# 安全报告 M-05：保留清理的水位触发。每日 03:30 的定时清理在重采集的日子
-# 里可能来不及——磁盘巡视每小时查一次数据卷剩余空间，低于 2 GiB 就立即
-# 跑一次保留清理（只按既有保留天数删），不等定时任务。
-DISK_WATCH_JOB_ID = "disk_watch_hourly"
-
-
-def _disk_watch() -> None:
-    from app.services.retention import run_retention_if_disk_low
-
-    SessionLocal = get_session_factory()
-    db = SessionLocal()
-    try:
-        run_retention_if_disk_low(db)
-    except Exception:
-        logger.exception("Disk watch failed")
-    finally:
-        db.close()
-
-
-def schedule_disk_watch() -> None:
-    """Register the hourly disk-pressure watch (M-05). Call once on app startup."""
-    scheduler = get_scheduler()
-    if scheduler is None:
-        return
-    if scheduler.get_job(DISK_WATCH_JOB_ID):
-        scheduler.remove_job(DISK_WATCH_JOB_ID)
-    from apscheduler.triggers.interval import IntervalTrigger
-
-    scheduler.add_job(
-        _disk_watch,
-        trigger=IntervalTrigger(hours=1),
-        id=DISK_WATCH_JOB_ID,
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-    )
-    logger.info("Scheduled hourly disk watch (retention watermark trigger)")
 
 
 # ---------------------------------------------------------------------------
@@ -329,13 +326,129 @@ def schedule_calibration_due(hour: int = 8) -> None:
 
 
 def _run_calibration_due() -> None:
+    from datetime import datetime, timezone
+
+    from app.services.task_scheduler import run_with_record, slot_key
+
+    run_with_record(
+        "calibration_due_daily", _do_calibration_due,
+        slot_key("calibration_due_daily", datetime.now(timezone.utc).strftime("%Y%m%d")),
+    )
+
+
+def _do_calibration_due() -> None:
     SessionLocal = get_session_factory()
     db = SessionLocal()
     try:
         due = scan_calibration_due(db)
         if due:
             logger.warning("Calibration-due scan: %d device(s) due within 7 days", len(due))
-    except Exception:
-        logger.exception("Scheduled calibration-due scan failed")
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------------------
+# 磁盘巡视（安全报告 M-05）：每小时看一眼数据盘剩余空间，低于 2 GiB 立即
+# 跑一轮保留清理，不等每日 03:30 的定时清理。ingest 端的 1 GiB 硬熔断
+# （retention.ensure_disk_room_for_bulk_write）是最后一道闸，巡视是提前量。
+# ---------------------------------------------------------------------------
+DISK_WATCH_JOB_ID = "disk_watch_hourly"
+DISK_WATCH_MIN_FREE_BYTES = 2 * 1024 ** 3  # 2 GiB
+
+
+def schedule_disk_watch(interval_hours: int = 1,
+                        min_free_bytes: int = DISK_WATCH_MIN_FREE_BYTES) -> None:
+    """Register (or replace) the hourly disk-watch job. Call once on app
+    startup alongside schedule_retention()."""
+    scheduler = get_scheduler()
+    if scheduler is None:
+        return
+    if scheduler.get_job(DISK_WATCH_JOB_ID):
+        scheduler.remove_job(DISK_WATCH_JOB_ID)
+    from apscheduler.triggers.interval import IntervalTrigger
+
+    scheduler.add_job(
+        _run_disk_watch,
+        trigger=IntervalTrigger(hours=interval_hours),
+        id=DISK_WATCH_JOB_ID,
+        args=[min_free_bytes],
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    logger.info("Scheduled disk watch every %d hour(s) (floor %.1f GiB)",
+                interval_hours, min_free_bytes / 1024 ** 3)
+
+
+def _run_disk_watch(min_free_bytes: int = DISK_WATCH_MIN_FREE_BYTES) -> None:
+    import time as _time
+
+    from app.services.task_scheduler import run_with_record, slot_key
+
+    run_with_record(
+        "disk_watch_hourly", _do_disk_watch,
+        slot_key("disk_watch_hourly", str(int(_time.time() // 3600))),
+        parameters={"min_free_bytes": min_free_bytes},
+    )
+
+
+# ---------------------------------------------------------------------------
+# ingest 本地缓冲重放（阶段 F）：主库写入失败时转入 ingest_spool 的批次，
+# 每分钟尝试重放一次（upsert 幂等）；无缓冲时是空转。
+# ---------------------------------------------------------------------------
+SPOOL_REPLAY_JOB_ID = "ingest_spool_replay"
+
+
+def schedule_spool_replay(interval_minutes: int = 1) -> None:
+    """Register (or replace) the ingest-spool replay job. Call once on startup."""
+    scheduler = get_scheduler()
+    if scheduler is None:
+        return
+    if scheduler.get_job(SPOOL_REPLAY_JOB_ID):
+        scheduler.remove_job(SPOOL_REPLAY_JOB_ID)
+    from apscheduler.triggers.interval import IntervalTrigger
+
+    scheduler.add_job(
+        _run_spool_replay,
+        trigger=IntervalTrigger(minutes=interval_minutes),
+        id=SPOOL_REPLAY_JOB_ID,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    logger.info("Scheduled ingest spool replay every %d minute(s)", interval_minutes)
+
+
+def _run_spool_replay() -> None:
+    import time as _time
+
+    from app.services.task_scheduler import run_with_record, slot_key
+
+    run_with_record(
+        "ingest_spool_replay", _do_spool_replay,
+        slot_key("ingest_spool_replay", str(int(_time.time() // 60))),
+    )
+
+
+def _do_spool_replay() -> None:
+    from app.services.ingest_spool import replay_spool
+
+    replay_spool()
+
+
+def _do_disk_watch(min_free_bytes: int = DISK_WATCH_MIN_FREE_BYTES) -> None:
+    from app.services.retention import disk_free_bytes, run_retention
+
+    free = disk_free_bytes()
+    if free >= min_free_bytes:
+        return
+    logger.warning(
+        "Disk watch: only %.2f GiB free (< %.2f GiB floor); running retention now",
+        free / 1024 ** 3, min_free_bytes / 1024 ** 3,
+    )
+    SessionLocal = get_session_factory()
+    db = SessionLocal()
+    try:
+        run_retention(db)
     finally:
         db.close()

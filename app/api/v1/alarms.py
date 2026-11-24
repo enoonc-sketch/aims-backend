@@ -41,8 +41,8 @@ def list_alarms(
     return db.scalars(stmt).all()
 
 
-@router.post("", response_model=AlarmOut, status_code=201)
-def create_alarm(payload: AlarmCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("alarm.write"))):
+@router.post("", response_model=AlarmOut, status_code=201, dependencies=[Depends(require_permission("alarm.write"))])
+def create_alarm(payload: AlarmCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     alarm = Alarm(**payload.model_dump())
     db.add(alarm)
     db.flush()  # get alarm.id before the diagnosis / work-order hook
@@ -173,8 +173,8 @@ def list_shelves(db: Session = Depends(get_db)):
     return [s for s in rows if s.expires_at is None or _aware(s.expires_at) > now]
 
 
-@router.post("/shelves", response_model=AlarmShelfOut, status_code=201)
-def create_shelf(payload: AlarmShelfCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("alarm.rule.write"))):
+@router.post("/shelves", response_model=AlarmShelfOut, status_code=201, dependencies=[Depends(require_permission("alarm.ack"))])
+def create_shelf(payload: AlarmShelfCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     if payload.rule_id is None and not payload.component_name:
         raise HTTPException(status_code=422, detail="rule_id and component_name cannot both be empty")
     if payload.rule_id is not None and db.get(AlarmRule, payload.rule_id) is None:
@@ -186,8 +186,8 @@ def create_shelf(payload: AlarmShelfCreate, db: Session = Depends(get_db), user:
     return shelf
 
 
-@router.delete("/shelves/{shelf_id}", status_code=204)
-def delete_shelf(shelf_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("alarm.rule.write"))):
+@router.delete("/shelves/{shelf_id}", status_code=204, dependencies=[Depends(require_permission("alarm.ack"))])
+def delete_shelf(shelf_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     shelf = db.get(AlarmShelf, shelf_id)
     if not shelf:
         raise HTTPException(status_code=404, detail="Alarm shelf not found")
@@ -202,9 +202,9 @@ def list_maintenance_windows(db: Session = Depends(get_db)):
     return db.scalars(select(MaintenanceWindow).order_by(MaintenanceWindow.starts_at.desc())).all()
 
 
-@router.post("/maintenance-windows", response_model=MaintenanceWindowOut, status_code=201)
+@router.post("/maintenance-windows", response_model=MaintenanceWindowOut, status_code=201, dependencies=[Depends(require_permission("maintenance.write"))])
 def create_maintenance_window(
-    payload: MaintenanceWindowCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("alarm.rule.write"))
+    payload: MaintenanceWindowCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)
 ):
     if payload.device_id is None and not payload.component_name:
         raise HTTPException(status_code=422, detail="device_id and component_name cannot both be empty")
@@ -212,15 +212,6 @@ def create_maintenance_window(
         raise HTTPException(status_code=404, detail="Device not found")
     if payload.ends_at <= payload.starts_at:
         raise HTTPException(status_code=422, detail="ends_at must be after starts_at")
-    # 1.0.14 修复：旧接口与新接口 /maintenance/windows 同一套约束，否则同一张表
-    # 能从旧接口建出"无理由、长达一年"的窗口（新接口要求 reason 必填、最长 7 天）。
-    # 不加回溯校验：旧测试用 starts_at 早于现在 10 分钟的窗口，老行为保留。
-    if not (payload.reason or "").strip() or len((payload.reason or "").strip()) < 2:
-        raise HTTPException(status_code=422, detail="reason 必填：为什么要屏蔽（审计要用）")
-    from app.models.maintenance_window import MAX_WINDOW_MINUTES
-
-    if (payload.ends_at - payload.starts_at) > timedelta(minutes=MAX_WINDOW_MINUTES):
-        raise HTTPException(status_code=422, detail="维护窗口最长 7 天；更长的检修请分段登记")
     window = MaintenanceWindow(**payload.model_dump(), created_by=user.id)
     db.add(window)
     db.commit()
@@ -228,8 +219,8 @@ def create_maintenance_window(
     return window
 
 
-@router.delete("/maintenance-windows/{window_id}", status_code=204)
-def delete_maintenance_window(window_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("alarm.rule.write"))):
+@router.delete("/maintenance-windows/{window_id}", status_code=204, dependencies=[Depends(require_permission("maintenance.write"))])
+def delete_maintenance_window(window_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     window = db.get(MaintenanceWindow, window_id)
     if not window:
         raise HTTPException(status_code=404, detail="Maintenance window not found")
@@ -239,8 +230,8 @@ def delete_maintenance_window(window_id: int, db: Session = Depends(get_db), use
 
 
 # ---------- 报警 -> AI诊断 / 全链路 ----------
-@router.post("/{alarm_id}/diagnose", response_model=DiagnosisOut)
-def diagnose_alarm(alarm_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("ai.run"))):
+@router.post("/{alarm_id}/diagnose", response_model=DiagnosisOut, dependencies=[Depends(require_permission("ai.run"))])
+def diagnose_alarm(alarm_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """对这条报警(重新)做 AI 诊断: 取报警发生前 24h 的有效读数(剔除 bad 质量)、规则包、知识库、SOP、
     历史维修复盘校准; 结果绑定到报警, 并刷新该报警上尚未完成的工单。"""
     from app.services import diagnosis_flow
