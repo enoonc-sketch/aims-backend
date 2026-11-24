@@ -16,6 +16,19 @@
 
 namespace aims::http {
 
+// Upload audit note (Python audit_context "upload"): read_upload() notes
+// {filename, size, sha256} and the AuditMiddleware merges it into the
+// API_<METHOD> row's detail. Thread-local like the contextvar; consumed
+// (taken + cleared) by audit_api_request so it cannot leak into the next
+// request on the same thread.
+inline thread_local std::optional<nlohmann::json> g_audit_upload_note;
+inline void audit_note_upload(const std::string &filename, int64_t size,
+                              const std::string &sha256) {
+    g_audit_upload_note = nlohmann::json{{"filename", filename},
+                                         {"size", size},
+                                         {"sha256", sha256}};
+}
+
 inline void audit_api_request(const drogon::HttpRequestPtr &req,
                               std::optional<int64_t> user_id, int status,
                               std::chrono::steady_clock::time_point started) {
@@ -35,6 +48,10 @@ inline void audit_api_request(const drogon::HttpRequestPtr &req,
         detail["duration_ms"] = sql::round1(elapsed_ms);
         std::string ua = req->getHeader("User-Agent");
         detail["user_agent"] = ua.substr(0, 200);
+        if (g_audit_upload_note) {
+            detail["upload"] = *g_audit_upload_note;
+            g_audit_upload_note.reset();
+        }
         audit::record(*ctx.db, user_id, std::string("API_") + req->getMethodString(), path, "",
                       detail.dump(-1, ' ', true), client_ip(req));
     } catch (...) {

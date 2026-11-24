@@ -8,7 +8,9 @@
 #include "controllers/controller_common.h"
 #include "controllers/validate.h"
 #include "data_chain.h"
+#include "measurement_import.h"
 #include "sql_util.h"
+#include "table_import.h"
 
 namespace aims::http {
 namespace {
@@ -615,6 +617,133 @@ void MeasurementsController::listImports(
                        {"created_at", sql::iso_from_db_opt(sql::cell_str(r, 10)) ? nlohmann::json(*sql::iso_from_db_opt(sql::cell_str(r, 10))) : nlohmann::json(nullptr)}});
     }
     callback(json_response(200, out));
+}
+
+// POST /measurements/import (stage 4) — mirrors measurements.py::import_measurements.
+void MeasurementsController::importMeasurements(
+    const drogon::HttpRequestPtr &req,
+    std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
+    if (auto limited = rate_limit_check(req)) return callback(limited);
+    mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
+        drogon::HttpResponsePtr err;
+        auto authed = require_permission(req, "measurement.import", err);
+        if (!authed) return err;
+        uid = authed->user.id;
+        // multipart form: device_id (required), file, time_column?
+        auto params = tbl::multipart_params(req);
+        auto dit = params.find("device_id");
+        nlohmann::json fproblems = nlohmann::json::array();
+        if (dit == params.end() || dit->second.empty()) {
+            val::missing(fproblems, "body", "device_id", nlohmann::json(nullptr));
+            return problems_response(fproblems);
+        }
+        int64_t device_id = 0;
+        {
+            std::string et, em;
+            nlohmann::json jv = dit->second;
+            if (!val::parse_int_value(jv, device_id, et, em)) {
+                val::add_problem(fproblems, et, val::loc("body", "device_id"), em,
+                                 dit->second);
+                return problems_response(fproblems);
+            }
+        }
+        AppContext &ctx = app_context();
+        auto device_row = ctx.db->query_one(
+            "SELECT id, device_code, name, model_id, protocol, location, status, "
+            "health_score, ip_address, installed_at, created_at, updated_at FROM devices "
+            "WHERE id = ?",
+            {std::to_string(device_id)});
+        if (!device_row) return error_response(404, "Device not found");
+        tbl::UploadedFile upload;
+        if (!tbl::get_upload_file(req, "file", upload, err)) return err;
+        tbl::TableData table;
+        std::string terr;
+        if (!tbl::read_table(upload.raw, upload.filename, table, terr))
+            return error_response(400, "Could not parse file: " + terr);
+        if (table.rows.empty()) return error_response(400, "File has no data rows");
+        if (static_cast<int>(table.rows.size()) > tbl::kMaxImportRows)
+            return error_response(413, "Too many rows (max 500000)");
+        if (static_cast<int>(table.headers.size()) > tbl::kMaxImportCols)
+            return error_response(413, "Too many columns (max 500)");
+        ctx.db->exec_params(
+            "INSERT INTO measurement_imports (file_name, device_id, row_count, "
+            "column_count, status, source, uploaded_by) VALUES (?,?,?,?,?,?,?)",
+            {upload.filename, std::to_string(device_id),
+             std::to_string(table.rows.size()), std::to_string(table.headers.size()),
+             "processing", "local", std::to_string(authed->user.id)});
+        int64_t import_id = ctx.db->last_insert_rowid();
+        auto fail_import = [&](const std::string &msg) {
+            ctx.db->exec_params("UPDATE measurement_imports SET status='failed' WHERE id=?",
+                                {std::to_string(import_id)});
+            ctx.db->commit();
+            return error_response(400, msg);
+        };
+        std::optional<std::string> time_column;
+        auto tit = params.find("time_column");
+        if (tit != params.end() && !tit->second.empty()) time_column = tit->second;
+        mimp::Converted conv;
+        std::string cerr;
+        if (!mimp::dataframe_to_measurements(table, device_id, import_id, time_column, conv,
+                                             cerr))
+            return fail_import(cerr);
+        if (conv.rows.empty())
+            return fail_import("No valid measurement rows found after parsing");
+        chain::DeviceRow device;
+        device.id = device_id;
+        device.device_code = sql::cell_str(*device_row, 1).value_or("");
+        device.status = sql::cell_str(*device_row, 6).value_or("offline");
+        std::string err_before = ctx.db->last_error();
+        chain::ChainOutcome outcome;
+        try {
+            outcome = chain::process_readings(*ctx.db, device, conv.rows, false);
+        } catch (...) {
+            ctx.db->rollback();
+            ctx.db->exec_params("UPDATE measurement_imports SET status='failed' WHERE id=?",
+                                {std::to_string(import_id)});
+            ctx.db->commit();
+            return error_response(409,
+                                  "导入的数据与已有记录冲突，本次导入已回滚，数据库未被修改。"
+                                  "请检查文件中的时间戳与测点名称后重试。");
+        }
+        if (ctx.db->last_error() != err_before && !ctx.db->last_error().empty()) {
+            ctx.db->rollback();
+            ctx.db->exec_params("UPDATE measurement_imports SET status='failed' WHERE id=?",
+                                {std::to_string(import_id)});
+            ctx.db->commit();
+            return error_response(409,
+                                  "导入的数据与已有记录冲突，本次导入已回滚，数据库未被修改。"
+                                  "请检查文件中的时间戳与测点名称后重试。");
+        }
+        ctx.db->exec_params("UPDATE measurement_imports SET status='done' WHERE id=?",
+                            {std::to_string(import_id)});
+        std::vector<std::string> warnings = conv.warnings;
+        auto qcount = [&](const std::string &k) {
+            auto it = outcome.quality.find(k);
+            return it == outcome.quality.end() ? 0 : it->second;
+        };
+        if (qcount("bad") || qcount("uncertain")) {
+            warnings.push_back("数据质量: good " + std::to_string(qcount("good")) +
+                               " / uncertain " + std::to_string(qcount("uncertain")) +
+                               " / bad " + std::to_string(qcount("bad")));
+        }
+        ctx.db->commit();
+        nlohmann::json detected = nlohmann::json::array();
+        for (const auto &c : conv.columns_detected) detected.push_back(c);
+        nlohmann::json warns = nlohmann::json::array();
+        for (const auto &w : warnings) warns.push_back(w);
+        nlohmann::json out;
+        out["import_id"] = import_id;
+        out["file_name"] = upload.filename;
+        out["device_id"] = device_id;
+        out["row_count"] = (int64_t)table.rows.size();
+        out["rows_inserted"] = (int64_t)conv.rows.size();
+        out["columns_detected"] = detected;
+        out["time_column"] = conv.time_column;
+        out["format"] = conv.format;
+        out["status"] = "done";
+        out["warnings"] = warns;
+        return json_response(201, out);
+    });
 }
 
 }  // namespace aims::http

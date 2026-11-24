@@ -19,6 +19,7 @@
 #include "auth_service.h"
 #include "config.h"
 #include "db.h"
+#include "table_import.h"
 
 namespace aims::http {
 
@@ -89,5 +90,26 @@ drogon::HttpResponsePtr rate_limit_check(const drogon::HttpRequestPtr &req);
 
 // Serialize with \u escapes for non-ASCII (matches Python's wire bytes).
 std::string dump_json(const nlohmann::json &j);
+
+// Binary (non-JSON) response: file download / export.
+inline drogon::HttpResponsePtr binary_response(int status, const std::string &bytes,
+                                               const std::string &content_type,
+                                               const std::string &content_disposition = "") {
+    auto resp = drogon::HttpResponse::newHttpResponse();
+    resp->setStatusCode(static_cast<drogon::HttpStatusCode>(status));
+    resp->setBody(bytes);
+    resp->setContentTypeCode(drogon::CT_CUSTOM);
+    resp->setContentTypeString(content_type);
+    if (!content_disposition.empty())
+        resp->addHeader("Content-Disposition", content_disposition);
+    return resp;
+}
+
+// Content-Disposition for a template download (RFC 6266 filename*,
+// ASCII fallback filename): mirrors table_import.template_headers.
+inline std::string template_disposition(const std::string &filename) {
+    return "attachment; filename=\"import_template.xlsx\"; filename*=UTF-8''" +
+           tbl::percent_encode_utf8(filename);
+}
 
 }  // namespace aims::http

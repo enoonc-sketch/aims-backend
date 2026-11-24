@@ -1,5 +1,4 @@
-// DevicesController — mirrors app/api/v1/devices.py (file imports are
-// stage 4 and are not registered here).
+// DevicesController — mirrors app/api/v1/devices.py.
 #pragma once
 
 #include <drogon/HttpController.h>
@@ -10,6 +9,14 @@ class DevicesController : public drogon::HttpController<DevicesController> {
 public:
     METHOD_LIST_BEGIN
     ADD_METHOD_TO(DevicesController::listDevices, "/api/v1/devices", drogon::Get);
+    ADD_METHOD_TO(DevicesController::downloadDevicesImportTemplate,
+                  "/api/v1/devices/import/template", drogon::Get);
+    ADD_METHOD_TO(DevicesController::importDevices, "/api/v1/devices/import",
+                  drogon::Post);
+    ADD_METHOD_TO(DevicesController::downloadTagsImportTemplate,
+                  "/api/v1/devices/tags/import/template", drogon::Get);
+    ADD_METHOD_TO(DevicesController::importTags, "/api/v1/devices/tags/import",
+                  drogon::Post);
     ADD_METHOD_TO(DevicesController::getDevice, "/api/v1/devices/{device_id}", drogon::Get);
     ADD_METHOD_TO(DevicesController::createDevice, "/api/v1/devices", drogon::Post);
     ADD_METHOD_TO(DevicesController::updateDevice, "/api/v1/devices/{device_id}", drogon::Patch);
@@ -24,6 +31,16 @@ public:
 
     void listDevices(const drogon::HttpRequestPtr &req,
                      std::function<void(const drogon::HttpResponsePtr &)> &&callback);
+    void downloadDevicesImportTemplate(
+        const drogon::HttpRequestPtr &req,
+        std::function<void(const drogon::HttpResponsePtr &)> &&callback);
+    void importDevices(const drogon::HttpRequestPtr &req,
+                       std::function<void(const drogon::HttpResponsePtr &)> &&callback);
+    void downloadTagsImportTemplate(
+        const drogon::HttpRequestPtr &req,
+        std::function<void(const drogon::HttpResponsePtr &)> &&callback);
+    void importTags(const drogon::HttpRequestPtr &req,
+                    std::function<void(const drogon::HttpResponsePtr &)> &&callback);
     void getDevice(const drogon::HttpRequestPtr &req,
                    std::function<void(const drogon::HttpResponsePtr &)> &&callback,
                    const std::string &device_id);

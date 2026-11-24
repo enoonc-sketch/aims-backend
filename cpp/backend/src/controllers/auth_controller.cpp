@@ -1,7 +1,10 @@
 // Auth controller — see auth_controller.h.
 #include "controllers/auth_controller.h"
 
+#include <chrono>
+
 #include "audit.h"
+#include "audit_api.h"
 #include "auth_service.h"
 #include "controllers/controller_common.h"
 #include "crypto_jwt.h"
@@ -10,6 +13,17 @@
 
 namespace aims::http {
 namespace {
+
+// Mutating-handler wrapper: run impl, write the AuditMiddleware row, reply.
+template <typename F>
+void mutating(const drogon::HttpRequestPtr &req,
+              std::function<void(const drogon::HttpResponsePtr &)> &&callback, F &&impl) {
+    auto t0 = std::chrono::steady_clock::now();
+    std::optional<int64_t> uid;
+    auto resp = impl(uid);
+    audit_api_request(req, uid, static_cast<int>(resp->getStatusCode()), t0);
+    callback(resp);
+}
 
 // Map an auth::Outcome to an HTTP response (429 Retry-After, 401 refresh
 // WWW-Authenticate, 204 empty body).
@@ -113,37 +127,43 @@ void AuthController::me(const drogon::HttpRequestPtr &req,
 
 void AuthController::updateMe(const drogon::HttpRequestPtr &req,
                               std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
-    drogon::HttpResponsePtr err;
-    auto authed = require_user(req, err);
-    if (!authed) return callback(err);
-    auto body = parse_body(req, err);
-    if (!body) return callback(err);
-    nlohmann::json problems = nlohmann::json::array();
-    std::optional<std::string> full_name, email;
-    bool ok = optional_string(*body, "full_name", 100, full_name, problems);
-    ok = optional_string(*body, "email", 150, email, problems) && ok;
-    if (!ok) return callback(problems_response(problems));
-    AppContext &ctx = app_context();
-    std::vector<std::string> fields;
-    if (full_name) {
-        ctx.db->exec_params("UPDATE users SET full_name=? WHERE id=?",
-                            {*full_name, std::to_string(authed->user.id)});
-        fields.push_back("full_name");
-    }
-    if (email) {
-        ctx.db->exec_params("UPDATE users SET email=? WHERE id=?",
-                            {*email, std::to_string(authed->user.id)});
-        fields.push_back("email");
-    }
-    std::sort(fields.begin(), fields.end());
-    nlohmann::json detail = nlohmann::json::object();
-    detail["fields"] = fields;
-    audit::record(*ctx.db, authed->user.id, "PROFILE_UPDATE", "users",
-                  std::to_string(authed->user.id), detail.dump(), client_ip(req));
-    auto user = auth::find_user_by_id(*ctx.db, authed->user.id);
-    auto j = auth::user_out(*ctx.db, ctx.settings, user.value_or(authed->user),
-                            authed->pwd_default);
-    callback(json_response(200, j));
+    // Stage-4 fix (stage-1 §5 gap): PATCH /auth/me is a mutating API request,
+    // so the AuditMiddleware row (API_PATCH) must exist alongside the
+    // PROFILE_UPDATE row the endpoint writes itself.
+    mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
+        drogon::HttpResponsePtr err;
+        auto authed = require_user(req, err);
+        if (!authed) return err;
+        uid = authed->user.id;
+        auto body = parse_body(req, err);
+        if (!body) return err;
+        nlohmann::json problems = nlohmann::json::array();
+        std::optional<std::string> full_name, email;
+        bool ok = optional_string(*body, "full_name", 100, full_name, problems);
+        ok = optional_string(*body, "email", 150, email, problems) && ok;
+        if (!ok) return problems_response(problems);
+        AppContext &ctx = app_context();
+        std::vector<std::string> fields;
+        if (full_name) {
+            ctx.db->exec_params("UPDATE users SET full_name=? WHERE id=?",
+                                {*full_name, std::to_string(authed->user.id)});
+            fields.push_back("full_name");
+        }
+        if (email) {
+            ctx.db->exec_params("UPDATE users SET email=? WHERE id=?",
+                                {*email, std::to_string(authed->user.id)});
+            fields.push_back("email");
+        }
+        std::sort(fields.begin(), fields.end());
+        nlohmann::json detail = nlohmann::json::object();
+        detail["fields"] = fields;
+        audit::record(*ctx.db, authed->user.id, "PROFILE_UPDATE", "users",
+                      std::to_string(authed->user.id), detail.dump(), client_ip(req));
+        auto user = auth::find_user_by_id(*ctx.db, authed->user.id);
+        auto j = auth::user_out(*ctx.db, ctx.settings, user.value_or(authed->user),
+                                authed->pwd_default);
+        return json_response(200, j);
+    });
 }
 
 void AuthController::reportUiState(

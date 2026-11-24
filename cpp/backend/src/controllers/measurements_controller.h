@@ -1,5 +1,4 @@
-// MeasurementsController — mirrors app/api/v1/measurements.py (file import
-// is stage 4 and is not registered here).
+// MeasurementsController — mirrors app/api/v1/measurements.py.
 #pragma once
 
 #include <drogon/HttpController.h>
@@ -12,6 +11,8 @@ public:
     ADD_METHOD_TO(MeasurementsController::ingest, "/api/v1/measurements", drogon::Post);
     ADD_METHOD_TO(MeasurementsController::ingestBatch, "/api/v1/measurements/batch",
                   drogon::Post);
+    ADD_METHOD_TO(MeasurementsController::importMeasurements,
+                  "/api/v1/measurements/import", drogon::Post);
     ADD_METHOD_TO(MeasurementsController::deleteImport,
                   "/api/v1/measurements/imports/{import_id}", drogon::Delete);
     ADD_METHOD_TO(MeasurementsController::query, "/api/v1/measurements", drogon::Get);
@@ -28,6 +29,8 @@ public:
                 std::function<void(const drogon::HttpResponsePtr &)> &&callback);
     void ingestBatch(const drogon::HttpRequestPtr &req,
                      std::function<void(const drogon::HttpResponsePtr &)> &&callback);
+    void importMeasurements(const drogon::HttpRequestPtr &req,
+                            std::function<void(const drogon::HttpResponsePtr &)> &&callback);
     void deleteImport(const drogon::HttpRequestPtr &req,
                       std::function<void(const drogon::HttpResponsePtr &)> &&callback,
                       const std::string &import_id);

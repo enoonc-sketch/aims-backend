@@ -77,6 +77,12 @@ inline bool optional_string(const nlohmann::json &body, const std::string &field
     return true;
 }
 
+// Short alias used by several controllers.
+inline bool opt_string(const nlohmann::json &body, const std::string &field, size_t max_len,
+                       std::optional<std::string> &out, nlohmann::json &problems) {
+    return optional_string(body, field, max_len, out, problems);
+}
+
 // --- integers (lax: "5" ok, 5.0 ok, 5.5 -> int_from_float, true -> int_type)
 inline bool parse_int_value(const nlohmann::json &v, int64_t &out, std::string &err_type,
                             std::string &err_msg) {
@@ -503,7 +509,8 @@ inline bool query_pattern(const drogon::HttpRequestPtr &req, const std::string &
     }
     if (!match(raw)) {
         add_problem(problems, "string_pattern_mismatch", loc("query", name),
-                    "String should match pattern '" + pattern_desc + "'", raw);
+                    "String should match pattern '" + pattern_desc + "'", raw,
+                    nlohmann::json{{"pattern", pattern_desc}});
         return false;
     }
     out = raw;

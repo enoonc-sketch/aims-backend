@@ -9,6 +9,7 @@
 #include "controllers/validate.h"
 #include "data_chain.h"
 #include "sql_util.h"
+#include "table_import.h"
 
 namespace aims::http {
 namespace {
@@ -492,6 +493,328 @@ void DevicesController::testConnection(
                               {"detail", outcome.detail ? nlohmann::json(*outcome.detail)
                                                        : nlohmann::json(nullptr)}};
         return json_response(200, out);
+    });
+}
+
+// --- file imports (stage 4; mirrors devices.py _IMPORT_SPEC / _TAG_IMPORT_SPEC) ---
+
+void DevicesController::downloadDevicesImportTemplate(
+    const drogon::HttpRequestPtr &req,
+    std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
+    if (auto limited = rate_limit_check(req)) return callback(limited);
+    drogon::HttpResponsePtr err;
+    if (!require_user(req, err)) return callback(err);
+    std::string xlsx = tbl::build_xlsx_template(
+        {"设备编号", "设备名称", "型号", "通讯协议", "位置", "IP地址", "状态", "安装日期",
+         "网关编号"},
+        {{"DEV-001", "色谱仪示例", "GC-2000", "Modbus TCP", "车间一", "192.168.1.10",
+          "online", "2024-01-01", "GW-001"}});
+    callback(binary_response(
+        200, xlsx,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        template_disposition("设备导入模板.xlsx")));
+}
+
+void DevicesController::importDevices(
+    const drogon::HttpRequestPtr &req,
+    std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
+    if (auto limited = rate_limit_check(req)) return callback(limited);
+    mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
+        drogon::HttpResponsePtr err;
+        auto authed = require_permission(req, "device.write", err);
+        if (!authed) return err;
+        uid = authed->user.id;
+        tbl::UploadedFile upload;
+        if (!tbl::get_upload_file(req, "file", upload, err)) return err;
+        tbl::TableData table;
+        std::string terr;
+        if (!tbl::read_table(upload.raw, upload.filename, table, terr))
+            return error_response(400, terr);
+        if (table.rows.empty())
+            return error_response(400, "File has no data rows");
+        tbl::ImportSpec spec = {
+            {"device_code",
+             {"device_code", "code", "设备编号", "编号", "设备代码"}},
+            {"name", {"device_name", "name", "设备名称", "名称"}},
+            {"model_name", {"model", "model_name", "型号", "设备型号"}},
+            {"protocol", {"protocol", "通讯协议", "协议"}},
+            {"location", {"location", "位置", "安装位置"}},
+            {"ip_address", {"ip_address", "ip", "ip地址"}},
+            {"status", {"status", "状态"}},
+            {"installed_at",
+             {"installed_at", "install_date", "安装日期", "投用日期"}},
+            {"gateway_code", {"gateway_code", "网关编号", "网关"}},
+        };
+        auto detected = tbl::detect_columns(table.headers, spec);
+        if (!detected.count("device_code") || !detected.count("name"))
+            return error_response(
+                400,
+                "Could not detect required columns device_code/name (设备编号/设备名称)");
+        std::map<std::string, size_t> col_idx;
+        for (size_t i = 0; i < table.headers.size(); ++i) col_idx[table.headers[i]] = i;
+        AppContext &ctx = app_context();
+        db::Db &db = *ctx.db;
+        std::vector<std::string> warnings;
+        int64_t inserted = 0, updated = 0, skipped = 0;
+        std::map<std::string, std::optional<int64_t>> model_cache;
+        size_t current_row = 0;
+        try {
+            for (size_t i = 0; i < table.rows.size(); ++i) {
+                current_row = i + 2;
+                const auto &row = table.rows[i];
+                auto cell = [&](const std::string &field) {
+                    return tbl::row_value(row, col_idx, detected, field);
+                };
+                auto code = tbl::clean_str(cell("device_code"));
+                auto name = tbl::clean_str(cell("name"));
+                if (!code || !name) {
+                    ++skipped;
+                    warnings.push_back("Row " + std::to_string(i + 2) +
+                                       ": missing device_code or name — skipped");
+                    continue;
+                }
+                auto model_name = tbl::clean_str(cell("model_name"));
+                std::optional<int64_t> model_id;
+                if (model_name) {
+                    std::string key = sql::lower_ascii(*model_name);
+                    auto it = model_cache.find(key);
+                    if (it != model_cache.end()) {
+                        model_id = it->second;
+                    } else {
+                        auto mrow = db.query_one(
+                            "SELECT id FROM device_models WHERE model_name = ?",
+                            {*model_name});
+                        if (mrow) {
+                            model_id = sql::cell_int(*mrow, 0);
+                        } else {
+                            db.exec_params("INSERT INTO device_models (model_name) VALUES (?)",
+                                           {*model_name});
+                            model_id = db.last_insert_rowid();
+                        }
+                        model_cache[key] = model_id;
+                    }
+                }
+                auto protocol = tbl::clean_str(cell("protocol")).value_or("Modbus TCP");
+                auto location = tbl::clean_str(cell("location"));
+                auto ip_address = tbl::clean_str(cell("ip_address"));
+                auto status = tbl::clean_str(cell("status")).value_or("offline");
+                auto installed_at = tbl::clean_date(cell("installed_at"));
+                auto existing = db.query_one(
+                    "SELECT id FROM devices WHERE device_code = ?", {*code});
+                int64_t device_id = 0;
+                if (existing) {
+                    device_id = sql::cell_int(*existing, 0).value_or(0);
+                    std::vector<std::pair<std::string, std::optional<std::string>>> sets;
+                    sets.emplace_back("name", name);
+                    if (model_id) sets.emplace_back("model_id", std::to_string(*model_id));
+                    sets.emplace_back("protocol", protocol);
+                    if (location) sets.emplace_back("location", location);
+                    if (ip_address) sets.emplace_back("ip_address", ip_address);
+                    sets.emplace_back("status", status);
+                    if (installed_at) sets.emplace_back("installed_at", installed_at);
+                    std::string sql = "UPDATE devices SET ";
+                    db::Params params;
+                    for (size_t s = 0; s < sets.size(); ++s) {
+                        if (s) sql += ", ";
+                        sql += sets[s].first + " = ?";
+                        params.push_back(sets[s].second);
+                    }
+                    sql += " WHERE id = ?";
+                    params.push_back(std::to_string(device_id));
+                    if (!db.exec_params(sql, params))
+                        throw std::runtime_error(db.last_error());
+                    ++updated;
+                } else {
+                    db::Params params{*code, *name};
+                    params.push_back(model_id ? std::optional<std::string>(
+                                                    std::to_string(*model_id))
+                                              : std::nullopt);
+                    params.push_back(protocol);
+                    params.push_back(location);
+                    params.push_back(status);
+                    params.push_back(std::string("100"));
+                    params.push_back(ip_address);
+                    params.push_back(installed_at);
+                    if (!db.exec_params(
+                            "INSERT INTO devices (device_code, name, model_id, protocol, "
+                            "location, status, health_score, ip_address, installed_at) "
+                            "VALUES (?,?,?,?,?,?,?,?,?)",
+                            params))
+                        throw std::runtime_error(db.last_error());
+                    device_id = db.last_insert_rowid();
+                    ++inserted;
+                }
+                auto gateway_code = tbl::clean_str(cell("gateway_code"));
+                if (gateway_code) {
+                    auto grow = db.query_one(
+                        "SELECT id FROM gateways WHERE gateway_code = ?", {*gateway_code});
+                    if (!grow) {
+                        warnings.push_back("Row " + std::to_string(i + 2) +
+                                           ": gateway_code '" + *gateway_code +
+                                           "' not found — device left unlinked");
+                    } else {
+                        chain::link_gateway(db, device_id,
+                                            sql::cell_int(*grow, 0).value_or(0));
+                    }
+                }
+            }
+        } catch (const std::exception &e) {
+            db.rollback();
+            return error_response(400, std::string("Import failed while processing row ") +
+                                       std::to_string(current_row) + ": " + e.what());
+        }
+        db.commit();
+        return json_response(
+            201, tbl::import_result(upload.filename, (int64_t)table.rows.size(), detected,
+                                    inserted, updated, skipped, warnings));
+    });
+}
+
+void DevicesController::downloadTagsImportTemplate(
+    const drogon::HttpRequestPtr &req,
+    std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
+    if (auto limited = rate_limit_check(req)) return callback(limited);
+    drogon::HttpResponsePtr err;
+    if (!require_user(req, err)) return callback(err);
+    std::string xlsx = tbl::build_xlsx_template(
+        {"设备编号", "位号", "网关编号", "单位", "下限", "上限", "地址"},
+        {{"DEV-001", "Methane", "GW-001", "%", "0", "100", "40001"}});
+    callback(binary_response(
+        200, xlsx,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        template_disposition("TAG导入模板.xlsx")));
+}
+
+void DevicesController::importTags(
+    const drogon::HttpRequestPtr &req,
+    std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
+    if (auto limited = rate_limit_check(req)) return callback(limited);
+    mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
+        drogon::HttpResponsePtr err;
+        auto authed = require_permission(req, "tag.write", err);
+        if (!authed) return err;
+        uid = authed->user.id;
+        tbl::UploadedFile upload;
+        if (!tbl::get_upload_file(req, "file", upload, err)) return err;
+        tbl::TableData table;
+        std::string terr;
+        if (!tbl::read_table(upload.raw, upload.filename, table, terr))
+            return error_response(400, terr);
+        if (table.rows.empty())
+            return error_response(400, "File has no data rows");
+        tbl::ImportSpec spec = {
+            {"device_code", {"device_code", "设备编号", "设备"}},
+            {"component_name",
+             {"tag_name", "component_name", "component", "tag", "组分", "标签", "参数",
+              "位号"}},
+            {"gateway_code", {"gateway_code", "网关编号", "网关"}},
+            {"unit", {"unit", "单位"}},
+            {"low_limit", {"low_limit", "下限", "低限"}},
+            {"high_limit", {"high_limit", "上限", "高限"}},
+            {"tag_address", {"tag_address", "address", "register", "地址", "寄存器"}},
+        };
+        auto detected = tbl::detect_columns(table.headers, spec);
+        if (!detected.count("device_code") || !detected.count("component_name"))
+            return error_response(
+                400,
+                "Could not detect required columns device_code/tag_name (设备编号/位号)");
+        std::map<std::string, size_t> col_idx;
+        for (size_t i = 0; i < table.headers.size(); ++i) col_idx[table.headers[i]] = i;
+        AppContext &ctx = app_context();
+        db::Db &db = *ctx.db;
+        std::vector<std::string> warnings;
+        int64_t inserted = 0, updated = 0, skipped = 0;
+        std::map<std::string, std::optional<int64_t>> device_cache;
+        std::map<std::string, std::optional<int64_t>> gateway_cache;
+        size_t current_row = 0;
+        try {
+            for (size_t i = 0; i < table.rows.size(); ++i) {
+                current_row = i + 2;
+                const auto &row = table.rows[i];
+                auto cell = [&](const std::string &field) {
+                    return tbl::row_value(row, col_idx, detected, field);
+                };
+                auto code = tbl::clean_str(cell("device_code"));
+                auto component = tbl::clean_str(cell("component_name"));
+                if (!code || !component) {
+                    ++skipped;
+                    warnings.push_back("Row " + std::to_string(i + 2) +
+                                       ": missing device_code or tag_name — skipped");
+                    continue;
+                }
+                int64_t device_id = 0;
+                auto dit = device_cache.find(*code);
+                if (dit != device_cache.end()) {
+                    if (!dit->second) {
+                        ++skipped;
+                        warnings.push_back("Row " + std::to_string(i + 2) +
+                                           ": device_code '" + *code +
+                                           "' not found — skipped (import devices first)");
+                        continue;
+                    }
+                    device_id = *dit->second;
+                } else {
+                    auto drow = db.query_one(
+                        "SELECT id FROM devices WHERE device_code = ?", {*code});
+                    if (!drow) {
+                        device_cache[*code] = std::nullopt;
+                        ++skipped;
+                        warnings.push_back("Row " + std::to_string(i + 2) +
+                                           ": device_code '" + *code +
+                                           "' not found — skipped (import devices first)");
+                        continue;
+                    }
+                    device_id = sql::cell_int(*drow, 0).value_or(0);
+                    device_cache[*code] = device_id;
+                }
+                std::optional<int64_t> gateway_id;
+                auto gateway_code = tbl::clean_str(cell("gateway_code"));
+                if (gateway_code) {
+                    auto git = gateway_cache.find(*gateway_code);
+                    if (git != gateway_cache.end()) {
+                        gateway_id = git->second;
+                        if (!gateway_id)
+                            warnings.push_back("Row " + std::to_string(i + 2) +
+                                               ": gateway_code '" + *gateway_code +
+                                               "' not found — tag left unlinked to comms");
+                    } else {
+                        auto grow = db.query_one(
+                            "SELECT id FROM gateways WHERE gateway_code = ?", {*gateway_code});
+                        if (!grow) {
+                            gateway_cache[*gateway_code] = std::nullopt;
+                            warnings.push_back("Row " + std::to_string(i + 2) +
+                                               ": gateway_code '" + *gateway_code +
+                                               "' not found — tag left unlinked to comms");
+                        } else {
+                            gateway_id = sql::cell_int(*grow, 0);
+                            gateway_cache[*gateway_code] = gateway_id;
+                        }
+                    }
+                }
+                auto was_existing = db.query_one(
+                    "SELECT id FROM device_components WHERE device_id = ? AND "
+                    "component_name = ?",
+                    {std::to_string(device_id), *component});
+                auto device = chain::load_device(db, device_id);
+                if (!device)
+                    throw std::runtime_error("Device vanished during import");
+                chain::get_or_create_tag(db, *device, *component, gateway_id,
+                                         tbl::clean_str(cell("unit")),
+                                         tbl::clean_number(cell("low_limit")),
+                                         tbl::clean_number(cell("high_limit")),
+                                         tbl::clean_str(cell("tag_address")));
+                if (was_existing) ++updated;
+                else ++inserted;
+            }
+        } catch (const std::exception &e) {
+            db.rollback();
+            return error_response(400, std::string("Import failed while processing row ") +
+                                       std::to_string(current_row) + ": " + e.what());
+        }
+        db.commit();
+        return json_response(
+            201, tbl::import_result(upload.filename, (int64_t)table.rows.size(), detected,
+                                    inserted, updated, skipped, warnings));
     });
 }
 
