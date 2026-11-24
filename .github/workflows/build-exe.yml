@@ -74,6 +74,20 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python scripts/download_cores.py
+      - name: Setup Node.js
+        # Vue 3 前端（阶段 D）：/ui 必须服务本地构建的 frontend/dist，
+        # 不能静默回退旧单文件 frontend.html。dist 不存在就直接失败。
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build Vue frontend
+        shell: pwsh
+        run: |
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+          if (-not (Test-Path frontend\dist\index.html)) { throw "frontend/dist/index.html not found after npm run build — refusing to build an EXE that would silently fall back to the legacy frontend" }
       - name: Build exe
         env:
           PYTHONUTF8: "1"
@@ -140,3 +154,4 @@ jobs:
           retention-days: 3
           compression-level: 0
           overwrite: true
+
