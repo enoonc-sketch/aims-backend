@@ -35,7 +35,7 @@ jobs:
             --outputdir ${{ runner.temp }}/qt
           echo "Qt6_DIR=${{ runner.temp }}/qt/6.8.3/msvc2022_64/lib/cmake/Qt6" >> $env:GITHUB_ENV
 
-      - name: Configure (vcpkg manifest mode: drogon + gtest)
+      - name: "Configure (vcpkg manifest mode: drogon + gtest)"
         run: |
           cmake -S cpp -B cpp/build `
             -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
