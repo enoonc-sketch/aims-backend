@@ -1,0 +1,159 @@
+# AIMS C++ stage-6 packaging — Windows build + tests + single-process
+# smoke + Inno installer.
+# Runs ONLY on the qt-fullrewrite branch. Never touches main's workflows.
+# Supersedes cpp-stage0-windows.yml (stage-1 workflow, deleted in stage 6):
+# the product is now the single-process `aims` binary (Qt frontend +
+# in-process Drogon backend, plan §3.2), so CI builds it, runs ctest,
+# smoke-tests the real binary (offscreen), and packages it with
+# windeployqt + Inno Setup 6. If this goes red, Stage 6 is not done.
+#
+# Known risks (see stage 6 report §6 — NOT hidden):
+#  * onnxruntime: microsoft/onnxruntime on GitHub returned 404 since
+#    2026-11-17/18, so vcpkg manifest install of onnxruntime 1.32.0 can
+#    fail. The workflow fails FAST with a clear message when the repo is
+#    unreachable (diagnostic step below) instead of dying 20 minutes into
+#    the build. Fallback if it is still down: vendor the official NuGet
+#    package Microsoft.ML.OnnxRuntime 1.32.0 and pass
+#    -DONNXRUNTIME_ROOT=<dir> with -DVCPKG_MANIFEST_INSTALL=OFF, exactly
+#    like the Linux local build (see stage 3 report §1.2) — that needs a
+#    vcpkg install without onnxruntime, i.e. a temporary manifest change,
+#    so it is a deliberate manual step, not wired in here.
+#  * Qt Charts: the frontend links Qt6::Charts. aqtinstall must install
+#    the `qtcharts` module (-m qtcharts); without it configure fails at
+#    find_package(Qt6 ... Charts). The Linux build uses apt qt6-charts-dev.
+#  * vcpkg sqlite3: the manifest lists sqlite3, but the Linux local build
+#    found it missing from the installed set (manifest install failed on
+#    onnxruntime first). On Windows the manifest install runs fully, so
+#    sqlite3 comes from vcpkg; if it does not, the backend falls back to
+#    the system library — which does not exist on Windows — and configure
+#    fails loudly rather than silently building a different binary.
+name: cpp-stage6-windows
+
+on:
+  push:
+    branches: [qt-fullrewrite]
+    paths:
+      - "cpp/**"
+      - ".github/workflows/cpp-stage6-windows.yml"
+  pull_request:
+    branches: [qt-fullrewrite]
+    paths:
+      - "cpp/**"
+      - ".github/workflows/cpp-stage6-windows.yml"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Inno Setup 6 (ISCC.exe)
+        run: choco install innosetup -y --no-progress
+
+      - name: Install Qt 6.8 LTS + Charts (aqtinstall, prebuilt MSVC binaries)
+        run: |
+          pip install aqtinstall
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 `
+            -m qtcharts --outputdir ${{ runner.temp }}/qt
+          echo "Qt6_DIR=${{ runner.temp }}/qt/6.8.3/msvc2022_64/lib/cmake/Qt6" >> $env:GITHUB_ENV
+
+      - name: "Fail fast: is the onnxruntime GitHub repo reachable?"
+        # vcpkg downloads onnxruntime from github.com/microsoft/onnxruntime,
+        # which returned 404 since 2026-11-17/18 (stage 3 report §5.1).
+        # A failed manifest install wastes the whole build; check first.
+        run: |
+          try {
+            $r = Invoke-WebRequest -Uri "https://github.com/microsoft/onnxruntime" `
+              -Method Head -TimeoutSec 30 -UseBasicParsing
+            Write-Host "onnxruntime repo reachable: $($r.StatusCode)"
+          } catch {
+            throw "github.com/microsoft/onnxruntime is unreachable ($($_.Exception.Message)). vcpkg manifest install of onnxruntime will fail — see the workflow header for the NuGet fallback."
+          }
+
+      - name: "Configure (vcpkg manifest mode: drogon + gtest + Qt)"
+        run: |
+          cmake -S cpp -B cpp/build `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DCMAKE_BUILD_TYPE=Release `
+            "-DQt6_DIR=$env:Qt6_DIR"
+
+      - name: Build
+        run: cmake --build cpp/build --config Release -j 4
+
+      - name: Tests (GoogleTest + Qt Test + app --init-only smoke)
+        run: ctest --test-dir cpp/build -C Release --output-on-failure
+
+      - name: "Smoke test: single-process binary (offscreen)"
+        # Starts the real `aims` binary with a throwaway DB, waits for
+        # /health, checks the auth gate (401 without a token), logs in as
+        # the test admin, and checks an authenticated call — all against
+        # the IN-PROCESS backend. No GUI is shown (offscreen platform).
+        run: |
+          $envDir = "${{ runner.temp }}/aims-smoke"
+          New-Item -ItemType Directory -Force -Path $envDir | Out-Null
+          @"
+          APP_ENV=dev
+          DATABASE_URL=sqlite:///$($envDir -replace '\\','/')/aims.db
+          HOST=127.0.0.1
+          PORT=18080
+          TEST_ADMIN_DEFAULT=true
+          "@ | Out-File -FilePath "$envDir/aims.env" -Encoding ascii
+          $env:AIMS_ENV_FILE = "$envDir/aims.env"
+          $env:AIMS_CPP_PORT = "18080"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $proc = Start-Process -FilePath "cpp/build/app/Release/aims.exe" `
+            -ArgumentList @() -PassThru -NoNewWindow `
+            -RedirectStandardOutput "$envDir/aims.log" `
+            -RedirectStandardError "$envDir/aims.err.log"
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $r = Invoke-RestMethod -Uri "http://127.0.0.1:18080/health" -TimeoutSec 5
+                if ($r.status -eq "ok") { $ok = $true; break }
+              } catch { Start-Sleep -Seconds 2 }
+            }
+            if (-not $ok) { throw "/health did not return status=ok within 60s" }
+            Write-Host "health OK: $($r | ConvertTo-Json -Compress)"
+            # Auth gate (router _auth): business endpoints need a token.
+            try {
+              Invoke-RestMethod -Uri "http://127.0.0.1:18080/api/v1/devices" -TimeoutSec 5
+              throw "/api/v1/devices without a token did not return 401"
+            } catch {
+              $code = $_.Exception.Response.StatusCode
+              if ($code -ne [System.Net.HttpStatusCode]::Unauthorized) {
+                throw "/api/v1/devices without a token: expected 401, got $code"
+              }
+              Write-Host "auth gate OK: /api/v1/devices without token is 401"
+            }
+            # Login as the test admin, then an authenticated call must be 200.
+            $login = Invoke-RestMethod -Uri "http://127.0.0.1:18080/api/v1/auth/login" `
+              -Method Post -TimeoutSec 10 `
+              -Body (@{ username = "admin"; password = "admin" } | ConvertTo-Json) `
+              -ContentType "application/json"
+            $headers = @{ Authorization = "Bearer $($login.access_token)" }
+            $devs = Invoke-RestMethod -Uri "http://127.0.0.1:18080/api/v1/devices" `
+              -Headers $headers -TimeoutSec 10
+            Write-Host "authenticated /devices OK: $($devs | ConvertTo-Json -Compress -Depth 2)"
+          } finally {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Get-Content "$envDir/aims.log" -ErrorAction SilentlyContinue | Select-Object -Last 20
+          }
+
+      - name: "Package: windeployqt + Inno installer"
+        run: |
+          .\cpp\installer\package-windows.ps1 -SkipBuild -BuildDir cpp/build `
+            -QtDir $env:Qt6_DIR -AppVersion 0.1.0
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AIMS-Qt-0.1.0-x64-Setup
+          path: installer_output/AIMS-Qt-0.1.0-x64-Setup.exe
+          if-no-files-found: error
