@@ -433,7 +433,7 @@ onMounted(async () => {
 <template>
   <section class="page">
     <div class="page-head">
-      <h2>模板中心</h2>
+      <h2>模板下载</h2>
     </div>
 
     <div class="tabs">

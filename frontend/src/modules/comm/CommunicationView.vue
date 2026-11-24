@@ -286,7 +286,7 @@ onMounted(() => {
 <template>
   <section class="page">
     <div class="page-head">
-      <h2>通信</h2>
+      <h2>通信管理</h2>
       <div>
         <button v-permission="'communication.write'" class="btn btn-primary" @click="openCreate">新增网关</button>
         <button v-permission="'communication.write'" class="btn" @click="gwFileInput?.click()">批量导入</button>

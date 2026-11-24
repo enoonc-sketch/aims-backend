@@ -10,19 +10,19 @@ export interface PageDef {
 
 export const PAGES: PageDef[] = [
   { id: 'dash', title: '仪表盘', path: '/dash' },
-  { id: 'dev', title: '设备', path: '/dev' },
-  { id: 'comm', title: '通信', path: '/comm' },
-  { id: 'alarm', title: '报警', path: '/alarm' },
-  { id: 'data', title: '数据', path: '/data' },
+  { id: 'dev', title: '设备管理', path: '/dev' },
+  { id: 'comm', title: '通信管理', path: '/comm' },
+  { id: 'alarm', title: '报警管理', path: '/alarm' },
+  { id: 'data', title: '数据管理', path: '/data' },
   { id: 'danal', title: '数据分析', path: '/danal' },
   { id: 'ai', title: 'AI 中心', path: '/ai' },
   { id: 'know', title: '知识库', path: '/know' },
-  { id: 'tpl', title: '模板', path: '/tpl' },
-  { id: 'maint', title: '维护', path: '/maint' },
-  { id: 'asset', title: '资产', path: '/asset' },
+  { id: 'tpl', title: '模板下载', path: '/tpl' },
+  { id: 'maint', title: '维护管理', path: '/maint' },
+  { id: 'asset', title: '资产管理', path: '/asset' },
   { id: 'lab', title: '实验室', path: '/lab' },
   { id: 'ext', title: '云数据', path: '/ext' },
-  { id: 'sys', title: '系统', path: '/sys' },
+  { id: 'sys', title: '系统设置', path: '/sys' },
 ];
 
 // 已迁移的真实模块（阶段 D 第一期：dash；第二期：dev、alarm；第三期：comm、data、danal；

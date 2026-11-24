@@ -249,7 +249,7 @@ onMounted(() => void load());
 <template>
   <section class="page">
     <div class="page-head">
-      <h2>资产</h2>
+      <h2>资产管理</h2>
       <div>
         <button v-permission="'asset.write'" class="btn btn-primary" @click="openCreate">新建资产</button>
         <button v-permission="'asset.write'" class="btn" @click="fileInput?.click()">批量导入</button>

@@ -199,7 +199,7 @@ onMounted(async () => {
 <template>
   <section class="page">
     <div class="page-head">
-      <h2>报警</h2>
+      <h2>报警管理</h2>
     </div>
 
     <div class="tabs">

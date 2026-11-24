@@ -31,7 +31,7 @@ const tab = ref<'account' | 'roles' | 'users' | 'audit' | 'components' | 'advanc
 
 <template>
   <section class="page">
-    <h2>系统</h2>
+    <h2>系统设置</h2>
     <div class="tabs">
       <button class="tab-btn" :class="{ active: tab === 'account' }" @click="tab = 'account'">账号与设置</button>
       <button class="tab-btn" :class="{ active: tab === 'roles' }" @click="tab = 'roles'">角色</button>

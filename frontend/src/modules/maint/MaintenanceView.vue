@@ -21,7 +21,7 @@ const tab = ref<'orders' | 'sop' | 'pdf' | 'roi' | 'mwin' | 'calib'>('orders');
 
 <template>
   <section class="page">
-    <h2>维护</h2>
+    <h2>维护管理</h2>
     <div class="tabs">
       <button class="tab-btn" :class="{ active: tab === 'orders' }" @click="tab = 'orders'">工单</button>
       <button class="tab-btn" :class="{ active: tab === 'sop' }" @click="tab = 'sop'">SOP</button>

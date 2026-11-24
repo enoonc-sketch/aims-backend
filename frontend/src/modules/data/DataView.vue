@@ -428,7 +428,7 @@ onMounted(async () => {
 <template>
   <section class="page">
     <div class="page-head">
-      <h2>数据</h2>
+      <h2>数据管理</h2>
     </div>
     <p v-if="devicesError" class="form-error">{{ devicesError }}</p>
 

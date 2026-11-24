@@ -285,7 +285,7 @@ onMounted(load);
 <template>
   <section class="page">
     <div class="page-head">
-      <h2>设备</h2>
+      <h2>设备管理</h2>
       <div>
         <button v-permission="'device.write'" class="btn btn-primary" @click="openCreate">新增设备</button>
         <button v-permission="'device.write'" class="btn" @click="deviceFileInput?.click()">批量导入</button>
