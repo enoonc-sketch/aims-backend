@@ -199,9 +199,12 @@ class Supervisor:
 
     # ------------------------------------------------------------------ 后端
     def _backend_command(self) -> list[str]:
-        frozen = self.layout.root / self.layout.exe_name("AIMS-Backend")
-        if frozen.is_file():
-            return [str(frozen)]
+        # 安装布局（installer/AIMS.iss）：后端在 {app}\AIMS-Backend\ 子目录；
+        # 绿色/单目录部署时与启动器同级。两处都查，与 tools\_AimsCommon.ps1 一致。
+        for frozen in (self.layout.root / "AIMS-Backend" / self.layout.exe_name("AIMS-Backend"),
+                       self.layout.root / self.layout.exe_name("AIMS-Backend")):
+            if frozen.is_file():
+                return [str(frozen)]
         script = self.layout.root / "run_standalone.py"
         if script.is_file():
             return [sys.executable, str(script)]
