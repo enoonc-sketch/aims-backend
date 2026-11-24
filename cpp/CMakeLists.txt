@@ -13,14 +13,19 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Windows: vcpkg manifest mode provides Drogon/GTest/Qt when the toolchain
 # file is passed (-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake).
-# Linux sandbox: system packages (libdrogon-dev, qt6-base-dev, libgtest-dev)
-# satisfy the same find_package() calls, no vcpkg needed.
+# Linux sandbox: the same toolchain file is required too (T decision
+# 2026-11-24): libpqxx is always the latest version via vcpkg, and the
+# backend CMakeLists hard-fails without a config-provided libpqxx — the
+# Ubuntu system libpqxx 7.8.1 build path is no longer supported.
 option(AIMS_BUILD_FRONTEND "Build the Qt Widgets frontend shell" ON)
 option(AIMS_BUILD_TESTS "Build the GoogleTest smoke tests" ON)
 
 add_subdirectory(backend)
 if(AIMS_BUILD_FRONTEND)
     add_subdirectory(frontend)
+    # Stage 6: single-process app (Qt frontend + in-process Drogon backend).
+    # Needs the frontend library; skipped when the frontend is off.
+    add_subdirectory(app)
 endif()
 if(AIMS_BUILD_TESTS)
     enable_testing()
