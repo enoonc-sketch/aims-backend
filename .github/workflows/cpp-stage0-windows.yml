@@ -1,0 +1,67 @@
+# AIMS C++ stage-0 skeleton — Windows build + /health validation.
+# Runs ONLY on the qt-fullrewrite branch. Never touches main's workflows.
+# Purpose (plan §8 risk 3): prove Drogon builds and runs on Windows/MSVC
+# before any Stage 1 work. If this goes red, Stage 1 does not start.
+name: cpp-stage0-windows
+
+on:
+  push:
+    branches: [qt-fullrewrite]
+    paths:
+      - "cpp/**"
+      - ".github/workflows/cpp-stage0-windows.yml"
+  pull_request:
+    branches: [qt-fullrewrite]
+    paths:
+      - "cpp/**"
+      - ".github/workflows/cpp-stage0-windows.yml"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6.8 LTS (aqtinstall, prebuilt MSVC binaries)
+        run: |
+          pip install aqtinstall
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 `
+            --outputdir ${{ runner.temp }}/qt
+          echo "Qt6_DIR=${{ runner.temp }}/qt/6.8.3/msvc2022_64/lib/cmake/Qt6" >> $env:GITHUB_ENV
+
+      - name: Configure (vcpkg manifest mode: drogon + gtest)
+        run: |
+          cmake -S cpp -B cpp/build `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build cpp/build --config Release -j 4
+
+      - name: Smoke test (GoogleTest)
+        run: ctest --test-dir cpp/build -C Release --output-on-failure
+
+      - name: Start backend and check /health
+        run: |
+          $env:AIMS_CPP_PORT = "18080"
+          $proc = Start-Process -FilePath "cpp/build/backend/Release/aims_backend.exe" `
+            -ArgumentList @() -PassThru -NoNewWindow
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $r = Invoke-RestMethod -Uri "http://127.0.0.1:18080/health" -TimeoutSec 5
+                if ($r.status -eq "ok") { $ok = $true; break }
+              } catch { Start-Sleep -Seconds 2 }
+            }
+            if (-not $ok) { throw "/health did not return status=ok within 60s" }
+            Write-Host "health OK: $($r | ConvertTo-Json -Compress)"
+          } finally {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          }
