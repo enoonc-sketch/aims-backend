@@ -1,0 +1,1 @@
+{"$schema":"https://raw.githubusercontent.com/microsoft/vcpkg/master/scripts/vcpkg.schema.json","dependencies":["drogon","gtest","nlohmann-json","sqlite3"],"description":"AIMS full C++/Qt rewrite, stage 0 skeleton dependencies (Windows/MSVC + vcpkg).","name":"aims-cpp","version":"0.1.0"}
