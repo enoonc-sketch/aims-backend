@@ -1,6 +1,7 @@
 // Time helpers — see util_time.h for the format contract.
 #include "util_time.h"
 
+#include <cctype>
 #include <cstdio>
 #include <ctime>
 
@@ -80,14 +81,37 @@ std::optional<TimePoint> parse_datetime(const std::string &s) {
     }
     int us = 0;
     if (s.size() > 19) {
-        if (s[19] != '.') return std::nullopt;
-        std::string frac = s.substr(20);
-        if (frac.empty() || frac.size() > 6) return std::nullopt;
-        for (char c : frac) {
-            if (c < '0' || c > '9') return std::nullopt;
+        size_t pos = 19;
+        if (s[pos] == '.') {
+            size_t start = pos + 1;
+            size_t end = start;
+            while (end < s.size() && s[end] >= '0' && s[end] <= '9') ++end;
+            std::string frac = s.substr(start, end - start);
+            if (frac.empty() || frac.size() > 6) return std::nullopt;
+            while (frac.size() < 6) frac += '0';
+            us = std::stoi(frac);
+            pos = end;
         }
-        while (frac.size() < 6) frac += '0';
-        us = std::stoi(frac);
+        // Trailing timezone suffix ("Z", "+HH:MM", "-HH:MM", "+HHMM"):
+        // treated as UTC, matching this codebase's naive=UTC convention.
+        if (pos < s.size()) {
+            std::string tz = s.substr(pos);
+            bool ok_tz = false;
+            if (tz == "Z" || tz == "z") ok_tz = true;
+            if (tz.size() == 6 && (tz[0] == '+' || tz[0] == '-') && tz[3] == ':' &&
+                std::isdigit(static_cast<unsigned char>(tz[1])) &&
+                std::isdigit(static_cast<unsigned char>(tz[2])) &&
+                std::isdigit(static_cast<unsigned char>(tz[4])) &&
+                std::isdigit(static_cast<unsigned char>(tz[5])))
+                ok_tz = true;
+            if (tz.size() == 5 && (tz[0] == '+' || tz[0] == '-') &&
+                std::isdigit(static_cast<unsigned char>(tz[1])) &&
+                std::isdigit(static_cast<unsigned char>(tz[2])) &&
+                std::isdigit(static_cast<unsigned char>(tz[3])) &&
+                std::isdigit(static_cast<unsigned char>(tz[4])))
+                ok_tz = true;
+            if (!ok_tz) return std::nullopt;
+        }
     }
     std::tm tm{};
     tm.tm_year = year - 1900;

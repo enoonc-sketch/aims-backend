@@ -2,15 +2,25 @@
 #include "diagnosis.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <numeric>
 
+#include "anomaly.h"
 #include "data_quality.h"
 #include "diagnosis_rules.h" // generated: kDiagnosisRulesJson
 #include "logger.h"
+#include "rag.h"
 #include "sql_util.h"
+#include "studio_data.h"
 
 namespace aims::diag {
+
+namespace {
+std::string g_anomaly_models_dir;
+}  // namespace
+
+void set_anomaly_models_dir(const std::string &dir) { g_anomaly_models_dir = dir; }
 namespace {
 
 const nlohmann::json &pack() {
@@ -381,8 +391,9 @@ return nullptr;
 
 // ------------------------------------------------------------------- draft --
 Draft build_draft(db::Db &db, const DeviceInfo &device, const std::string &component_name,
-const std::optional<std::string> &symptom,
-const std::optional<AlarmInfo> &alarm) {
+                  const std::optional<std::string> &symptom,
+                  const std::optional<AlarmInfo> &alarm,
+                  const std::optional<nlohmann::json> &kb_hits_override) {
 Draft d;
 d.device_id = device.id;
 d.component_name = component_name;
@@ -461,13 +472,65 @@ diagnosis = "[Symptom auto-detected as '" + symptom_text + "' from recent data] 
 auto [cal_conf, feedback_note] = calibrate_confidence(db, component_name, family, confidence);
 confidence = cal_conf;
 
-// Anomaly model: no trained model file exists in this deployment, so the
-// cross-check is skipped exactly as Python's anomaly.score returns None.
+// Anomaly model cross-check (diagnosis_flow.build_draft): only for
+// reading-type diagnoses (no builtin), only when a trained ONNX model
+// exists for this device+component. Without a model file this is skipped,
+// exactly as Python's anomaly.score returns None.
 nlohmann::json anomaly_info = nullptr;
+if (!builtin && !recent.empty() && !g_anomaly_models_dir.empty()) {
+    auto res = anom::score_model(g_anomaly_models_dir, device.id, component_name,
+                                 recent);
+    if (res) {
+        anomaly_info = {{"is_anomaly", res->is_anomaly},
+                        {"anomaly_ratio", res->anomaly_ratio}};
+        if (res->is_anomaly) {
+            confidence = std::min(0.97, confidence + 0.15);
+            diagnosis += " (Confirmed by trained anomaly model: " +
+                         tsprof::py_fixed_0(res->anomaly_ratio * 100) +
+                         "% of recent readings are statistically unusual for this "
+                         "component.)";
+        } else {
+            confidence = std::max(0.15, confidence - 0.1);
+            diagnosis += " (Note: trained anomaly model finds recent readings "
+                         "statistically normal for this component.)";
+        }
+    }
+}
 
-// Knowledge lookup is stage 3 (RAG); with no chunks the Python
-// search_hybrid returns no hits, so kb_hits is empty here too.
+// Knowledge lookup (diagnosis_flow.kb_lookup, stage C): search_hybrid with
+// the alarm-type-dependent query, limit 3 (KB_LIMIT). Never throws — a
+// broken index must not sink the diagnosis.
 nlohmann::json kb_hits = nlohmann::json::array();
+std::optional<std::string> rag_trace_id;
+if (kb_hits_override) {
+    kb_hits = *kb_hits_override;
+} else {
+{
+    std::string q = alarm_type == "comm"
+                        ? component_name + " 通讯 网关 " + symptom_text
+                        : alarm_type == "data_quality"
+                              ? component_name + " 数据质量 传感器 " + symptom_text
+                              : component_name + " " + symptom_text + " analyzer";
+    try {
+        auto [hits, trace_id] = rag::search_hybrid(db, q, 3, std::nullopt, rag::Filters{},
+                                                    std::nullopt, device.id, true);
+        rag_trace_id = trace_id;
+        for (const auto &[chunk, title, score] : hits) {
+            if (!(score > 0)) continue;
+            nlohmann::json h;
+            h["document_id"] = chunk.document_id;
+            h["document_title"] = title;
+            h["chunk_id"] = chunk.id;
+            h["score"] = tsprof::py_round(score, 4);
+            h["excerpt"] = studio::excerpt(chunk.content);
+            h["rag_trace_id"] = trace_id;
+            kb_hits.push_back(h);
+        }
+    } catch (const std::exception &e) {
+        log::error("diagnosis", std::string("knowledge lookup failed: ") + e.what());
+    }
+}
+}
 
 std::string model_version = current_model_version(db);
 std::string rule_version = rule_pack_version();
@@ -495,7 +558,8 @@ ev["anomaly"] = anomaly_info;
 ev["feedback_note"] = feedback_note? nlohmann::ordered_json(*feedback_note)
 : nlohmann::ordered_json(nullptr);
 ev["knowledge"] = kb_hits;
-ev["rag_trace_id"] = nullptr;
+ev["rag_trace_id"] = kb_hits.empty() ? nlohmann::json(nullptr)
+                                     : nlohmann::json(kb_hits[0].value("rag_trace_id", ""));
 ev["sop"] = pick_sop(db, device.model_id, family);
 d.evidence = ev;
 return d;
@@ -695,6 +759,87 @@ for (const auto &it: items) {
 if (it.value("source_type", "")!= "AI_INFERENCE") return true;
 }
 return false;
+}
+
+nlohmann::json assemble_diagnosis_result(db::Db &db, const DiagnosisRow &diagnosis) {
+const nlohmann::ordered_json &ev = diagnosis.evidence;
+std::string device_name;
+{
+auto row = db.query_one("SELECT name FROM devices WHERE id = ?",
+{std::to_string(diagnosis.device_id)});
+if (row && (*row)[0]) device_name = *(*row)[0];
+}
+std::string severity = "warning";
+if (diagnosis.alarm_id) {
+auto alarm = load_alarm(db, *diagnosis.alarm_id);
+if (alarm) severity = alarm->severity;
+}
+for (char &c : severity) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+auto items = evidence_items_from_snapshot(ev, diagnosis.component_name.value_or(""));
+nlohmann::json kb_refs = nlohmann::json::array();
+if (ev.contains("knowledge") && ev["knowledge"].is_array()) {
+for (const auto &h : ev["knowledge"]) {
+int cid = h.contains("chunk_id") && h["chunk_id"].is_number()
+? h["chunk_id"].get<int>()
+: 0;
+kb_refs.push_back("chunk_" + std::to_string(cid));
+}
+}
+std::vector<std::string> steps;
+if (diagnosis.recommendation) {
+std::string rec = *diagnosis.recommendation;
+size_t start = 0;
+while (start <= rec.size()) {
+size_t nl = rec.find('\n', start);
+std::string part = rec.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+std::string t = sql::trim_ascii(part);
+if (!t.empty()) steps.push_back(t);
+if (nl == std::string::npos) break;
+start = nl + 1;
+}
+if (steps.empty()) steps.push_back(rec);
+}
+double confidence = diagnosis.confidence ? *diagnosis.confidence : 0.0;
+confidence = std::max(0.0, std::min(1.0, confidence));
+std::string diagnosed_at;
+if (diagnosis.created_at) {
+diagnosed_at = sql::iso_from_db(*diagnosis.created_at) + "+00:00";
+} else {
+diagnosed_at = sql::iso_plus00(util::now_utc());
+}
+nlohmann::json out;
+out["diagnosis_id"] = std::to_string(diagnosis.id);
+out["device_id"] = diagnosis.device_id;
+out["device_name"] = device_name;
+out["tag"] = diagnosis.component_name ? nlohmann::json(*diagnosis.component_name)
+: nlohmann::json("");
+out["diagnosed_at"] = diagnosed_at;
+out["anomaly_category"] = diagnosis.symptom ? nlohmann::json(*diagnosis.symptom)
+: nlohmann::json("unknown");
+out["severity"] = severity;
+out["probable_causes"] = diagnosis.diagnosis
+? nlohmann::json::array({*diagnosis.diagnosis})
+: nlohmann::json::array();
+out["evidences"] = items;
+out["rag_trace_id"] = ev.contains("rag_trace_id")
+? nlohmann::json(ev["rag_trace_id"])
+: nlohmann::json(nullptr);
+out["related_knowledge_refs"] = kb_refs;
+out["recommended_steps"] = steps;
+out["confidence"] = confidence;
+out["model_version"] = diagnosis.model_version ? nlohmann::json(*diagnosis.model_version)
+: nlohmann::json("unknown");
+out["confirm_status"] = diagnosis.confirm_status ? nlohmann::json(*diagnosis.confirm_status)
+: nlohmann::json("PENDING_REVIEW");
+out["confirmed_by"] = diagnosis.confirmed_by ? nlohmann::json(*diagnosis.confirmed_by)
+: nlohmann::json(nullptr);
+out["confirmed_cause"] = diagnosis.confirmed_cause ? nlohmann::json(*diagnosis.confirmed_cause)
+: nlohmann::json(nullptr);
+out["repair_verification_result"] =
+diagnosis.repair_verification_result
+? nlohmann::json(*diagnosis.repair_verification_result)
+: nlohmann::json(nullptr);
+return out;
 }
 
 } // namespace aims::diag

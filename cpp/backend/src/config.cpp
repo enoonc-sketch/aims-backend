@@ -178,6 +178,22 @@ Settings load_settings(const std::string &exe_dir) {
     s.auto_init_db = env_bool(file, "AUTO_INIT_DB", true);
     s.audit_enabled = env_bool(file, "AUDIT_ENABLED", true);
 
+    // AI / RAG (stage 3) — mirrors app/core/config.py Settings.
+    s.ai_provider = env_or(file, "AI_PROVIDER", "openai");
+    s.ai_api_key = env_or(file, "AI_API_KEY", "");
+    s.ai_api_base = env_or(file, "AI_API_BASE", "https://api.openai.com/v1");
+    s.ai_chat_model = env_or(file, "AI_CHAT_MODEL", "gpt-4o-mini");
+    s.ai_embedding_model = env_or(file, "AI_EMBEDDING_MODEL", "text-embedding-3-small");
+    s.ai_embedding_dim = env_int(file, "AI_EMBEDDING_DIM", 1536);
+    s.embedding_storage = env_or(file, "EMBEDDING_STORAGE", "auto");
+    s.ai_local_llm_enabled = env_bool(file, "AI_LOCAL_LLM_ENABLED", true);
+    s.ai_local_llm_threads = env_int(file, "AI_LOCAL_LLM_THREADS", 4);
+    s.ai_local_llm_ctx = env_int(file, "AI_LOCAL_LLM_CTX", 4096);
+    s.ai_local_llm_max_tokens = env_int(file, "AI_LOCAL_LLM_MAX_TOKENS", 512);
+    s.ai_local_llm_gpu_layers = env_int(file, "AI_LOCAL_LLM_GPU_LAYERS", 0);
+    s.ai_local_embedding_enabled = env_bool(file, "AI_LOCAL_EMBEDDING_ENABLED", true);
+    s.models_dir = env_or(file, "MODELS_DIR", "cores/models");
+
     // ---- Validation (mirrors Settings.validate_security, stage-1 subset) ----
     if (s.test_admin_default) {
         if (s.is_production()) {

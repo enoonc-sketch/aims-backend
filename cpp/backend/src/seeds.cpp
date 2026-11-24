@@ -119,6 +119,18 @@ std::string new_bootstrap_password(int length = 16) {
     return out;
 }
 
+std::filesystem::path config_dir_for_db(const std::string &db_path) {
+    std::filesystem::path p(db_path);
+    std::filesystem::path dir = p.parent_path();
+    // Installed layout (Python app/deploy/paths.py): the database lives in
+    // <data root>/Database/aims.db and first-login.txt lives in
+    // <data root>/Config/first-login.txt — NOT in Database/Config. The old
+    // code always used <db dir>/Config, which put the file in
+    // Database/Config where the installer shortcut never looks.
+    if (dir.filename().string() == "Database") dir = dir.parent_path();
+    return dir / "Config";
+}
+
 void write_first_login(const Settings &settings, const std::string &username,
                        const std::string &password) {
     std::string db_path = settings.sqlite_path();
@@ -127,7 +139,7 @@ void write_first_login(const Settings &settings, const std::string &username,
     std::string suffix = p.extension().string();
     if (suffix != ".db" && suffix != ".sqlite" && suffix != ".sqlite3") return;
     std::error_code ec;
-    std::filesystem::path config_dir = p.parent_path() / "Config";
+    std::filesystem::path config_dir = config_dir_for_db(db_path);
     std::filesystem::create_directories(config_dir, ec);
     std::filesystem::path file = config_dir / "first-login.txt";
     bool is_default = (password == settings.dev_admin_password);
@@ -135,10 +147,9 @@ void write_first_login(const Settings &settings, const std::string &username,
         "AIMS 首次登录凭据（安装时自动生成）\n"
         "====================================\n"
         "\n"
-        "登录入口：桌面快捷方式「AIMS」，或浏览器打开\n"
-        "    http://127.0.0.1:" +
-        std::to_string(settings.port) +
-        "/frontend.html\n"
+        // Stage 6: the C++ build has no browser frontend (no frontend.html
+        // served); the login window is inside the AIMS desktop app itself.
+        "登录入口：桌面快捷方式「AIMS」（桌面应用内登录窗口）\n"
         "\n"
         "用户名：" +
         username +
@@ -167,6 +178,15 @@ void write_first_login(const Settings &settings, const std::string &username,
 }
 
 }  // namespace
+
+std::string first_login_path(const Settings &settings) {
+    std::string db_path = settings.sqlite_path();
+    if (db_path.empty()) return "";
+    std::filesystem::path p(db_path);
+    std::string suffix = p.extension().string();
+    if (suffix != ".db" && suffix != ".sqlite" && suffix != ".sqlite3") return "";
+    return (config_dir_for_db(db_path) / "first-login.txt").string();
+}
 
 void seed_roles_permissions(db::Db &db) {
     for (const auto &r : kRoles) {
@@ -286,7 +306,8 @@ std::string bootstrap_admin(db::Db &db, const Settings &settings) {
     if (dev_admin) {
         log::warn("seeds", "First administrator '" + username +
                                "' created with a one-time random password "
-                               "(see first-login.txt next to the database).");
+                               "(see " +
+                               first_login_path(settings) + ").");
         write_first_login(settings, username, password);
         return password;
     }
