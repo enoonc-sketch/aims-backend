@@ -30,4 +30,11 @@ void ensure_test_admin(db::Db &db, const Settings &settings);
 // Full startup seeding: roles/permissions, legacy cleanup, bootstrap, test admin.
 void init_all(db::Db &db, const Settings &settings);
 
+// Where first-login.txt is written for these settings (see write_first_login
+// in seeds.cpp): <db dir>/Config, except when the database lives in a
+// `Database` subdir (installed layout) — then <data root>/Config, matching
+// the Python installer's Config/first-login.txt. "" when the database is not
+// a local SQLite file.
+std::string first_login_path(const Settings &settings);
+
 }  // namespace aims::seeds

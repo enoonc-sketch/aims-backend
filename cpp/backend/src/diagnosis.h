@@ -63,6 +63,10 @@ std::optional<DeviceInfo> load_device(db::Db &db, int64_t id);
 std::optional<AlarmInfo> load_alarm(db::Db &db, int64_t id);
 
 // --- symptom detection (symptom_detect.py) ---
+// Trained-model directory for the diagnosis anomaly cross-check
+// (anomaly.score in diagnosis_flow.build_draft). Empty = no model lookup,
+// exactly like Python when no .joblib exists. Set once from main().
+void set_anomaly_models_dir(const std::string &dir);
 // Returns (symptom_text or nullopt, info dict). Symptom keywords match the
 // rule pack: "noise unstable spike" / "drift high_reading high" /
 // "drift low_reading low".
@@ -110,9 +114,15 @@ struct Draft {
     nlohmann::ordered_json evidence = nlohmann::ordered_json::object();
 };
 
+// kb_hits override: when set (even to an empty array) the synchronous
+// knowledge lookup is skipped — Python's /ai/diagnose passes kb_hits=[]
+// and fills evidence["knowledge"] separately via studio_data.kb_search.
+// When nullopt the alarm-type-dependent search_hybrid lookup runs
+// (diagnosis_flow.kb_lookup, KB_LIMIT=3).
 Draft build_draft(db::Db &db, const DeviceInfo &device, const std::string &component_name,
                   const std::optional<std::string> &symptom,
-                  const std::optional<AlarmInfo> &alarm);
+                  const std::optional<AlarmInfo> &alarm,
+                  const std::optional<nlohmann::json> &kb_hits = std::nullopt);
 DiagnosisRow persist(db::Db &db, const Draft &draft, std::optional<int64_t> alarm_id,
                      const std::string &source, std::optional<int64_t> user_id);
 // Returns nullopt when the device is gone or the alarm has no component.
@@ -127,5 +137,9 @@ std::string work_order_brief(const std::optional<AlarmInfo> &alarm,
 std::vector<nlohmann::json> evidence_items_from_snapshot(
     const nlohmann::ordered_json &evidence, const std::string &component_name);
 bool has_grounding_evidence(const DiagnosisRow &diagnosis);
+
+// Assemble one stored diagnosis into the DiagnosisResultSchema contract
+// (diagnosis_flow.assemble_diagnosis_result).
+nlohmann::json assemble_diagnosis_result(db::Db &db, const DiagnosisRow &diagnosis);
 
 }  // namespace aims::diag

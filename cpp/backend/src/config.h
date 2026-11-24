@@ -47,6 +47,22 @@ struct Settings {
     bool auto_init_db = true;
     bool audit_enabled = true;
 
+    // AI / RAG (stage 3) — mirrors app/core/config.py Settings.
+    std::string ai_provider = "openai";
+    std::string ai_api_key;
+    std::string ai_api_base = "https://api.openai.com/v1";
+    std::string ai_chat_model = "gpt-4o-mini";
+    std::string ai_embedding_model = "text-embedding-3-small";
+    int ai_embedding_dim = 1536;
+    std::string embedding_storage = "auto";
+    bool ai_local_llm_enabled = true;
+    int ai_local_llm_threads = 4;
+    int ai_local_llm_ctx = 4096;
+    int ai_local_llm_max_tokens = 512;
+    int ai_local_llm_gpu_layers = 0;
+    bool ai_local_embedding_enabled = true;
+    std::string models_dir = "cores/models";
+
     // Derived (match Settings properties).
     bool is_production() const {
         return app_env == "prod" || app_env == "production";
