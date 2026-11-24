@@ -14,23 +14,17 @@ MANIFEST = ROOT / "cores" / "manifest.json"
 VENDOR = ROOT / "cores" / "vendor"
 INDEX = VENDOR / "index.json"
 
+sys.path.insert(0, str(ROOT))  # so `app.services.download_mirrors` imports
+from app.services import download_mirrors  # noqa: E402
+
 
 def _candidate_urls(core: dict) -> list[str]:
     """Primary url, then any manifest `mirrors` (e.g. ModelScope), then the
-    automatic huggingface.co -> hf-mirror.com fallback — same idea as the
-    runtime downloader in app/services/ai_cores.py, so a blocked/flaky host
-    at build time doesn't hard-fail the whole bundling step."""
-    url = core["url"]
-    out = [url, *core.get("mirrors", [])]
-    if "huggingface.co" in url:
-        out.append(url.replace("huggingface.co", "hf-mirror.com", 1))
-    seen: set[str] = set()
-    deduped = []
-    for u in out:
-        if u not in seen:
-            seen.add(u)
-            deduped.append(u)
-    return deduped
+    automatic host-based mirrors — the same shared policy as the runtime
+    downloader in app/services/ai_cores.py, so a blocked/flaky host at
+    build time doesn't hard-fail the whole bundling step."""
+    return download_mirrors.candidate_urls(
+        core["url"], core.get("mirrors", []))
 
 
 def _with_fallback(core: dict, fn, dest: Path, timeout: int, attempts: int = 2):
@@ -44,7 +38,8 @@ def _with_fallback(core: dict, fn, dest: Path, timeout: int, attempts: int = 2):
             try:
                 return fn(url, dest, timeout)
             except Exception as e:
-                errors.append(f"{url} (第{attempt}次) -> {e}")
+                errors.append(
+                    f"{download_mirrors.label_for(url)} {url} (第{attempt}次) -> {e}")
                 if attempt < attempts:
                     time.sleep(2 * attempt)
     raise RuntimeError("; ".join(errors))

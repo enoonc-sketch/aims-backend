@@ -15,7 +15,7 @@ from typing import Optional
 logger = logging.getLogger("aims.ai")
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -35,6 +35,7 @@ from app.schemas.ai import (
     CorePackOut,
     DiagnosisRequest,
     DiagnosisResult,
+    DownloadMirrorsUpdate,
     HealthScoreResult,
     ModelRecommendResponse,
     PredictionPoint,
@@ -520,6 +521,74 @@ def download_all_cores(db: Session = Depends(get_db), user: User = Depends(get_c
         except Exception as e:
             results.append({"id": entry["id"], "name": entry.get("name"), "in_db": False, "error": str(e)})
     return results
+
+
+@router.get("/download-mirrors")
+def get_download_mirrors(user: User = Depends(get_current_user)):
+    """Current download-mirror policy: mode, mirror bases and the host
+    rules in effect. Powers the mirror selector on the Model Download page."""
+    from app.services import download_mirrors
+
+    return download_mirrors.describe()
+
+
+@router.put("/download-mirrors", dependencies=[Depends(require_permission("ai.admin"))])
+def update_download_mirrors(
+    payload: DownloadMirrorsUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Change the download-mirror policy (mode / ghproxy base / HF mirror
+    base). Values are validated against the settings registry, persisted
+    in system_settings and take effect on the next download — no restart.
+    Environment-variable overrides (AIMS_DOWNLOAD_*) still win over the
+    stored setting when set."""
+    from app.models.system import SystemSetting
+    from app.services import download_mirrors, settings_registry as reg
+    from app.services.audit import record_audit
+
+    updates: dict[str, str] = {}
+    if payload.mode is not None:
+        updates[download_mirrors.SETTING_MODE] = payload.mode
+    if payload.ghproxy_base is not None:
+        updates[download_mirrors.SETTING_GHPROXY] = payload.ghproxy_base
+    if payload.hf_mirror_base is not None:
+        updates[download_mirrors.SETTING_HF_MIRROR] = payload.hf_mirror_base
+    if not updates:
+        return download_mirrors.describe()
+
+    for key, value in updates.items():
+        try:
+            normalized = reg.validate(key, value)
+        except reg.SettingError as e:
+            raise HTTPException(status_code=422, detail=f"设置值不合法：{e.msg}")
+        row = db.scalar(select(SystemSetting).where(SystemSetting.key == key))
+        if row is None:
+            row = SystemSetting(key=key, value=normalized)
+            db.add(row)
+        else:
+            row.value = normalized
+    record_audit(db, user_id=user.id, action="SETTING_UPSERT", entity="system_settings",
+                 entity_id="download-mirrors",
+                 detail={"keys": sorted(updates)},
+                 ip_address=request.client.host if request.client else None)
+    db.commit()
+    reg.invalidate()
+    # Return the policy that will actually govern the next download: the
+    # just-written values overlaid on the current effective config (env
+    # overrides still win where set). Re-reading from the DB here would be
+    # equivalent in production, but this avoids a redundant round-trip.
+    import os as _os
+
+    cfg = download_mirrors.get_config()
+    if payload.mode is not None and download_mirrors.ENV_MODE not in _os.environ:
+        cfg.mode = download_mirrors.normalize_mode(payload.mode)
+    if payload.ghproxy_base is not None and download_mirrors.ENV_GHPROXY not in _os.environ:
+        cfg.ghproxy_base = payload.ghproxy_base.rstrip("/")
+    if payload.hf_mirror_base is not None and download_mirrors.ENV_HF_MIRROR not in _os.environ:
+        cfg.hf_mirror_base = payload.hf_mirror_base.rstrip("/")
+    return download_mirrors.describe(cfg)
 
 
 @router.get("/engine")

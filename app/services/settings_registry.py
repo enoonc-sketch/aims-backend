@@ -42,6 +42,7 @@ class SettingDef:
     help: str = ""
     consumer: str = ""
     restart_required: bool = False
+    choices: Optional[tuple] = None  # str 型可选值白名单（如下载镜像模式）；None 表示不限
 
     def parse(self, stored: Any) -> Any:
         """把存着的字符串（或导入文件里的 JSON 值）解析成类型化值并校验范围。"""
@@ -67,6 +68,8 @@ class SettingDef:
                     raise ValueError("not a boolean")
             else:  # str
                 value = str(stored)
+                if self.choices is not None and value not in self.choices:
+                    raise SettingError(f"{self.key} 只能是以下之一：{' / '.join(self.choices)}（收到 {value!r}）")
         except (TypeError, ValueError):
             raise SettingError(f"{self.key} 不是合法的 {self.type} 值：{stored!r}") from None
         if self.type in ("int", "float"):
@@ -97,6 +100,7 @@ GROUPS: dict[str, tuple[str, str]] = {
     "retention": ("数据保留", "Data retention"),
     "ingest": ("数据采集", "Data ingest"),
     "ui": ("界面", "User interface"),
+    "download": ("下载镜像", "Download mirrors"),
 }
 
 
@@ -148,6 +152,28 @@ REGISTRY: dict[str, SettingDef] = {
             type="str", default="",
             help="前端调用后端的地址；留空表示与页面同源。",
             consumer="frontend",
+        ),
+        SettingDef(
+            key="download.mirror_mode", group="download",
+            label="下载镜像模式", label_en="Download mirror mode",
+            type="str", default="mirror_first",
+            choices=("auto", "mirror_first", "primary_only"),
+            help="模型/核心包/引擎下载时先试谁：mirror_first（镜像优先，国内推荐）、auto（官方源优先，失败切镜像）、primary_only（仅官方源）。改完立即生效，下次下载起用。",
+            consumer="app.services.download_mirrors",
+        ),
+        SettingDef(
+            key="download.ghproxy_base", group="download",
+            label="GitHub 镜像代理地址", label_en="GitHub mirror proxy base",
+            type="str", default="https://ghproxy.cn",
+            help="GitHub 发布/文件下载走的代理前缀（格式：{代理}/{原始地址}，如 https://ghproxy.cn/https://github.com/…）。默认值 https://ghproxy.cn。",
+            consumer="app.services.download_mirrors",
+        ),
+        SettingDef(
+            key="download.hf_mirror_base", group="download",
+            label="HuggingFace 镜像地址", label_en="HuggingFace mirror base",
+            type="str", default="https://hf-mirror.com",
+            help="HuggingFace 模型下载的镜像站（与官方同站同路径）。默认值 https://hf-mirror.com。",
+            consumer="app.services.download_mirrors",
         ),
     ]
 }

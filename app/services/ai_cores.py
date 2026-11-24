@@ -215,37 +215,49 @@ def get_manifest_entry(core_id: str) -> Optional[dict[str, Any]]:
     return None
 
 
-def _candidate_urls(url: str) -> list[str]:
-    """Return [url, mirror_url] for Hugging Face links.
+def _candidate_urls(url: str, config=None) -> list[str]:
+    """All URLs worth trying for one (small-file) download, in try order —
+    now delegated to the shared mirror policy in
+    ``app.services.download_mirrors`` (HF -> hf-mirror, GitHub -> ghproxy,
+    jsdelivr <-> unpkg, SheetJS CDN -> npm mirrors), ordered by the
+    configured mirror mode. Kept as a module-level function so tests can
+    still monkeypatch it to inject localhost fixtures."""
+    from app.services import download_mirrors
 
-    huggingface.co is unreachable (or very slow/flaky) without a proxy from
-    inside mainland China, which is where this app's downloads most often
-    fail in practice. hf-mirror.com mirrors the exact same repo/file layout,
-    so swapping the host is a drop-in fallback — and it works fine outside
-    China too, so trying it costs nothing when huggingface.co already works.
-    """
-    if "huggingface.co" in url:
-        mirror = url.replace("huggingface.co", "hf-mirror.com", 1)
-        return [url, mirror]
-    return [url]
+    return download_mirrors.candidate_urls(url, config=config)
 
 
-def _binary_candidate_urls(entry: dict[str, Any]) -> list[str]:
+def _binary_candidate_urls(entry: dict[str, Any], config=None) -> list[str]:
     """All URLs worth trying for a binary (model weight) download, in order:
-    the manifest's own `url`, then any explicit `mirrors` list on the entry
-    (e.g. a ModelScope copy — much faster/more reliable than any huggingface.co
-    host from inside mainland China), then the automatic hf-mirror.com
-    substitution as a last resort. Deduplicated, order preserved."""
-    base = _candidate_urls(entry["url"])  # [url] or [url, hf-mirror substitute]
-    primary, *hf_fallback = base
-    out: list[str] = [primary, *entry.get("mirrors", []), *hf_fallback]
+    the manifest's own `url`, any explicit `mirrors` list on the entry
+    (e.g. a ModelScope copy), and the automatic host-based mirrors — with
+    the relative order decided by the configured mirror mode
+    (mirror_first: mirrors before primary; auto: primary first)."""
+    from app.services import download_mirrors
+
+    cfg = config or download_mirrors.get_config()
+    primary = entry["url"]
+    manifest = list(entry.get("mirrors", []))
+    auto = [u for u in _candidate_urls(primary, cfg) if u != primary]
+    if cfg.mode == download_mirrors.MODE_PRIMARY_ONLY:
+        ordered = [primary]
+    elif cfg.mode == download_mirrors.MODE_MIRROR_FIRST:
+        ordered = [*manifest, *auto, primary]
+    else:  # auto
+        ordered = [primary, *manifest, *auto]
     seen: set[str] = set()
     deduped: list[str] = []
-    for u in out:
+    for u in ordered:
         if u not in seen:
             seen.add(u)
             deduped.append(u)
     return deduped
+
+
+def _candidate_labels(urls: list[str]) -> dict[str, str]:
+    from app.services import download_mirrors
+
+    return {u: download_mirrors.label_for(u) for u in urls}
 
 
 # Network errors worth retrying against the *same* URL a couple of times
@@ -357,23 +369,30 @@ def _stream_one_attempt(url: str, tmp: Path, entry: dict[str, Any], progress_eve
 
 def _download_binary_to_disk(
     entry: dict[str, Any], dest: Path, progress_every: int = 50_000_000, attempts_per_url: int = 2,
-) -> tuple[int, str]:
+    config=None,
+) -> tuple[int, str, str]:
     """Stream a large model file (GGUF etc.) straight to disk in chunks — never holds
-    the whole thing in memory — and returns (size_bytes, sha256_hex).
+    the whole thing in memory — and returns (size_bytes, sha256_hex, used_url).
 
-    Tries every URL from _binary_candidate_urls() in order (primary host, any
-    manifest-declared mirrors such as ModelScope, then the automatic
-    hf-mirror.com substitution) so a single blocked/slow host doesn't fail the
-    whole download. Within one URL, transient errors (timeouts, connection
-    resets, 5xx) are retried a few times with backoff instead of immediately
-    giving up — and each retry resumes from the partial file on disk via HTTP
-    Range rather than re-downloading bytes already received, so a flaky
-    connection doesn't force a multi-GB restart."""
+    Tries every URL from _binary_candidate_urls() in order (mirror mode decides
+    whether mirrors or the primary host go first) so a single blocked/slow host
+    doesn't fail the whole download. Within one URL, transient errors (timeouts,
+    connection resets, 5xx) are retried a few times with backoff instead of
+    immediately giving up — and each retry resumes from the partial file on disk
+    via HTTP Range rather than re-downloading bytes already received, so a flaky
+    connection doesn't force a multi-GB restart. The returned `used_url` is
+    the source that actually delivered the file (persisted on the DB row and
+    shown in the UI); when every candidate fails the raised error lists each
+    tried source with its own failure reason — a failed download never
+    pretends it came from somewhere else."""
     import time
+
+    from app.services import download_mirrors
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
-    candidates = _binary_candidate_urls(entry)
+    candidates = _binary_candidate_urls(entry, config)
+    labels = _candidate_labels(candidates)
 
     errors: list[str] = []
     for url in candidates:
@@ -381,9 +400,9 @@ def _download_binary_to_disk(
             try:
                 total, sha_hex = _stream_one_attempt(url, tmp, entry, progress_every)
                 tmp.replace(dest)
-                return total, sha_hex
+                return total, sha_hex, url
             except Exception as e:
-                errors.append(f"{url} (第{attempt}次) → {_describe_download_error(e)}")
+                errors.append(f"{labels.get(url, url)} {url} (第{attempt}次) → {_describe_download_error(e)}")
                 logger.warning("Download attempt %d/%d failed for %s from %s: %s",
                                 attempt, attempts_per_url, entry.get("id"), url, e)
                 if attempt < attempts_per_url and _is_retryable(e):
@@ -394,10 +413,10 @@ def _download_binary_to_disk(
     raise RuntimeError("；".join(errors))
 
 
-def _fetch_core_bytes(entry: dict[str, Any]) -> bytes:
+def _fetch_core_bytes(entry: dict[str, Any], config=None) -> tuple[bytes, str]:
     """Resolve a manifest entry's content, either from the bundled local JSON pack
-    or by downloading it from its CDN url (with the same huggingface.co →
-    hf-mirror.com fallback as the binary path, for any HF-hosted small files)."""
+    or by downloading it from its CDN url (with the shared mirror fallback for
+    any HF/GitHub/CDN-hosted small files). Returns (content, used_url)."""
     url = entry["url"]
     if url.startswith("local://"):
         rel = url.replace("local://", "", 1)
@@ -410,17 +429,19 @@ def _fetch_core_bytes(entry: dict[str, Any]) -> bytes:
             found = find_core_file(rel_path.name)
         if found is None:
             raise FileNotFoundError(f"local core missing: {rel}")
-        return found.read_bytes()
+        return found.read_bytes(), url
 
     errors: list[str] = []
-    for candidate_url in _candidate_urls(url):
+    for candidate_url in _candidate_urls(url, config):
         try:
             with _http_client() as client:
                 resp = client.get(candidate_url)
                 resp.raise_for_status()
-                return resp.content
+                return resp.content, candidate_url
         except Exception as e:
-            errors.append(f"{candidate_url} → {_describe_download_error(e)}")
+            from app.services import download_mirrors
+
+            errors.append(f"{download_mirrors.label_for(candidate_url)} {candidate_url} → {_describe_download_error(e)}")
             logger.warning("Fetch failed for %s from %s: %s", entry.get("id"), candidate_url, e)
             continue
     raise RuntimeError("；".join(errors))
@@ -435,11 +456,12 @@ def _entry_kind(entry: dict[str, Any]) -> str:
 def list_core_packs_from_db(db) -> list[dict[str, Any]]:
     """Manifest entries merged with whatever has already been downloaded into the DB."""
     from app.models.ai import AICorePack
-    from app.services import model_registry
+    from app.services import download_mirrors, model_registry
 
     rows = {row.core_id: row for row in db.query(AICorePack).all()}
     active_llm = model_registry.get_active("llm")
     active_embedding = model_registry.get_active("embedding")
+    cfg = download_mirrors.get_config()
 
     out: list[dict[str, Any]] = []
     for entry in load_manifest():
@@ -449,6 +471,9 @@ def list_core_packs_from_db(db) -> list[dict[str, Any]]:
         present = bool(row is not None and (
             row.storage != "disk" or (bool(row.file_path) and Path(row.file_path).is_file())
         ))
+        cands = download_mirrors.candidates(
+            entry.get("url", ""), entry.get("mirrors", []), cfg
+        )
         out.append(
             {
                 "id": cid,
@@ -465,6 +490,12 @@ def list_core_packs_from_db(db) -> list[dict[str, Any]]:
                 "params": entry.get("params"),
                 "quant": entry.get("quant"),
                 "active": (kind == "llm" and cid == active_llm) or (kind == "embedding" and cid == active_embedding),
+                # Which source actually delivered the file last time (None =
+                # never downloaded), and which sources would be tried next.
+                "download_source": row.source_url if row and present else None,
+                "download_sources": [
+                    {"url": c.url, "label": c.label, "kind": c.kind} for c in cands
+                ],
             }
         )
     return out
@@ -500,13 +531,17 @@ def download_core_to_db(db, core_id: str) -> dict[str, Any]:
     row.homepage = entry.get("homepage")
     row.filename = filename
     row.purpose = entry.get("purpose")
+    # The manifest URL is the *primary* source; the URL that actually
+    # delivered the bytes is written below, once the download succeeds.
     row.source_url = entry.get("url")
+    used_url = entry.get("url")
 
     if is_binary:
         from app.core.config import settings
 
         dest = settings.models_dir_path / filename
-        size, sha = _download_binary_to_disk(entry, dest)
+        size, sha, used_url = _download_binary_to_disk(entry, dest)
+        row.source_url = used_url
         row.storage = "disk"
         row.file_path = str(dest)
         row.sha256 = sha
@@ -514,7 +549,8 @@ def download_core_to_db(db, core_id: str) -> dict[str, Any]:
         row.content_text = None
         row.size_bytes = size
     else:
-        raw = _fetch_core_bytes(entry)
+        raw, used_url = _fetch_core_bytes(entry)
+        row.source_url = used_url
         content_json = None
         content_text = None
         if filename.endswith(".json"):
@@ -547,6 +583,10 @@ def download_core_to_db(db, core_id: str) -> dict[str, Any]:
     db.commit()
     db.refresh(row)
 
+    from app.services import download_mirrors
+
+    cfg = download_mirrors.get_config()
+    cands = download_mirrors.candidates(entry.get("url", ""), entry.get("mirrors", []), cfg)
     return {
         "id": core_id,
         "name": row.name,
@@ -561,6 +601,10 @@ def download_core_to_db(db, core_id: str) -> dict[str, Any]:
         "engine": entry.get("engine"),
         "params": entry.get("params"),
         "quant": entry.get("quant"),
+        "download_source": used_url,
+        "download_sources": [
+            {"url": c.url, "label": c.label, "kind": c.kind} for c in cands
+        ],
     }
 
 

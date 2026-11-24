@@ -5,6 +5,7 @@ import { useAuthStore } from '@/app/state/auth.store';
 import {
   fmtBytes,
   type CorePackOut,
+  type DownloadMirrorsOut,
   type ModelRecommendResponse,
   type NativeEngineOut,
 } from './types';
@@ -38,6 +39,43 @@ const engines = ref<NativeEngineOut[]>([]);
 const engineStatus = ref('');
 const engineBusy = ref<Set<string>>(new Set());
 const engineLogs = ref<Record<string, string>>({});
+
+// 下载镜像策略（后端 GET/PUT /ai/download-mirrors）：默认镜像优先，
+// 国内下载更快；改完立即生效，下次下载起用。
+const mirrors = ref<DownloadMirrorsOut | null>(null);
+const mirrorStatus = ref('');
+
+function sourceHost(url: string | null | undefined): string {
+  if (!url) return '';
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+function mirrorLabels(c: CorePackOut): string {
+  const labels = (c.download_sources ?? []).map((s) => s.label);
+  return [...new Set(labels)].join('、');
+}
+
+async function loadMirrors(): Promise<void> {
+  try {
+    mirrors.value = (await http.get('/ai/download-mirrors', { timeout: 15000 })) as DownloadMirrorsOut;
+  } catch {
+    mirrors.value = null;
+  }
+}
+
+async function saveMirrorMode(mode: string): Promise<void> {
+  mirrorStatus.value = '正在保存镜像设置...';
+  try {
+    mirrors.value = (await http.put('/ai/download-mirrors', { mode }, { timeout: 15000 })) as DownloadMirrorsOut;
+    mirrorStatus.value = `已切换为「${mirrors.value.modes.find((m) => m.id === mirrors.value?.mode)?.label ?? mode}」，下次下载起生效。`;
+  } catch (e) {
+    mirrorStatus.value = `保存失败：${e instanceof Error ? e.message : e}`;
+  }
+}
 
 const KIND_LABELS: Record<string, string> = {
   ai: 'AI Core (rule/config)',
@@ -125,7 +163,7 @@ async function downloadCore(c: CorePackOut): Promise<void> {
     const row = (await http.post(`/ai/cores/${encodeURIComponent(c.id)}/download`, undefined, {
       timeout: isModel(c) ? 1800000 : 15000,
     })) as CorePackOut;
-    statusText.value = `Saved: ${row.filename} (${fmtBytes(row.size_bytes)}) at ${row.downloaded_at ? new Date(row.downloaded_at).toLocaleString() : ''}`;
+    statusText.value = `Saved: ${row.filename} (${fmtBytes(row.size_bytes)}) at ${row.downloaded_at ? new Date(row.downloaded_at).toLocaleString() : ''}${row.download_source ? ` · 下载源：${sourceHost(row.download_source)}` : ''}`;
     await loadCores();
   } catch (e) {
     statusText.value = `Download failed: ${e instanceof Error ? e.message : e}`;
@@ -218,7 +256,7 @@ async function uninstallEngine(e: NativeEngineOut): Promise<void> {
 }
 
 onMounted(async () => {
-  await Promise.all([loadCores(), loadReco(), loadEngines()]);
+  await Promise.all([loadCores(), loadReco(), loadEngines(), loadMirrors()]);
 });
 </script>
 
@@ -235,6 +273,28 @@ onMounted(async () => {
     <p class="muted">
       诊断 / 预测 / 健康 / 模型状态使用的开源离线核心包。可下载后本地使用或用于离线 EXE 打包。数据分析图表库（Chart.js / xlsx）一并列出。
     </p>
+
+    <!-- 下载镜像设置：国内直连官方源经常很慢或打不开，默认走镜像优先 -->
+    <div v-if="mirrors" class="reco-box">
+      <div class="page-head">
+        <strong style="font-size: 14px; color: #0958a8">🌐 下载镜像</strong>
+        <span class="muted" style="font-size: 12px">HF 镜像 {{ sourceHost(mirrors.hf_mirror_base) }} · GitHub 代理 {{ sourceHost(mirrors.ghproxy_base) }}</span>
+      </div>
+      <div class="toolbar" style="margin-top: 8px">
+        <label v-for="m in mirrors.modes" :key="m.id" class="check-label">
+          <input
+            type="radio"
+            :value="m.id"
+            :checked="mirrors.mode === m.id"
+            @change="saveMirrorMode(m.id)"
+          /> {{ m.label }}
+        </label>
+      </div>
+      <p v-if="mirrorStatus" class="muted" style="font-size: 12px; margin: 4px 0 0">{{ mirrorStatus }}</p>
+      <p class="muted" style="font-size: 12px; margin: 4px 0 0">
+        失败时自动换下一个源重试；全部源都失败会列出每个源的失败原因，不会静默报成功。镜像地址也可在「系统设置 → 高级设置 → 下载镜像」里改。
+      </p>
+    </div>
 
     <!-- 按本机硬件的实时推荐 -->
     <div v-if="reco" class="reco-box">
@@ -290,6 +350,8 @@ onMounted(async () => {
         <div v-if="isModel(c)" class="model-spec">{{ [c.params, c.quant, c.engine].filter(Boolean).join(' · ') }}</div>
         <p class="model-purpose">{{ c.purpose ?? '' }}</p>
         <div class="muted" style="font-size: 11px">{{ coreMeta(c) }}</div>
+        <div v-if="c.in_db && c.download_source" class="muted" style="font-size: 11px">下载源：{{ sourceHost(c.download_source) }}</div>
+        <div v-else-if="mirrorLabels(c)" class="muted" style="font-size: 11px">可走：{{ mirrorLabels(c) }}</div>
         <div class="model-actions">
           <button
             v-permission="'ai.admin'"
@@ -342,6 +404,7 @@ onMounted(async () => {
           <div class="muted" style="font-size: 12px">
             {{ e.requires }}<template v-if="e.download_size_hint"> · 约下载 {{ fmtBytes(e.download_size_hint) }}</template>
           </div>
+          <div v-if="e.installed && e.download_source" class="muted" style="font-size: 11px">下载源：{{ sourceHost(e.download_source) }}</div>
           <template v-if="isSuperuser">
             <button
               v-if="!e.installed"

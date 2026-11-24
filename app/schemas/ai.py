@@ -109,6 +109,16 @@ class CorePackOut(BaseModel):
     params: Optional[str] = None
     quant: Optional[str] = None
     active: bool = False
+    download_source: Optional[str] = None  # URL that actually delivered the file last time
+    download_sources: Optional[list[dict]] = None  # candidate sources [{url, label, kind}]
+
+
+class DownloadMirrorsUpdate(BaseModel):
+    """Mirror policy update — all fields optional; only given fields change."""
+
+    mode: Optional[str] = None  # auto | mirror_first | primary_only
+    ghproxy_base: Optional[str] = None
+    hf_mirror_base: Optional[str] = None
 
 
 class CorePackContent(BaseModel):
@@ -219,6 +229,7 @@ class NativeEngineOut(BaseModel):
     verify_ok: Optional[bool] = None
     verify_error: Optional[str] = None
     version: Optional[str] = None
+    download_source: Optional[str] = None  # URL that actually delivered the engine zip
 
 
 class CoreDeleteResult(BaseModel):

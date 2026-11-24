@@ -192,6 +192,7 @@ def list_engines(models_root: Path | None = None) -> list[dict[str, Any]]:
             "server_path": str(_server_exe(engine_dir)) if installed else None,
             "verify_ok": rec.get("verify_ok"),
             "verify_error": rec.get("verify_error"),
+            "download_source": rec.get("download_source"),
             "download_size_hint": entry["download_size_hint"],
         })
     return out
@@ -231,14 +232,22 @@ def _http_client():
         return httpx.Client(trust_env=False, **kwargs)
 
 
-def _check_download_url(url: str) -> None:
+def _check_download_url(url: str, config=None) -> None:
     """Only GitHub release hosts (or localhost in tests, via an explicit
-    asset dict — see install_engine's `release` override). Anything else is
-    refused rather than fetched."""
+    asset dict — see install_engine's `release` override), plus the
+    configured ghproxy host when the asset URL goes through the mirror.
+    Anything else is refused rather than fetched."""
     from urllib.parse import urlparse
 
+    from app.services import download_mirrors
+
+    cfg = config or download_mirrors.get_config()
+    allowed = set(GITHUB_HOST_ALLOWLIST) | {"127.0.0.1", "localhost", "::1"}
+    ghproxy_host = urlparse(cfg.ghproxy_base).hostname
+    if ghproxy_host:
+        allowed.add(ghproxy_host)
     host = urlparse(url).hostname or ""
-    if host in GITHUB_HOST_ALLOWLIST or host in ("127.0.0.1", "localhost", "::1"):
+    if host in allowed:
         return
     raise EngineInstallError(f"拒绝从非 GitHub 官方地址下载引擎：{host}")
 
@@ -284,25 +293,13 @@ def resolve_release(asset_pattern: str, companion_pattern: Optional[str] = None,
         "在 llama.cpp 最新发布里没找到对应的 Windows 引擎包（可能上游改了包名），请稍后重试")
 
 
-def _download_asset(asset: dict[str, Any], dest: Path) -> tuple[int, str]:
-    """Stream one release asset to `dest` (resuming a ``.part`` file via
-    Range), verifying the GitHub-published sha256 digest. Returns
-    ``(size_bytes, sha256_hex)``. Raises EngineInstallError on any failure —
-    the caller decides nothing here, so a half-download never looks installed.
-    """
+def _stream_asset_once(url: str, dest: Path, expected_sha: Optional[str],
+                       expected_size: Optional[int], asset_name: str) -> tuple[int, str]:
+    """One streaming attempt of a release asset from a single URL (resuming
+    a ``.part`` file via Range), verifying the GitHub-published sha256
+    digest. Returns ``(size_bytes, sha256_hex)``. Raises EngineInstallError
+    on any failure — the caller decides whether to try the next mirror."""
     import httpx
-
-    url = str(asset.get("browser_download_url") or "")
-    if not url:
-        raise EngineInstallError(f"引擎包 {asset.get('name')} 没有可下载地址")
-    _check_download_url(url)
-    expected_sha = None
-    digest = str(asset.get("digest") or "")
-    if digest.startswith("sha256:"):
-        expected_sha = digest[len("sha256:"):].lower()
-    expected_size = asset.get("size")
-    if isinstance(expected_size, int) and expected_size > MAX_ZIP_BYTES:
-        raise EngineInstallError(f"引擎包过大（{expected_size / 1e6:.0f} MB），拒绝下载")
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
@@ -313,11 +310,11 @@ def _download_asset(asset: dict[str, Any], dest: Path) -> tuple[int, str]:
             with client.stream("GET", url, headers=headers) as resp:
                 if resume_from and resp.status_code == 416:
                     tmp.unlink(missing_ok=True)
-                    return _download_asset(asset, dest)
+                    return _stream_asset_once(url, dest, expected_sha, expected_size, asset_name)
                 resp.raise_for_status()
                 if resume_from and resp.status_code != 206:
                     logger.info("server ignored Range for %s — restarting from scratch",
-                                asset.get("name"))
+                                asset_name)
                     tmp.unlink(missing_ok=True)
                     resume_from = 0
                 length = resp.headers.get("content-length")
@@ -355,6 +352,45 @@ def _download_asset(asset: dict[str, Any], dest: Path) -> tuple[int, str]:
         raise EngineInstallError(f"引擎包大小不符（应为 {expected_size} 字节，实际 {total} 字节）")
     tmp.replace(dest)
     return total, sha.hexdigest()
+
+
+def _download_asset(asset: dict[str, Any], dest: Path, config=None) -> tuple[int, str, str]:
+    """Stream one release asset to `dest`, verifying the GitHub-published
+    sha256 digest. Returns ``(size_bytes, sha256_hex, used_url)``.
+
+    Tries the primary GitHub URL and then the configured ghproxy mirror
+    (order decided by the mirror mode, default mirror-first), so a blocked
+    github.com doesn't fail a ~700 MB engine install. A half-download never
+    looks installed: any failure raises, and the combined error names each
+    tried source."""
+    from app.services import download_mirrors
+
+    url = str(asset.get("browser_download_url") or "")
+    if not url:
+        raise EngineInstallError(f"引擎包 {asset.get('name')} 没有可下载地址")
+    expected_sha = None
+    digest = str(asset.get("digest") or "")
+    if digest.startswith("sha256:"):
+        expected_sha = digest[len("sha256:"):].lower()
+    expected_size = asset.get("size")
+    if isinstance(expected_size, int) and expected_size > MAX_ZIP_BYTES:
+        raise EngineInstallError(f"引擎包过大（{expected_size / 1e6:.0f} MB），拒绝下载")
+
+    cfg = config or download_mirrors.get_config()
+    cands = download_mirrors.candidates(url, config=cfg)
+    errors: list[str] = []
+    for cand in cands:
+        try:
+            _check_download_url(cand.url, cfg)
+            size, sha = _stream_asset_once(
+                cand.url, dest, expected_sha, expected_size, str(asset.get("name")))
+            return size, sha, cand.url
+        except EngineInstallError as e:
+            errors.append(f"{cand.label} {cand.url} → {e}")
+            logger.warning("Engine asset download failed from %s: %s", cand.url, e)
+            continue
+    raise EngineInstallError(
+        f"引擎包 {asset.get('name')} 全部下载源都失败了：{'；'.join(errors)}")
 
 
 def _safe_extract_zip(zip_path: Path, target_tmp: Path) -> None:
@@ -438,11 +474,12 @@ def install_engine(engine_id: str, *, models_root: Path | None = None,
 
     try:
         main_zip = downloads_dir / str(asset["name"])
-        _download_asset(asset, main_zip)
+        _, _, main_source = _download_asset(asset, main_zip)
         _safe_extract_zip(main_zip, tmp_dir)
+        companion_source = None
         if companion is not None:
             companion_zip = downloads_dir / str(companion["name"])
-            _download_asset(companion, companion_zip)
+            _, _, companion_source = _download_asset(companion, companion_zip)
             _safe_extract_zip(companion_zip, tmp_dir)
         server_exe = _server_exe(tmp_dir)
         if not server_exe.is_file():
@@ -469,6 +506,10 @@ def install_engine(engine_id: str, *, models_root: Path | None = None,
         "verify_ok": verify_ok,
         "verify_error": None if verify_ok else verify_info,
         "version": verify_info if verify_ok else None,
+        # Which source actually delivered the engine zip (primary GitHub or
+        # the ghproxy mirror) — shown on the Model Download page.
+        "download_source": main_source,
+        "companion_download_source": companion_source,
     }
     _write_state(state, models_root)
     logger.info("engine installed: %s %s (verify_ok=%s)", engine_id, rel_tag, verify_ok)

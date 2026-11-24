@@ -218,6 +218,21 @@ export interface CorePackOut {
   params?: string | null;
   quant?: string | null;
   active: boolean;
+  download_source?: string | null;
+  download_sources?: Array<{ url: string; label: string; kind: string }> | null;
+}
+
+export interface DownloadMirrorMode {
+  id: string;
+  label: string;
+}
+
+export interface DownloadMirrorsOut {
+  mode: string;
+  modes: DownloadMirrorMode[];
+  hf_mirror_base: string;
+  ghproxy_base: string;
+  rules: Array<{ host: string; mirror: string; label: string }>;
 }
 
 export interface PyPackageOut {
@@ -251,6 +266,7 @@ export interface NativeEngineOut {
   verify_ok?: boolean | null;
   verify_error?: string | null;
   version?: string | null;
+  download_source?: string | null;
 }
 
 export interface ModelRecommendationItem {

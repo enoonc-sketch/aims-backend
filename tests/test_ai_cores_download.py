@@ -7,16 +7,29 @@ import pytest
 from app.services import ai_cores
 
 
-def test_candidate_urls_adds_hf_mirror_fallback():
+def test_candidate_urls_adds_hf_mirror_fallback(monkeypatch):
+    monkeypatch.setenv("AIMS_DOWNLOAD_MIRROR_MODE", "auto")
     url = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/model.gguf"
     candidates = ai_cores._candidate_urls(url)
     assert candidates[0] == url
     assert candidates[1] == "https://hf-mirror.com/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/model.gguf"
 
 
-def test_candidate_urls_leaves_non_hf_urls_alone():
+def test_candidate_urls_mirror_first_by_default(monkeypatch):
+    monkeypatch.delenv("AIMS_DOWNLOAD_MIRROR_MODE", raising=False)
+    url = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/model.gguf"
+    candidates = ai_cores._candidate_urls(url)
+    assert candidates[0] == "https://hf-mirror.com/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/model.gguf"
+    assert candidates[1] == url
+
+
+def test_candidate_urls_gives_jsdelivr_an_unpkg_mirror():
     url = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"
-    assert ai_cores._candidate_urls(url) == [url]
+    # Default mode is mirror_first, so the unpkg mirror is tried before the primary.
+    assert ai_cores._candidate_urls(url) == [
+        "https://unpkg.com/chart.js@4.4.1/dist/chart.umd.min.js",
+        url,
+    ]
 
 
 def _start_file_server(content: bytes):
@@ -45,7 +58,7 @@ def test_download_binary_to_disk_streams_and_hashes_correctly(tmp_path):
     try:
         entry = {"id": "test-model", "url": url}
         dest = tmp_path / "model.gguf"
-        size, sha = ai_cores._download_binary_to_disk(entry, dest)
+        size, sha, used_url = ai_cores._download_binary_to_disk(entry, dest)
         assert size == len(content)
         assert sha == hashlib.sha256(content).hexdigest()
         assert dest.read_bytes() == content
@@ -59,11 +72,11 @@ def test_download_binary_to_disk_falls_back_to_second_candidate(tmp_path, monkey
     good_url, server = _start_file_server(content)
     bad_url = "http://127.0.0.1:1/nope.gguf"  # nothing listens here -> connection refused
 
-    monkeypatch.setattr(ai_cores, "_candidate_urls", lambda url: [bad_url, good_url])
+    monkeypatch.setattr(ai_cores, "_candidate_urls", lambda url, config=None: [bad_url, good_url])
     try:
         entry = {"id": "test-model", "url": "https://huggingface.co/whatever/model.gguf"}
         dest = tmp_path / "model2.gguf"
-        size, sha = ai_cores._download_binary_to_disk(entry, dest)
+        size, sha, used_url = ai_cores._download_binary_to_disk(entry, dest)
         assert size == len(content)
         assert sha == hashlib.sha256(content).hexdigest()
     finally:
@@ -73,7 +86,7 @@ def test_download_binary_to_disk_falls_back_to_second_candidate(tmp_path, monkey
 def test_download_binary_to_disk_raises_combined_error_when_all_candidates_fail(monkeypatch, tmp_path):
     bad_url_1 = "http://127.0.0.1:1/a.gguf"
     bad_url_2 = "http://127.0.0.1:2/b.gguf"
-    monkeypatch.setattr(ai_cores, "_candidate_urls", lambda url: [bad_url_1, bad_url_2])
+    monkeypatch.setattr(ai_cores, "_candidate_urls", lambda url, config=None: [bad_url_1, bad_url_2])
 
     entry = {"id": "test-model", "url": "https://huggingface.co/whatever/model.gguf"}
     with pytest.raises(RuntimeError) as exc_info:
@@ -82,7 +95,8 @@ def test_download_binary_to_disk_raises_combined_error_when_all_candidates_fail(
     assert bad_url_1 in msg and bad_url_2 in msg
 
 
-def test_binary_candidate_urls_prefers_manifest_mirror_over_hf_mirror():
+def test_binary_candidate_urls_prefers_manifest_mirror_over_hf_mirror(monkeypatch):
+    monkeypatch.setenv("AIMS_DOWNLOAD_MIRROR_MODE", "auto")
     entry = {
         "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/model.gguf",
         "mirrors": ["https://modelscope.cn/models/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/master/model.gguf"],
@@ -93,6 +107,37 @@ def test_binary_candidate_urls_prefers_manifest_mirror_over_hf_mirror():
         entry["mirrors"][0],
         "https://hf-mirror.com/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/model.gguf",
     ]
+
+
+def test_binary_candidate_urls_mirror_first_by_default(monkeypatch):
+    monkeypatch.delenv("AIMS_DOWNLOAD_MIRROR_MODE", raising=False)
+    entry = {
+        "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/model.gguf",
+        "mirrors": ["https://modelscope.cn/models/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/master/model.gguf"],
+    }
+    candidates = ai_cores._binary_candidate_urls(entry)
+    assert candidates == [
+        entry["mirrors"][0],
+        "https://hf-mirror.com/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/model.gguf",
+        entry["url"],
+    ]
+
+
+def test_download_binary_to_disk_reports_used_url(tmp_path, monkeypatch):
+    content = b"mirror-content"
+    good_url, server = _start_file_server(content)
+    bad_url = "http://127.0.0.1:1/nope.gguf"  # nothing listens here -> connection refused
+
+    monkeypatch.setattr(ai_cores, "_candidate_urls", lambda url, config=None: [bad_url, good_url])
+    try:
+        entry = {"id": "test-model", "url": "https://huggingface.co/whatever/model.gguf"}
+        dest = tmp_path / "model-used-url.gguf"
+        size, sha, used_url = ai_cores._download_binary_to_disk(entry, dest)
+        assert size == len(content)
+        assert sha == hashlib.sha256(content).hexdigest()
+        assert used_url == good_url
+    finally:
+        server.shutdown()
 
 
 def test_binary_candidate_urls_dedupes():
@@ -142,7 +187,7 @@ def test_download_binary_to_disk_resumes_partial_file(tmp_path):
         half = len(content) // 2
         tmp.write_bytes(content[:half])
 
-        size, sha = ai_cores._download_binary_to_disk(entry, dest)
+        size, sha, used_url = ai_cores._download_binary_to_disk(entry, dest)
         assert size == len(content)
         assert sha == hashlib.sha256(content).hexdigest()
         assert dest.read_bytes() == content
@@ -156,10 +201,10 @@ def test_fetch_core_bytes_falls_back_to_mirror(monkeypatch, tmp_path):
     good_url, server = _start_file_server(content)
     bad_url = "http://127.0.0.1:1/nope.json"
 
-    monkeypatch.setattr(ai_cores, "_candidate_urls", lambda url: [bad_url, good_url])
+    monkeypatch.setattr(ai_cores, "_candidate_urls", lambda url, config=None: [bad_url, good_url])
     try:
         entry = {"id": "test-pack", "url": "https://huggingface.co/whatever/pack.json"}
-        raw = ai_cores._fetch_core_bytes(entry)
+        raw, used_url = ai_cores._fetch_core_bytes(entry)
         assert raw == content
     finally:
         server.shutdown()
@@ -177,7 +222,7 @@ def test_download_survives_bracketed_ipv6_in_no_proxy(monkeypatch, tmp_path):
     try:
         entry = {"id": "test-model", "url": url}
         dest = tmp_path / "model.gguf"
-        size, sha = ai_cores._download_binary_to_disk(entry, dest)
+        size, sha, used_url = ai_cores._download_binary_to_disk(entry, dest)
         assert size == len(content)
         assert sha == hashlib.sha256(content).hexdigest()
         assert dest.read_bytes() == content
