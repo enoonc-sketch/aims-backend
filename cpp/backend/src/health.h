@@ -9,7 +9,7 @@
 
 namespace aims {
 
-inline constexpr const char *kCppVersion = "0.1.0-stage1";
+inline constexpr const char *kCppVersion = "0.1.0-stage6";
 
 inline std::string healthStatusJson() {
     return std::string("{\"status\":\"ok\",\"version\":\"") + kCppVersion + "\"}";
