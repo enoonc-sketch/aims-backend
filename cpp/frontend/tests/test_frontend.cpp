@@ -1,0 +1,179 @@
+// AIMS Qt frontend — Qt Test suite (Stage 5).
+// Run offscreen: QT_QPA_PLATFORM=offscreen ./aims_frontend_test
+// Live backend checks run only when AIMS_TEST_BACKEND_URL is set
+// (e.g. http://127.0.0.1:18082/api/v1 with TEST_ADMIN_DEFAULT=true).
+#include <QtTest/QtTest>
+
+#include <QApplication>
+#include <QElapsedTimer>
+#include <QJsonDocument>
+
+#include "../src/api_client.h"
+#include "../src/main_window.h"
+#include "../src/pages.h"
+#include "../src/single_instance.h"
+#include "../src/trend_chart.h"
+
+using namespace aims;
+
+namespace {
+QString makeJwt(qint64 expSec) {
+    const auto b64 = [](const QByteArray &b) {
+        return QString::fromLatin1(b.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    };
+    const QByteArray header = QJsonDocument(QJsonObject{{"alg", "HS256"}, {"typ", "JWT"}}).toJson(QJsonDocument::Compact);
+    const QByteArray payload = QJsonDocument(QJsonObject{{"exp", expSec}, {"sub", "admin"}}).toJson(QJsonDocument::Compact);
+    return b64(header) + "." + b64(payload) + ".sig";
+}
+}  // namespace
+
+class FrontendTest : public QObject {
+    Q_OBJECT
+private slots:
+    void apiJoinUrl();
+    void apiJwtExpiry();
+    void apiDetailText();
+    void jsonHelpers();
+    void trendChartTenThousandPoints();
+    void trendChartScrollPerf();
+    void allPagesConstruct();
+    void singleInstanceLock();
+    void liveBackendSmoke();
+
+private:
+    ApiClient api_;
+};
+
+void FrontendTest::apiJoinUrl() {
+    QCOMPARE(ApiClient::joinUrl("http://127.0.0.1:8000/api/v1", "/devices"), QString("http://127.0.0.1:8000/api/v1/devices"));
+    QCOMPARE(ApiClient::joinUrl("http://127.0.0.1:8000/api/v1/", "devices"), QString("http://127.0.0.1:8000/api/v1/devices"));
+}
+
+void FrontendTest::apiJwtExpiry() {
+    const qint64 exp = 1790000000;
+    QCOMPARE(ApiClient::jwtExpiryMs(makeJwt(exp)), exp * 1000);
+    QCOMPARE(ApiClient::jwtExpiryMs("not-a-token"), -1);
+}
+
+void FrontendTest::apiDetailText() {
+    QCOMPARE(ApiClient::detailText(QJsonObject{{"detail", "oops"}}, 500), QString("oops"));
+    QJsonObject arr;
+    arr["detail"] = QJsonArray{QJsonObject{{"msg", "first"}}, QJsonObject{{"msg", "second"}}};
+    QCOMPARE(ApiClient::detailText(arr, 422), QString("first; second"));
+    QCOMPARE(ApiClient::detailText(QJsonObject{}, 404), QString("HTTP 404"));
+}
+
+void FrontendTest::jsonHelpers() {
+    QJsonObject o{{"a", "x"}, {"n", 42.0}, {"f", 1.5}, {"b", true}, {"nil", QJsonValue()}};
+    QCOMPARE(jstr(o, "a"), QString("x"));
+    QCOMPARE(jnum(o, "n"), QString("42"));
+    QCOMPARE(jnum(o, "f"), QString("1.5"));
+    QCOMPARE(jstr(o, "b"), QString("是"));
+    QVERIFY(jbool(o, "b"));
+    QVERIFY(jstr(o, "nil", "dflt") == "dflt");
+    ApiResult r;
+    r.isArray = true;
+    r.array = QJsonArray{QJsonObject{{"id", 1}}};
+    QCOMPARE(jarr(r).size(), 1);
+    ApiResult r2;
+    r2.json = QJsonObject{{"items", QJsonArray{QJsonObject{}, QJsonObject{}}}};
+    QCOMPARE(jarr(r2).size(), 2);
+}
+
+void FrontendTest::trendChartTenThousandPoints() {
+    TrendChart chart;
+    QVector<QPointF> pts;
+    pts.reserve(10000);
+    for (int i = 0; i < 10000; ++i) pts.append(QPointF(i, qSin(i * 0.01)));
+    QElapsedTimer timer;
+    timer.start();
+    chart.setPoints(pts, "O2");
+    const qint64 setMs = timer.elapsed();
+    QCOMPARE(chart.pointCount(), 10000);
+    qDebug() << "TrendChart setPoints(10000):" << setMs << "ms";
+    QVERIFY(setMs < 5000);  // generous bound: series replace must stay interactive
+}
+
+void FrontendTest::trendChartScrollPerf() {
+    TrendChart chart;
+    chart.setMaxPoints(10000);
+    QVector<QPointF> seed;
+    for (int i = 0; i < 10000; ++i) seed.append(QPointF(i, 1.0));
+    chart.setPoints(seed);
+    QElapsedTimer timer;
+    timer.start();
+    for (int i = 0; i < 1000; ++i) chart.appendPoint(QPointF(10000 + i, qSin(i * 0.01)));
+    const qint64 ms = timer.elapsed();
+    QCOMPARE(chart.pointCount(), 10000);
+    qDebug() << "TrendChart 1000x appendPoint (10k window):" << ms << "ms";
+    // Frame-rate probe: grab() forces a real raster paint offscreen
+    // (plain repaint() is a no-op on the offscreen platform).
+    chart.show();
+    QApplication::processEvents();
+    timer.start();
+    for (int i = 0; i < 60; ++i) { const QPixmap pm = chart.grab(); Q_UNUSED(pm); }
+    const qint64 paintMs = timer.elapsed();
+    qDebug() << "TrendChart 60 grabs (10k pts, offscreen):" << paintMs << "ms ->"
+             << (paintMs > 0 ? 60000.0 / paintMs : 0) << "fps";
+    QVERIFY(paintMs < 60000);  // 60 frames in < 60 s, i.e. > 1 fps floor; real number above
+}
+
+void FrontendTest::allPagesConstruct() {
+    const QList<PageBase*> pages = {
+        new DashboardPage(&api_), new DevicePage(&api_), new CommPage(&api_),
+        new AlarmPage(&api_), new DataPage(&api_), new AnalysisPage(&api_),
+        new AiCenterPage(&api_), new KnowledgePage(&api_), new TemplatePage(&api_),
+        new MaintenancePage(&api_), new AssetPage(&api_), new LabPage(&api_),
+        new CloudDataPage(&api_), new SystemPage(&api_),
+    };
+    QCOMPARE(pages.size(), 14);
+    for (PageBase *p : pages) {
+        QVERIFY2(!p->pageTitle().isEmpty(), "page title empty");
+        p->show();  // offscreen: constructs widgets, layouts, timers
+        QApplication::processEvents();
+        p->hide();
+    }
+    // Alarm page poll interval is the 3 s value that keeps worst-case
+    // visibility (one interval + RTT) under the 5 s acceptance criterion.
+    auto *alarm = qobject_cast<AlarmPage*>(pages[3]);
+    QVERIFY(alarm);
+    QCOMPARE(alarm->pollIntervalMs(), 3000);
+    qDeleteAll(pages);
+}
+
+void FrontendTest::singleInstanceLock() {
+    SingleInstance first, second;
+    QVERIFY(first.acquire());
+    QVERIFY(!second.acquire());  // second instance must be refused
+    first.release();
+    SingleInstance third;
+    QVERIFY(third.acquire());
+    third.release();
+}
+
+void FrontendTest::liveBackendSmoke() {
+    const QString base = qEnvironmentVariable("AIMS_TEST_BACKEND_URL");
+    if (base.isEmpty()) QSKIP("AIMS_TEST_BACKEND_URL not set; live backend checks skipped");
+    api_.setBaseUrl(base);
+    const ApiResult login = api_.login("admin", "admin");
+    QVERIFY2(login.ok, qPrintable("login failed: " + login.error));
+    const ApiResult stats = api_.get("/dashboard/stats");
+    QVERIFY2(stats.ok, qPrintable("dashboard/stats failed: " + stats.error));
+    QVERIFY(stats.json.contains("total_devices"));
+    const ApiResult alarms = api_.get("/alarms");
+    QVERIFY2(alarms.ok, qPrintable("alarms failed: " + alarms.error));
+    const ApiResult devices = api_.get("/devices?limit=200");
+    QVERIFY(devices.ok);
+    // Alarm latency probe: create an alarm via a threshold rule path is
+    // backend-side; here we measure a plain poll round-trip as the floor.
+    QElapsedTimer timer;
+    timer.start();
+    const ApiResult poll = api_.get("/alarms");
+    const qint64 pollMs = timer.elapsed();
+    QVERIFY(poll.ok);
+    qDebug() << "Alarm poll round-trip:" << pollMs << "ms (3 s poll -> visible < 5 s worst case)";
+    QVERIFY(pollMs < 5000);
+}
+
+QTEST_MAIN(FrontendTest)
+#include "test_frontend.moc"
