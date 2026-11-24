@@ -1,8 +1,10 @@
-# AIMS C++ stage-0 skeleton — Windows build + /health validation.
+# AIMS C++ stage-1 core domain — Windows build + tests + /health validation.
 # Runs ONLY on the qt-fullrewrite branch. Never touches main's workflows.
-# Purpose (plan §8 risk 3): prove Drogon builds and runs on Windows/MSVC
-# before any Stage 1 work. If this goes red, Stage 1 does not start.
-name: cpp-stage0-windows
+# Purpose (plan §8 risk 3): prove Drogon builds and runs on Windows/MSVC.
+# Stage 1 adds the GoogleTest suites for the core chain (auth, data quality,
+# data chain, diagnosis, suppression, chain trace, comm test, tray summary)
+# and the HTTP smoke probes below. If this goes red, Stage 1 is not done.
+name: cpp-stage1-windows
 
 on:
   push:
@@ -62,6 +64,18 @@ jobs:
             }
             if (-not $ok) { throw "/health did not return status=ok within 60s" }
             Write-Host "health OK: $($r | ConvertTo-Json -Compress)"
+            # Stage 1 auth gate (router _auth): business endpoints need a
+            # token — /api/v1/devices without one must be 401.
+            try {
+              Invoke-RestMethod -Uri "http://127.0.0.1:18080/api/v1/devices" -TimeoutSec 5
+              throw "/api/v1/devices without a token did not return 401"
+            } catch {
+              $code = $_.Exception.Response.StatusCode
+              if ($code -ne [System.Net.HttpStatusCode]::Unauthorized) {
+                throw "/api/v1/devices without a token: expected 401, got $code"
+              }
+              Write-Host "auth gate OK: /api/v1/devices without token is 401"
+            }
           } finally {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
           }
