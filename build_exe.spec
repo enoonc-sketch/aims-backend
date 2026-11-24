@@ -11,6 +11,18 @@ datas = []
 for name in ("frontend.html",):
     if os.path.isfile(name):
         datas.append((name, "."))
+# Vue 3 前端（阶段 D）：Vite 构建产物 frontend/dist 全树进包，保持
+# frontend/dist/... 布局——后端在 sys._MEIPASS 下找 frontend/dist/index.html，
+# 存在即优先服务 Vue 新前端（/ui 在本机渲染，电脑版，不依赖网页端服务）。
+# dist 由工作流在 PyInstaller 前构建并校验；这里只在存在时打包，frontend.html
+# 仍保留作无 dist 时的回退。
+if os.path.isdir("frontend/dist"):
+    for root, _dirs, files in os.walk("frontend/dist"):
+        for fn in files:
+            fp = os.path.join(root, fn)
+            dest_dir = os.path.join("frontend", "dist", os.path.relpath(root, "frontend/dist"))
+            dest_dir = os.path.normpath(dest_dir)
+            datas.append((fp, dest_dir))
 # Tab / window icon served at /favicon.ico
 if os.path.isfile("assets/aims.ico"):
     datas.append(("assets/aims.ico", "assets"))
