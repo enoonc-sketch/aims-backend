@@ -16,6 +16,15 @@
 
 ### PostgreSQL 部署不能零拷贝迁移的前提
 
+> **决定（2026-11-25，T 定“都修”时一并定）：PG 部署路线选“保留原集群
+> 直连”，不做 PG→SQLite 导出工具。**理由：① 与 Python 版行为一致——
+> 同一 `DATABASE_URL`、同一集群，是零拷贝原则的延续；② 无数据迁移
+> 风险——导出工具不存在、需新开发，且导出会丢 PG 特性（序列、类型、
+> RRF SQL 的 PG 方言），导完仍需在真 PG 上跑对照验证，省不了验证成本；
+> ③ SQLite 部署不受影响。剩余工作：C++ 安装包接手原集群的启停（目
+> 前仍由 Python 版的 `tools\` 脚本负责）——需 Windows 侧实现 + T 真机
+> 验证，是切换前的跟进项，不在本次改动内。
+
 Python 安装版默认是**内置 PostgreSQL**（`pgsql\` + `Database\` 集群），
 而 C++ 安装包**不带内置 PostgreSQL**，默认用 SQLite。分两种情况：
 
@@ -25,11 +34,11 @@ Python 安装版默认是**内置 PostgreSQL**（`pgsql\` + `Database\` 集群�
   明确拒绝从 SQLite 快照给 PG 建表）在 C++ 里**只编过、没在真 PG 上跑过**。
   这类部署在切换前，必须先在真 PG 上跑通对照（见 §3 的 PG 专项），否则
   **不要直接覆盖安装**。
-- **安装包内置 PostgreSQL 集群**：过渡方案是**保留原集群与原
+- **安装包内置 PostgreSQL 集群**：按上面已定的路线，**保留原集群与原
   `DATABASE_URL`**（C++ 连原集群），而不是把 PG 数据倒进 SQLite——
   PG→SQLite 的导出工具不存在，不要手工倒库。原集群的启停在 C++ 安装包
-  接手前仍由 Python 版的 `tools\` 脚本负责；C++ 安装包的启停方案待定
-  （见 `switch-checklist.md` 的待 T 决定事项）。
+  接手前仍由 Python 版的 `tools\` 脚本负责；C++ 安装包的启停方案是切换
+  前的跟进项（见 `switch-checklist.md` §5）。
 
 切换前必须确认的三件事（见 `migration.md` §2.1）：`DATABASE_URL` 是
 SQLite 还是 PostgreSQL；`first-login.txt` 在不在 `Config\` 里；`Backup\`

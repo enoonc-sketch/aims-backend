@@ -12,7 +12,7 @@
 | 3 | 问题清单清零或全部接受 | 阶段 7 报告 §4 清零表：每项为“已解决”或“接受为已知限制（有理由）”；无“待修” | ☐ 待 T 真机试用 |
 | 4 | 回退演练通过（切回 Python 版 < 30 分钟） | 沙箱演练已通过（见阶段 7 报告 §2.3，实测数字见报告）；**真机首次演练仍需 T 在场计时一次** | ☐ 沙箱通过 / 真机待演练 |
 | 5 | 备份就绪 | 切换前 `Database\aims.db` 已复制到 `Backup\aims-pre-switch-<日期>.db`；`Config\aims.env` 与 `first-login.txt` 已确认存在 | ☐ 切换当天做 |
-| 6 | PG 部署已定路线（仅 PostgreSQL 部署） | 外置 PG：真 PG 对照已跑通；内置 PG 集群：保留原集群直连（或 PG→SQLite 导出工具已就绪，二选一，见 `migration.md` §2） | ☐ 待 T 决定 |
+| 6 | PG 部署已定路线（仅 PostgreSQL 部署） | 外置 PG：真 PG 对照已跑通；内置 PG 集群：保留原集群直连（2026-11-25 已定，不做 PG→SQLite 导出工具，见 `migration.md` §2）；C++ 安装包接手原集群启停是切换前跟进项 | ☑ 路线已定 / ☐ 真 PG 对照与启停接手待做 |
 | 7 | 安装包已在真机上安装成功 | T 的真机：`AIMS-Qt-0.1.0-x64-Setup.exe` 安装、首启、登录通过 | ☐ 待 T 真机验证 |
 
 ## 2. 切换步骤（go 之后，按顺序）
@@ -51,11 +51,18 @@
 
 ## 5. 待 T 决定的事项（切换前必须定）
 
-1. **PG 部署路线**（仅 PostgreSQL 部署）：保留原集群直连，还是做
+1. **PG 部署路线**（仅 PostgreSQL 部署）：~~保留原集群直连，还是做
    PG→SQLite 导出工具？前者需 C++ 安装包接手原集群启停，后者需新开发
-   导出工具。SQLite 部署不受影响。
-2. **Windows llama 运行时打包**：`package-windows.ps1` 的 `-LlamaDir`
+   导出工具。SQLite 部署不受影响。~~ **已定（2026-11-25）：保留原集群
+   直连，不做导出工具**（理由见 `migration.md` §2）。剩余跟进项：C++
+   安装包接手原集群启停（需 Windows 侧实现 + T 真机验证）。
+2. **Windows llama 运行时打包**：~~`package-windows.ps1` 的 `-LlamaDir`
    缺省只警告、不打包；Windows 的 llama 运行时（llama-server.exe 或 DLL）
-   从哪里来、打不打包进安装包，需 T 定。
+   从哪里来、打不打包进安装包，需 T 定。~~ **已定（2026-11-25）：打包官
+   方 llama.cpp Windows CPU 发布包的 DLL**（`llama.dll` + ggml/libomp，
+   默认下载 b12686，`-LlamaRelease` 可改；`-LlamaDir` 指定本地副本优先，
+   `-NoLlama` 显式跳过）。不打包 llama-server.exe（后端直接 dlopen
+   llama.dll，不调它）。后端已补 Windows 加载路径（exe 旁找 llama.dll、
+   dlopen 兼容层，见 `llm_engine.cpp`）。
 3. **切换日期**：2 周真机试用从哪天起算（建议从 T 真机装好 C++ 版并走完
    第一轮对照那天起算）。
