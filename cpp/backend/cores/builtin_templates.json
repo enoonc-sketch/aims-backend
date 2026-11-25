@@ -1,0 +1,467 @@
+[
+ {
+  "uid": "aims.builtin.gauge-management",
+  "name": "仪表管理模板",
+  "category": "仪表管理",
+  "description": "标准仪表台账结构：含常规在线仪表的组件、量程与报rtu上下限示例。",
+  "content": {
+   "devices": [
+    {
+     "device_code": "GAUGE-{n}",
+     "name": "在线仪表 {n}",
+     "protocol": "HART",
+     "location": "现场仪表间",
+     "components": [
+      {
+       "component_name": "主测量值",
+       "unit": "%",
+       "low_limit": 0,
+       "high_limit": 100
+      },
+      {
+       "component_name": "温度补偿",
+       "unit": "℃",
+       "low_limit": -20,
+       "high_limit": 80
+      }
+     ]
+    }
+   ],
+   "count": 3
+  }
+ },
+ {
+  "uid": "aims.builtin.analyzer-online",
+  "name": "在线分析仪管理模板",
+  "category": "在线分析仪",
+  "description": "在线分析仪器标准配置：Modbus TCP 协议、成分类测点。",
+  "content": {
+   "devices": [
+    {
+     "device_code": "PGA-{n}",
+     "name": "在线分析仪 {n}",
+     "protocol": "Modbus TCP",
+     "ip_address": "192.168.1.{n}",
+     "components": [
+      {
+       "component_name": "O2",
+       "unit": "%",
+       "low_limit": 0,
+       "high_limit": 25
+      },
+      {
+       "component_name": "CO",
+       "unit": "ppm",
+       "low_limit": 0,
+       "high_limit": 200
+      },
+      {
+       "component_name": "NOx",
+       "unit": "ppm",
+       "low_limit": 0,
+       "high_limit": 150
+      }
+     ]
+    }
+   ],
+   "count": 2
+  }
+ },
+ {
+  "uid": "aims.builtin.gc-management",
+  "name": "气相色谱仪管理模板",
+  "category": "气相色谱仪",
+  "description": "气相色谱仪（GC）标准测点：载气、柱箱、检测器与成分类通道。",
+  "content": {
+   "devices": [
+    {
+     "device_code": "GC-{n}",
+     "name": "气相色谱仪 {n}",
+     "protocol": "OPC UA",
+     "components": [
+      {
+       "component_name": "柱箱温度",
+       "unit": "℃",
+       "low_limit": 20,
+       "high_limit": 250
+      },
+      {
+       "component_name": "检测器温度",
+       "unit": "℃",
+       "low_limit": 100,
+       "high_limit": 300
+      },
+      {
+       "component_name": "载气压力",
+       "unit": "kPa",
+       "low_limit": 200,
+       "high_limit": 400
+      },
+      {
+       "component_name": "CH4",
+       "unit": "%",
+       "low_limit": 0,
+       "high_limit": 100
+      }
+     ]
+    }
+   ],
+   "count": 2
+  }
+ },
+ {
+  "uid": "aims.builtin.device-ledger",
+  "name": "设备台账模板",
+  "category": "设备台账",
+  "description": "通用设备台账批量建档结构。",
+  "content": {
+   "devices": [
+    {
+     "device_code": "DEV-{n}",
+     "name": "设备 {n}",
+     "protocol": "Modbus TCP",
+     "location": "一车间",
+     "components": [
+      {
+       "component_name": "运行状态",
+       "unit": "-"
+      }
+     ]
+    }
+   ],
+   "count": 5
+  }
+ },
+ {
+  "uid": "aims.builtin.tag-points",
+  "name": "TAG 点位模板",
+  "category": "TAG 点位",
+  "description": "为已有设备批量创建标准 TAG 点位（液位/温度/压力/流量）。",
+  "content": {
+   "tags": [
+    {
+     "tag_code": "LT-{n}",
+     "name": "液位 {n}",
+     "data_type": "float",
+     "unit": "m"
+    },
+    {
+     "tag_code": "TT-{n}",
+     "name": "温度 {n}",
+     "data_type": "float",
+     "unit": "℃"
+    },
+    {
+     "tag_code": "PT-{n}",
+     "name": "压力 {n}",
+     "data_type": "float",
+     "unit": "MPa"
+    },
+    {
+     "tag_code": "FT-{n}",
+     "name": "流量 {n}",
+     "data_type": "float",
+     "unit": "m3/h"
+    }
+   ]
+  }
+ },
+ {
+  "uid": "aims.builtin.comm-config",
+  "name": "通信配置模板",
+  "category": "通信配置",
+  "description": "标准 MQTT 网关 + Modbus 连接配置。",
+  "content": {
+   "gateways": [
+    {
+     "gateway_code": "GW-{n}",
+     "name": "采集网关 {n}",
+     "protocol": "MQTT",
+     "ip_address": "192.168.1.10",
+     "port": 1883
+    }
+   ],
+   "count": 1
+  }
+ },
+ {
+  "uid": "aims.builtin.alarm-rules",
+  "name": "报警配置模板",
+  "category": "报警配置",
+  "description": "常用阈值报警规则集：超上限 warning / 严重超标 critical。",
+  "content": {
+   "alarm_rules": [
+    {
+     "rule_type": "threshold",
+     "severity": "warning",
+     "match_component": "*",
+     "high_limit_delta": 10
+    },
+    {
+     "rule_type": "threshold",
+     "severity": "critical",
+     "match_component": "*",
+     "high_limit_delta": 30
+    }
+   ]
+  }
+ },
+ {
+  "uid": "aims.builtin.maintenance-sop",
+  "name": "维护管理模板",
+  "category": "维护管理",
+  "description": "仪器例行维护 SOP 集（日检/周检/校准）。",
+  "content": {
+   "sops": [
+    {
+     "sop_type": "daily",
+     "title": "仪器日检 SOP",
+     "content": "1. 检查样气压力；2. 查看报警列表；3. 记录运行状态。"
+    },
+    {
+     "sop_type": "weekly",
+     "title": "仪器周检 SOP",
+     "content": "1. 零点/量程核查；2. 清洁取样探头；3. 检查载气余量。"
+    },
+    {
+     "sop_type": "calibration",
+     "title": "标气校准 SOP",
+     "content": "1. 通入零气；2. 通入量程标气；3. 记录校准曲线偏差。"
+    }
+   ]
+  }
+ },
+ {
+  "uid": "aims.builtin.asset-ledger",
+  "name": "资产管理模板",
+  "category": "资产管理",
+  "description": "标准资产台账结构（折旧年限 10 年）。",
+  "content": {
+   "assets": [
+    {
+     "asset_code": "AST-{n}",
+     "name": "分析仪器资产 {n}",
+     "category": "仪器仪表",
+     "depreciation_years": 10,
+     "status": "in_use"
+    }
+   ],
+   "count": 3
+  }
+ },
+ {
+  "uid": "aims.builtin.lab-data",
+  "name": "实验室数据模板",
+  "category": "实验室数据",
+  "description": "化验数据与在线数据对照的采样记录结构（JSON 结构定义，供化验室参照）。",
+  "content": {
+   "lab_sample_fields": [
+    {
+     "field": "sample_code",
+     "label": "样品编号",
+     "required": true
+    },
+    {
+     "field": "sampled_at",
+     "label": "采样时间",
+     "required": true
+    },
+    {
+     "field": "component_name",
+     "label": "组分",
+     "required": true
+    },
+    {
+     "field": "lab_value",
+     "label": "化验值",
+     "required": true
+    },
+    {
+     "field": "unit",
+     "label": "单位",
+     "required": false
+    }
+   ]
+  }
+ },
+ {
+  "uid": "aims.builtin.data-import",
+  "name": "数据导入模板",
+  "category": "数据导入",
+  "description": "历史数据 Excel 批量导入的列映射约定（时间/设备/组分/数值）。",
+  "content": {
+   "column_mapping": {
+    "时间": "timestamp",
+    "设备编号": "device_code",
+    "组分": "component_name",
+    "数值": "value",
+    "单位": "unit"
+   }
+  }
+ },
+ {
+  "uid": "aims.builtin.data-export",
+  "name": "数据导出模板",
+  "category": "数据导出",
+  "description": "标准日报/月报导出字段集。",
+  "content": {
+   "export_fields": [
+    "timestamp",
+    "device_code",
+    "component_name",
+    "value",
+    "unit"
+   ]
+  }
+ },
+ {
+  "uid": "aims.builtin.report-daily",
+  "name": "报表模板",
+  "category": "报表",
+  "description": "设备运行日报结构（JSON 报表定义）。",
+  "content": {
+   "report": {
+    "title": "设备运行日报",
+    "period": "daily",
+    "sections": [
+     "汇总统计",
+     "报警明细",
+     "数据完整性"
+    ],
+    "fields": [
+     "device_code",
+     "avg_value",
+     "max_value",
+     "min_value",
+     "alarm_count"
+    ]
+   }
+  }
+ },
+ {
+  "uid": "aims.builtin.chart-trend",
+  "name": "图表模板",
+  "category": "图表",
+  "description": "趋势图配置（时间序列，多组分叠加）。",
+  "content": {
+   "chart": {
+    "type": "line",
+    "time_range_hours": 24,
+    "series": [
+     {
+      "source": "measurements",
+      "group_by": "component_name"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "uid": "aims.builtin.ai-analysis",
+  "name": "AI 分析模板",
+  "category": "AI 分析",
+  "description": "设备异常分析任务的提示词与输入/输出约定（供 AI 中心调用）。",
+  "content": {
+   "ai_analysis": {
+    "task": "设备异常分析",
+    "prompt": "基于以下设备近期测量数据与报警记录，分析可能的故障原因并给出维护建议。",
+    "inputs": [
+     "device_code",
+     "recent_measurements",
+     "recent_alarms"
+    ],
+    "output_format": {
+     "结论": "text",
+     "可能原因": "list",
+     "建议措施": "list"
+    }
+   }
+  }
+ },
+ {
+  "uid": "aims.builtin.rag-knowledge",
+  "name": "RAG 知识库模板",
+  "category": "RAG 知识库",
+  "description": "仪器维护知识库文档标准结构，应用后创建一篇可检索的知识文档。",
+  "content": {
+   "knowledge": {
+    "title": "在线分析仪维护知识（模板生成）",
+    "doc_type": "manual",
+    "content": "在线分析仪日常维护要点：\n1. 保持取样系统气密性；\n2. 定期核查零点与量程；\n3. 探头堵塞时使用配套工具清理；\n4. 长期停机前用零气吹扫管路。"
+   }
+  }
+ },
+ {
+  "uid": "aims.builtin.diagnosis",
+  "name": "设备诊断模板",
+  "category": "设备诊断",
+  "description": "常见故障现象 → 诊断思路对照表。",
+  "content": {
+   "diagnosis": [
+    {
+     "symptom": "测量值长时间不变",
+     "checks": [
+      "取样管路堵塞",
+      "传感器漂移",
+      "通信中断"
+     ]
+    },
+    {
+     "symptom": "测量值剧烈波动",
+     "checks": [
+      "样气压力不稳",
+      "电磁干扰",
+      "接地不良"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "uid": "aims.builtin.db-query",
+  "name": "数据库查询模板",
+  "category": "数据库查询",
+  "description": "常用查询口径定义（只保存查询意图，不做任意 SQL 执行）。",
+  "content": {
+   "saved_query": {
+    "name": "近24小时报警统计",
+    "resource": "alarms",
+    "filters": {
+     "since_hours": 24
+    },
+    "group_by": "severity"
+   }
+  }
+ },
+ {
+  "uid": "aims.builtin.workflow",
+  "name": "工作流程模板",
+  "category": "工作流程",
+  "description": "报警处置工作流（发现→确认→处理→验证→关闭）。",
+  "content": {
+   "workflow": {
+    "name": "报警处置流程",
+    "steps": [
+     "报警确认",
+     "原因定位",
+     "现场处理",
+     "复测验证",
+     "关闭归档"
+    ]
+   }
+  }
+ },
+ {
+  "uid": "aims.builtin.system-config",
+  "name": "系统配置模板",
+  "category": "系统配置",
+  "description": "新装站点推荐系统参数（JSON，仅供参考与一键对照）。",
+  "content": {
+   "system_config": {
+    "ACCESS_TOKEN_EXPIRE_MINUTES": 60,
+    "MAX_UPLOAD_BYTES_MB": 64,
+    "AI_LOCAL_LLM_ENABLED": true
+   }
+  }
+ }
+]
