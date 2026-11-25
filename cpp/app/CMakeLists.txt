@@ -61,6 +61,26 @@ set_target_properties(aims PROPERTIES
     CXX_STANDARD_REQUIRED ON
 )
 
+# ONNX Runtime DLLs next to the exe (Windows, NuGet fallback only):
+# when onnxruntime comes from vcpkg, the toolchain's applocal step copies
+# its DLLs next to the exe automatically; when it comes from
+# -DONNXRUNTIME_ROOT (official NuGet package, see the CI workflow header),
+# nothing copies them, and the exe fails to start (missing
+# onnxruntime.dll) — the smoke test and package-windows.ps1 both need it
+# here. The .lib is linked from ${ONNXRUNTIME_ROOT}/lib; the DLLs are laid
+# out in the same directory by the workflow's NuGet step.
+if(WIN32 AND DEFINED ONNXRUNTIME_ROOT)
+    foreach(_ort_dll onnxruntime.dll onnxruntime_providers_shared.dll)
+        if(EXISTS "${ONNXRUNTIME_ROOT}/lib/${_ort_dll}")
+            add_custom_command(TARGET aims POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${ONNXRUNTIME_ROOT}/lib/${_ort_dll}"
+                    $<TARGET_FILE_DIR:aims>
+                COMMENT "Copying ${_ort_dll} next to aims.exe")
+        endif()
+    endforeach()
+endif()
+
 # Smoke test: `aims --init-only` must init a fresh database and write the
 # install report the Inno installer reads (see docs/install.md). Runs the
 # real binary against a throwaway DB in the build tree — no GUI needed.
