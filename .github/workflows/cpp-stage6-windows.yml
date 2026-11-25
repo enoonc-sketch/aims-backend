@@ -9,15 +9,21 @@
 #
 # Known risks (see stage 6 report §6 — NOT hidden):
 #  * onnxruntime: microsoft/onnxruntime on GitHub returned 404 since
-#    2026-11-17/18, so vcpkg manifest install of onnxruntime 1.32.0 can
-#    fail. The workflow fails FAST with a clear message when the repo is
-#    unreachable (diagnostic step below) instead of dying 20 minutes into
-#    the build. Fallback if it is still down: vendor the official NuGet
-#    package Microsoft.ML.OnnxRuntime 1.32.0 and pass
-#    -DONNXRUNTIME_ROOT=<dir> with -DVCPKG_MANIFEST_INSTALL=OFF, exactly
-#    like the Linux local build (see stage 3 report §1.2) — that needs a
-#    vcpkg install without onnxruntime, i.e. a temporary manifest change,
-#    so it is a deliberate manual step, not wired in here.
+#    2026-11-17/18, so vcpkg manifest install of onnxruntime 1.32.0
+#    fails — this workflow NO LONGER uses the manifest for it. The other
+#    9 manifest dependencies are installed with a classic-mode
+#    `vcpkg install` (same list, minus onnxruntime), and onnxruntime
+#    1.32.0 comes from the official NuGet package Microsoft.ML.OnnxRuntime
+#    (configure passes -DONNXRUNTIME_ROOT=<dir> with
+#    -DVCPKG_MANIFEST_INSTALL=OFF, exactly like the Linux local build —
+#    stage 3 report §1.2). The previous fail-fast step ("is the
+#    onnxruntime repo reachable?") failed both runs (#1 and #2, ~70 s each)
+#    and is removed: there is nothing left to probe, the NuGet path is
+#    unconditional now. If NuGet itself is unreachable, the fetch step
+#    fails loudly instead.
+#  * Qt install: the aqtinstall step took 54 s in runs #1/#2 — the earlier
+#    "stuck ~2 h on the qtdeclarative download" was a stale log stream in
+#    the Actions UI, not a real stall (verified 2026-11-25).
 #  * Qt Charts: the frontend links Qt6::Charts. aqtinstall must install
 #    the `qtcharts` module (-m qtcharts); without it configure fails at
 #    find_package(Qt6 ... Charts). The Linux build uses apt qt6-charts-dev.
@@ -63,24 +69,52 @@ jobs:
             -m qtcharts --outputdir ${{ runner.temp }}/qt
           echo "Qt6_DIR=${{ runner.temp }}/qt/6.8.3/msvc2022_64/lib/cmake/Qt6" >> $env:GITHUB_ENV
 
-      - name: "Fail fast: is the onnxruntime GitHub repo reachable?"
-        # vcpkg downloads onnxruntime from github.com/microsoft/onnxruntime,
-        # which returned 404 since 2026-11-17/18 (stage 3 report §5.1).
-        # A failed manifest install wastes the whole build; check first.
+      - name: "Install vcpkg dependencies (classic mode, no onnxruntime)"
+        # microsoft/onnxruntime on GitHub returned 404 since 2026-11-17,
+        # so the manifest install of onnxruntime 1.32.0 fails. The other 9
+        # manifest dependencies (cpp/vcpkg.json minus onnxruntime) are
+        # installed here in classic mode; onnxruntime comes from NuGet in
+        # the next step. Run from RUNNER_TEMP so vcpkg does not pick up the
+        # repo's vcpkg.json (manifest mode) by accident.
         run: |
-          try {
-            $r = Invoke-WebRequest -Uri "https://github.com/microsoft/onnxruntime" `
-              -Method Head -TimeoutSec 30 -UseBasicParsing
-            Write-Host "onnxruntime repo reachable: $($r.StatusCode)"
-          } catch {
-            throw "github.com/microsoft/onnxruntime is unreachable ($($_.Exception.Message)). vcpkg manifest install of onnxruntime will fail — see the workflow header for the NuGet fallback."
-          }
+          Push-Location ${{ runner.temp }}
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install --triplet x64-windows `
+            drogon gtest nlohmann-json sqlite3 libpqxx openssl libmodbus curl zlib
+          Pop-Location
 
-      - name: "Configure (vcpkg manifest mode: drogon + gtest + Qt)"
+      - name: "Fetch onnxruntime 1.32.0 from NuGet (upstream GitHub 404)"
+        # Official NuGet package Microsoft.ML.OnnxRuntime 1.32.0 — the same
+        # fallback the Linux local build uses (stage 3 report §1.2).
+        # Layout matches what backend/CMakeLists.txt expects from
+        # -DONNXRUNTIME_ROOT: headers in <dir>/include, import lib + DLLs
+        # in <dir>/lib. The DLLs are copied next to the exe / test binaries
+        # by CMake post-build steps (app/tests CMakeLists.txt).
+        run: |
+          $ortDir = "${{ runner.temp }}/ort"
+          New-Item -ItemType Directory -Force -Path "$ortDir/include", "$ortDir/lib" | Out-Null
+          $nupkg = "${{ runner.temp }}/ort.nupkg"
+          Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.32.0" `
+            -OutFile $nupkg -UseBasicParsing
+          $extract = "${{ runner.temp }}/ort-nupkg"
+          if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+          Expand-Archive -Path $nupkg -DestinationPath $extract -Force
+          Copy-Item "$extract/build/native/include/*" "$ortDir/include" -Recurse -Force
+          Copy-Item "$extract/runtimes/win-x64/native/onnxruntime.lib" "$ortDir/lib" -Force
+          Copy-Item "$extract/runtimes/win-x64/native/onnxruntime.dll" "$ortDir/lib" -Force
+          Copy-Item "$extract/runtimes/win-x64/native/onnxruntime_providers_shared.*" "$ortDir/lib" -Force
+          if (-not (Test-Path "$ortDir/include/onnxruntime_cxx_api.h")) { throw "onnxruntime headers missing after NuGet extract" }
+          if (-not (Test-Path "$ortDir/lib/onnxruntime.lib")) { throw "onnxruntime.lib missing after NuGet extract" }
+          echo "ORT_DIR=$ortDir" >> $env:GITHUB_ENV
+          Write-Host "onnxruntime 1.32.0 staged at $ortDir"
+
+      - name: "Configure (vcpkg classic install + NuGet onnxruntime)"
         run: |
           cmake -S cpp -B cpp/build `
             -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
             -DCMAKE_BUILD_TYPE=Release `
+            -DVCPKG_MANIFEST_INSTALL=OFF `
+            "-DVCPKG_INSTALLED_DIR=$env:VCPKG_INSTALLATION_ROOT/installed" `
+            "-DONNXRUNTIME_ROOT=$env:ORT_DIR" `
             "-DQt6_DIR=$env:Qt6_DIR"
 
       - name: Build
