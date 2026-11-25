@@ -52,6 +52,17 @@ bool env_bool(const std::map<std::string, std::string> &file, const std::string 
     return def;
 }
 
+double env_double(const std::map<std::string, std::string> &file, const std::string &key,
+                  double def) {
+    std::string v = env_or(file, key, "");
+    if (v.empty()) return def;
+    try {
+        return std::stod(trim(v));
+    } catch (...) {
+        return def;
+    }
+}
+
 bool file_exists(const std::string &p) {
     std::error_code ec;
     return std::filesystem::is_regular_file(p, ec);
@@ -191,6 +202,8 @@ Settings load_settings(const std::string &exe_dir) {
     s.ai_local_llm_ctx = env_int(file, "AI_LOCAL_LLM_CTX", 4096);
     s.ai_local_llm_max_tokens = env_int(file, "AI_LOCAL_LLM_MAX_TOKENS", 512);
     s.ai_local_llm_gpu_layers = env_int(file, "AI_LOCAL_LLM_GPU_LAYERS", 0);
+    s.ai_local_llm_temperature = env_double(file, "AI_LOCAL_LLM_TEMPERATURE", 0.3);
+    s.ai_local_llm_repeat_penalty = env_double(file, "AI_LOCAL_LLM_REPEAT_PENALTY", 1.1);
     s.ai_local_embedding_enabled = env_bool(file, "AI_LOCAL_EMBEDDING_ENABLED", true);
     s.models_dir = env_or(file, "MODELS_DIR", "cores/models");
 

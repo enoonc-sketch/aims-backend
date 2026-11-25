@@ -60,6 +60,13 @@ struct Settings {
     int ai_local_llm_ctx = 4096;
     int ai_local_llm_max_tokens = 512;
     int ai_local_llm_gpu_layers = 0;
+    // Local chat decode strategy (stage-3 decode fix, 2026-11-25):
+    // temperature sampling aligned with Python (llm_local.py passes
+    // temperature=0.3) + repetition penalty (llama-cpp-python default
+    // 1.1). The old greedy argmax looped on diagnose polish with the
+    // small Qwen 0.5B model (stage 7 report §3.3, L18).
+    double ai_local_llm_temperature = 0.3;
+    double ai_local_llm_repeat_penalty = 1.1;
     bool ai_local_embedding_enabled = true;
     std::string models_dir = "cores/models";
 

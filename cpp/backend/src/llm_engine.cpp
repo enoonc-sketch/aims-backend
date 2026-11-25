@@ -5,12 +5,13 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
+
+#include "dlfcn_compat.h"
 
 #include <curl/curl.h>
 
@@ -128,8 +129,17 @@ struct LlamaApi {
     bool load(const std::string &path) {
         // libllama links against libggml in the same directory: load it
         // first (RTLD_GLOBAL) so the loader finds it without LD_LIBRARY_PATH.
+        // Windows: llama.dll's ggml imports resolve from the application
+        // directory automatically; preloading the same names is harmless
+        // belt-and-braces (missing files are skipped).
         std::string dir = fs::path(path).parent_path().string();
-        for (const char *dep : {"libggml.so", "libggml-cpu.so", "libggml-base.so"}) {
+#ifdef _WIN32
+        static const char *kDeps[] = {"ggml.dll", "ggml-base.dll", "ggml-cpu.dll",
+                                      "libomp.dll"};
+#else
+        static const char *kDeps[] = {"libggml.so", "libggml-cpu.so", "libggml-base.so"};
+#endif
+        for (const char *dep : kDeps) {
             std::string dep_path = dir + "/" + dep;
             std::error_code ec;
             if (fs::is_regular_file(dep_path, ec))
@@ -176,11 +186,28 @@ std::string find_llama_lib() {
     if (env && *env) {
         std::string e(env);
         std::error_code ec;
-        if (fs::is_directory(e, ec))
+        if (fs::is_directory(e, ec)) {
+#ifdef _WIN32
+            candidates.push_back(e + "/llama.dll");
+#else
             candidates.push_back(e + "/libllama.so");
-        else
+#endif
+        } else {
             candidates.push_back(e);
+        }
     }
+#ifdef _WIN32
+    // Installed layout: llama.dll sits next to AIMS.exe (the installer
+    // stages it there; see cpp/installer/package-windows.ps1). Resolve the
+    // exe directory at runtime — no registry/env setup needed.
+    {
+        char exe_path[MAX_PATH] = {0};
+        if (::GetModuleFileNameA(nullptr, exe_path, MAX_PATH) > 0) {
+            std::string dir = fs::path(exe_path).parent_path().string();
+            candidates.push_back(dir + "/llama.dll");
+        }
+    }
+#else
     const char *home = std::getenv("HOME");
     if (home && *home) {
         candidates.push_back(std::string(home) +
@@ -190,6 +217,7 @@ std::string find_llama_lib() {
     candidates.push_back("/usr/lib/x86_64-linux-gnu/libllama.so");
     candidates.push_back("/usr/local/lib/libllama.so");
     candidates.push_back("/usr/lib/libllama.so");
+#endif
     for (const auto &c : candidates) {
         std::error_code ec;
         if (fs::is_regular_file(c, ec)) return c;
@@ -343,6 +371,13 @@ public:
         std::vector<llama_token> out_tokens;
         std::string running;  // detokenized pieces so far, for stop-string checks
         int pos = static_cast<int>(tokens.size());
+        // Deterministic RNG for this generation: FNV-1a over the prompt
+        // tokens, so the same prompt + model gives the same output.
+        uint64_t rng_state = 1469598103934665603ull;
+        for (llama_token t : tokens) {
+            rng_state ^= static_cast<uint64_t>(static_cast<uint32_t>(t));
+            rng_state *= 1099511628211ull;
+        }
         for (int step = 0; step < max_new; ++step) {
             // get_logits_ith indexes TOKENS within the last decoded batch
             // (llama-cpp-python passes the last prompt token's index):
@@ -353,14 +388,13 @@ public:
             float *logits = api_.get_logits_ith(
                 ctx_, step == 0 ? static_cast<int32_t>(tokens.size()) - 1 : 0);
             if (!logits) break;
-            int32_t best = 0;
-            float best_v = logits[0];
-            for (int32_t i = 1; i < n_vocab; ++i) {
-                if (logits[i] > best_v) {
-                    best_v = logits[i];
-                    best = i;
-                }
-            }
+            // Temperature sampling + repetition penalty (stage-3 decode
+            // fix): greedy argmax loops on diagnose polish with the small
+            // Qwen 0.5B model. sample_next_token mutates the logits
+            // buffer in place (penalty, then softmax) — safe: the logits
+            // are re-derived from the next decode step.
+            int32_t best = sample_next_token(logits, n_vocab, out_tokens, temperature_,
+                                             repeat_penalty_, rng_state);
             // Stop on any end-of-generation token (llama-cpp-python checks
             // llama_token_is_eog, not just token_eos — some models end
             // with a different EOG token than their eos).
@@ -369,11 +403,11 @@ public:
             if (is_eog) break;
             out_tokens.push_back(best);
             // Stop-string check on the generated text, like
-            // llama-cpp-python's `create_completion`: a small model under
-            // greedy decoding can emit "<|im_end|>" as ordinary text
-            // (imitating a transcript) instead of the real EOG token, and
-            // then keep inventing fake turns. Detokenize just this token's
-            // piece and watch the running text for a ChatML marker.
+            // llama-cpp-python's `create_completion`: a small model can emit
+            // "<|im_end|>" as ordinary text (imitating a transcript) instead
+            // of the real EOG token, and then keep inventing fake turns.
+            // Detokenize just this token's piece and watch the running text
+            // for a ChatML marker.
             {
                 llama_token tok = best;
                 // One token's piece can be up to the model's max token
@@ -392,6 +426,10 @@ public:
                     running.find("<|im_start|>") != std::string::npos ||
                     running.find("<|endoftext|>") != std::string::npos)
                     break;
+                // Repetition backstop: stop early instead of burning the
+                // whole token budget on a loop (the final answer is cut
+                // at the repeat below, so the looped tail never ships).
+                if (has_repeated_sentence(running)) break;
             }
             llama_token tok = best;
             llama_batch b = api_.batch_get_one(&tok, 1, pos, 0);
@@ -406,7 +444,11 @@ public:
                                   static_cast<int32_t>(out_tokens.size()), buf.data(),
                                   static_cast<int32_t>(buf.size()), false, false);
         if (out < 0) return std::nullopt;
-        std::string answer = truncate_at_chat_stop(buf.substr(0, static_cast<size_t>(out)));
+        // Cut a looped tail first (a loop that slipped past the early stop
+        // still comes back without its repeated sentences), then the
+        // ChatML-marker cut.
+        std::string answer = truncate_at_chat_stop(
+            truncate_at_repetition(buf.substr(0, static_cast<size_t>(out))));
         // Trim like Python (strip()).
         size_t a = answer.find_first_not_of(" \t\r\n");
         size_t b = answer.find_last_not_of(" \t\r\n");
@@ -451,6 +493,8 @@ public:
     }
 
     void set_max_tokens(int n) { max_tokens_ = n; }
+    void set_temperature(double t) { temperature_ = t; }
+    void set_repeat_penalty(double p) { repeat_penalty_ = p; }
 
 private:
     LlamaApi &api_;
@@ -460,6 +504,12 @@ private:
     bool embedding_ = false;
     int n_embd_ = 0;
     int max_tokens_ = 512;
+    // Decode strategy (stage-3 decode fix): temperature sampling aligned
+    // with Python (0.3) + repetition penalty (1.1). Set from Settings in
+    // make_llama_engine; tunable via AI_LOCAL_LLM_TEMPERATURE /
+    // AI_LOCAL_LLM_REPEAT_PENALTY.
+    double temperature_ = 0.3;
+    double repeat_penalty_ = 1.1;
     std::mutex mutex_;
 };
 
@@ -682,6 +732,133 @@ std::string truncate_at_chat_stop(const std::string &text) {
     return b == std::string::npos ? std::string() : out.substr(0, b + 1);
 }
 
+namespace {
+
+// xorshift64* — tiny deterministic RNG (no <random> engine state to carry;
+// seeded per chat() call from the prompt tokens).
+uint64_t xorshift64star(uint64_t &state) {
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    return state * 0x2545F4914F6CDD1Dull;
+}
+
+double uniform01(uint64_t &state) {
+    // 53 random bits -> [0, 1).
+    return static_cast<double>(xorshift64star(state) >> 11) * (1.0 / 9007199254740992.0);
+}
+
+std::string normalize_sentence(const std::string &s) {
+    std::string out;
+    bool last_space = true;  // also trims leading whitespace
+    for (char c : s) {
+        if (std::isspace(static_cast<unsigned char>(c))) {
+            if (!last_space) out += ' ';
+            last_space = true;
+        } else {
+            out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            last_space = false;
+        }
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+// Split into sentences on '.', '!', '?' followed by whitespace/end.
+// The terminator stays attached to its sentence.
+std::vector<std::string> split_sentences(const std::string &text) {
+    std::vector<std::string> out;
+    size_t start = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        char c = text[i];
+        if ((c == '.' || c == '!' || c == '?') &&
+            (i + 1 >= text.size() ||
+             std::isspace(static_cast<unsigned char>(text[i + 1])))) {
+            size_t end = i + 1;
+            out.push_back(text.substr(start, end - start));
+            start = end;
+        }
+    }
+    if (start < text.size()) out.push_back(text.substr(start));
+    return out;
+}
+
+}  // namespace
+
+int32_t sample_next_token(float *logits, int32_t n_vocab,
+                          const std::vector<int32_t> &recent, double temperature,
+                          double repeat_penalty, uint64_t &rng_state) {
+    if (!logits || n_vocab <= 0) return 0;
+    if (repeat_penalty != 1.0 && !recent.empty()) {
+        // CTRL-style repetition penalty on tokens emitted so far.
+        std::vector<bool> seen(static_cast<size_t>(n_vocab), false);
+        for (int32_t t : recent) {
+            if (t < 0 || t >= n_vocab || seen[static_cast<size_t>(t)]) continue;
+            seen[static_cast<size_t>(t)] = true;
+            if (logits[t] > 0)
+                logits[t] = static_cast<float>(logits[t] / repeat_penalty);
+            else
+                logits[t] = static_cast<float>(logits[t] * repeat_penalty);
+        }
+    }
+    if (temperature <= 0.0) {
+        int32_t best = 0;
+        for (int32_t i = 1; i < n_vocab; ++i)
+            if (logits[i] > logits[best]) best = i;
+        return best;
+    }
+    float max_logit = logits[0];
+    for (int32_t i = 1; i < n_vocab; ++i)
+        if (logits[i] > max_logit) max_logit = logits[i];
+    // Temperature-softmax (subtract max for numerical stability).
+    double sum = 0;
+    for (int32_t i = 0; i < n_vocab; ++i) {
+        double p = std::exp((static_cast<double>(logits[i]) - max_logit) / temperature);
+        logits[i] = static_cast<float>(p);  // reuse the buffer as probabilities
+        sum += p;
+    }
+    double draw = uniform01(rng_state) * sum;
+    double acc = 0;
+    for (int32_t i = 0; i < n_vocab; ++i) {
+        acc += logits[i];
+        if (draw < acc) return i;
+    }
+    return n_vocab - 1;
+}
+
+bool has_repeated_sentence(const std::string &text) {
+    return truncate_at_repetition(text) != text;
+}
+
+std::string truncate_at_repetition(const std::string &text) {
+    auto sentences = split_sentences(text);
+    if (sentences.size() < 3) return text;
+    // Look at the last 8 sentences: if any sentence (len >= 10 after
+    // normalisation) appears 3+ times, cut just before its SECOND
+    // occurrence — the looped tail starts there.
+    size_t window_start = sentences.size() > 8 ? sentences.size() - 8 : 0;
+    for (size_t i = window_start; i < sentences.size(); ++i) {
+        std::string norm = normalize_sentence(sentences[i]);
+        if (norm.size() < 10) continue;
+        size_t count = 0;
+        size_t second = std::string::npos;
+        for (size_t j = i; j < sentences.size(); ++j) {
+            if (normalize_sentence(sentences[j]) == norm) {
+                ++count;
+                if (count == 2) second = j;
+                if (count >= 3) break;
+            }
+        }
+        if (count >= 3 && second != std::string::npos) {
+            std::string out;
+            for (size_t k = 0; k < second; ++k) out += sentences[k];
+            size_t b = out.find_last_not_of(" \t\r\n");
+            return b == std::string::npos ? std::string() : out.substr(0, b + 1);
+        }
+    }
+    return text;
+}
+
 bool llama_backend_available() { return llama_api().lib != nullptr; }
 
 std::string llama_library_path() { return find_llama_lib(); }
@@ -724,6 +901,8 @@ std::shared_ptr<LlmEngine> make_llama_engine(const std::string &model_path, bool
     auto engine = std::make_shared<LlamaCppEngine>(api, model, ctx,
                                                    static_cast<int>(cparams.n_ctx), embedding, n_embd);
     engine->set_max_tokens(settings.ai_local_llm_max_tokens);
+    engine->set_temperature(settings.ai_local_llm_temperature);
+    engine->set_repeat_penalty(settings.ai_local_llm_repeat_penalty);
     return engine;
 }
 
