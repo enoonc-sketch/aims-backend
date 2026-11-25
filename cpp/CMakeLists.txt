@@ -11,6 +11,14 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Windows: windows.h defines min/max macros that break std::min/std::max
+# (MSVC C2589, CI run #7 attempt 2). Define NOMINMAX for every target in
+# this tree; the (std::min)() parenthesised form is also used at the sites
+# CI flagged, as defence in depth.
+if(WIN32)
+  add_compile_definitions(NOMINMAX)
+endif()
+
 # Windows: vcpkg manifest mode provides Drogon/GTest/Qt when the toolchain
 # file is passed (-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake).
 # Linux sandbox: the same toolchain file is required too (T decision
