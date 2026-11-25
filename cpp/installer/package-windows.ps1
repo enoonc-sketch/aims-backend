@@ -8,6 +8,10 @@
     Steps (run on Windows, MSVC 2022 + vcpkg + Qt 6.8 LTS + Inno Setup 6):
       1. cmake configure + build (unless -SkipBuild) with the vcpkg
          toolchain in manifest mode (cpp/vcpkg.json — NOT modified).
+         NOTE: while microsoft/onnxruntime returns 404 upstream, this
+         in-script build path still fails at manifest install — CI avoids
+         it with -SkipBuild and configures via the workflow instead (classic
+         vcpkg install + NuGet onnxruntime, see cpp-stage6-windows.yml).
       2. Stage: copy build\Release\AIMS.exe + the vcpkg runtime DLLs CMake
          already placed next to it into installer_output\qt-staging\.
       3. windeployqt: collect the Qt runtime (Widgets/Network/Charts,
@@ -18,13 +22,21 @@
       5. ISCC.exe compiles cpp/installer/AIMS-Qt.iss ->
          installer_output\AIMS-Qt-<version>-x64-Setup.exe.
 
-    Local LLM (llama.cpp) is NOT bundled yet: the backend dlopens the
-    llama runtime at runtime (AIMS_LLAMA_LIB) and degrades gracefully
-    without it (local chat/embedding unavailable, everything else works).
-    Pass -LlamaDir <dir with llama DLLs> to copy them into staging when a
-    llama.cpp Windows build is available; otherwise a warning is printed
-    and the installer is still produced. Resolving the Windows llama
-    runtime is a stage-7 packaging item (see stage 6 report §6).
+    Local LLM (llama.cpp) — decision 2026-11-25 (was a stage-7 open item):
+    the installer BUNDLES the official llama.cpp Windows CPU release
+    binaries by default: package-windows.ps1 downloads
+    llama-<release>-bin-win-cpu-x64.zip from github.com/ggerganov/llama.cpp
+    (pinned release, see -LlamaRelease; verified 2026-11-25: b12686 ships
+    llama.dll + ggml.dll/ggml-base.dll/ggml-cpu.dll + libomp.dll) and
+    stages the DLLs next to AIMS.exe, where the backend finds llama.dll
+    (see llm_engine.cpp find_llama_lib). Only the DLLs are staged:
+    llama-server.exe / llama-cli.exe are NOT bundled — the backend dlopens
+    llama.dll directly and never shells out to llama-server. Pass
+    -LlamaDir <dir with llama DLLs> to use a local copy instead, or
+    -NoLlama to skip bundling (installer still builds; local chat/embedding
+    stays unavailable until the DLLs are added). A failed download FAILS
+    the packaging step instead of warning and continuing — a silent
+    missing runtime used to be the default, and it shipped broken local LLM.
 
     This script has NOT been run on Windows yet (Linux sandbox has no
     windeployqt/Inno); the CI workflow cpp-stage6-windows.yml runs it.
@@ -36,8 +48,10 @@ param(
     [string]$Windeployqt = "",
     [string]$IsccPath = "",
     [string]$LlamaDir = "",
+    [string]$LlamaRelease = "b12686",
     [string]$AppVersion = "0.1.0",
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$NoLlama
 )
 
 $ErrorActionPreference = "Stop"
@@ -59,7 +73,7 @@ if (-not $SkipBuild) {
 }
 
 $exe = Join-Path $RepoRoot "$BuildDir\$Configuration\AIMS.exe"
-if (-not $exe) { $exe = Join-Path $RepoRoot "$BuildDir\app\$Configuration\AIMS.exe" }
+if (-not (Test-Path $exe)) { $exe = Join-Path $RepoRoot "$BuildDir\app\$Configuration\AIMS.exe" }
 if (-not (Test-Path $exe)) { throw "AIMS.exe not found under $BuildDir (tried $exe)" }
 
 if (Test-Path $Staging) { Remove-Item $Staging -Recurse -Force }
@@ -83,10 +97,35 @@ if (-not (Test-Path (Join-Path $Staging "onnxruntime.dll"))) {
     throw "onnxruntime.dll missing from staging (vcpkg runtime DLLs must sit next to AIMS.exe)"
 }
 if ($LlamaDir -and (Test-Path $LlamaDir)) {
+    # Explicit local copy wins over the download.
     Copy-Item (Join-Path $LlamaDir "*.dll") $Staging -ErrorAction SilentlyContinue
     Write-Host "Copied llama.cpp DLLs from $LlamaDir"
+} elseif ($NoLlama) {
+    Write-Warning "llama.cpp runtime NOT staged (-NoLlama): local LLM chat/embedding will be unavailable until the llama DLLs are added."
 } else {
-    Write-Warning "No llama.cpp runtime staged (-LlamaDir not given): local LLM chat/embedding will be unavailable until the llama DLLs are added (stage-7 item)."
+    # Default: fetch the official llama.cpp Windows CPU release binaries.
+    # The zip (~25 MB) is cached under installer_output so re-runs do not
+    # re-download; delete the zip to force a fresh download.
+    $llamaZip = Join-Path $OutputDir "llama-$LlamaRelease-bin-win-cpu-x64.zip"
+    $llamaExtract = Join-Path $OutputDir "llama-$LlamaRelease"
+    if (-not (Test-Path $llamaZip)) {
+        $llamaUrl = "https://github.com/ggerganov/llama.cpp/releases/download/$LlamaRelease/llama-$LlamaRelease-bin-win-cpu-x64.zip"
+        Write-Host "Downloading llama.cpp $LlamaRelease ..."
+        Invoke-WebRequest -Uri $llamaUrl -OutFile $llamaZip -UseBasicParsing
+    }
+    if (Test-Path $llamaExtract) { Remove-Item $llamaExtract -Recurse -Force }
+    Expand-Archive -Path $llamaZip -DestinationPath $llamaExtract -Force
+    foreach ($dll in @("llama.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll", "libomp.dll")) {
+        $src = Join-Path $llamaExtract $dll
+        if (Test-Path $src) { Copy-Item $src $Staging }
+    }
+    # ggml also ships per-arch CPU DLLs (ggml-cpu-haswell.dll, ...);
+    # llama.dll loads the one matching the host CPU, so stage them all.
+    Copy-Item (Join-Path $llamaExtract "ggml-cpu-*.dll") $Staging -ErrorAction SilentlyContinue
+    if (-not (Test-Path (Join-Path $Staging "llama.dll"))) {
+        throw "llama.dll missing after staging llama.cpp $LlamaRelease (checked $llamaExtract)"
+    }
+    Write-Host "Staged llama.cpp $LlamaRelease DLLs (llama.dll + ggml/libomp)"
 }
 
 if (-not $IsccPath) {
