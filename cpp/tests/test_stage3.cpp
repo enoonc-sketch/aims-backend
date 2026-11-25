@@ -17,15 +17,45 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <thread>
 
+#ifdef _WIN32
+// Winsock2 provides the socket APIs on Windows; the POSIX headers do
+// not exist on MSVC (C1083). Same shim as comm_test.cpp.
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
-#include <gtest/gtest.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
+#include <gtest/gtest.h>
 
 #include <nlohmann/json.hpp>
+
+#ifdef _WIN32
+// SOCKET is UINT_PTR on Windows (not int) and closes with closesocket.
+using socket_t = SOCKET;
+#define CLOSE_SOCKET closesocket
+#define SOCK_SHUT_RDWR SD_BOTH
+#else
+using socket_t = int;
+#define CLOSE_SOCKET close
+#define SOCK_SHUT_RDWR SHUT_RDWR
+#endif
+
+// Socket calls require Winsock to be initialised (WSAStartup).
+inline void ensure_winsock() {
+#ifdef _WIN32
+    static std::once_flag once;
+    std::call_once(once, [] {
+        WSADATA wsa{};
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+    });
+#endif
+}
 
 #include "ai_cores.h"
 #include "ai_generate.h"
@@ -138,6 +168,7 @@ TEST(Mirrors, Describe) {
 class RangeServer {
 public:
     explicit RangeServer(std::string payload) : payload_(std::move(payload)) {
+        ensure_winsock();
         sock_ = socket(AF_INET, SOCK_STREAM, 0);
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
@@ -153,8 +184,8 @@ public:
     }
     ~RangeServer() {
         stop_ = true;
-        shutdown(sock_, SHUT_RDWR);
-        close(sock_);
+        shutdown(sock_, SOCK_SHUT_RDWR);
+        CLOSE_SOCKET(sock_);
         if (thread_.joinable()) thread_.join();
     }
     int port() const { return port_; }
@@ -165,11 +196,11 @@ public:
 private:
     void serve() {
         while (!stop_) {
-            int fd = accept(sock_, nullptr, nullptr);
-            if (fd < 0) break;
+            socket_t fd = accept(sock_, nullptr, nullptr);
+            if (fd == static_cast<socket_t>(-1)) break;
             std::string req;
             char buf[4096];
-            ssize_t n = recv(fd, buf, sizeof(buf) - 1, 0);
+            auto n = recv(fd, buf, sizeof(buf) - 1, 0);
             if (n > 0) {
                 buf[n] = '\0';
                 req = buf;
@@ -200,11 +231,11 @@ private:
                                "Content-Length: " + std::to_string(body.size()) + "\r\n" +
                                extra_headers + "Connection: close\r\n\r\n" + body;
             send(fd, resp.data(), resp.size(), 0);
-            close(fd);
+            CLOSE_SOCKET(fd);
         }
     }
     std::string payload_;
-    int sock_ = -1;
+    socket_t sock_ = static_cast<socket_t>(-1);
     int port_ = 0;
     std::atomic<bool> stop_{false};
     std::thread thread_;

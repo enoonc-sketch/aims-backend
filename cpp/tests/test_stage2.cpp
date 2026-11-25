@@ -15,18 +15,46 @@
 #include <algorithm>
 #include <gtest/gtest.h>
 
+#ifdef _WIN32
+// Winsock2 provides the socket APIs on Windows; the POSIX headers do
+// not exist on MSVC (C1083). Same shim as comm_test.cpp.
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
-#include <sqlite3.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
+#include <sqlite3.h>
 
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <thread>
+
+#ifdef _WIN32
+// SOCKET is UINT_PTR on Windows (not int) and closes with closesocket.
+using socket_t = SOCKET;
+#define CLOSE_SOCKET closesocket
+#else
+using socket_t = int;
+#define CLOSE_SOCKET close
+#endif
+
+// Socket calls require Winsock to be initialised (WSAStartup).
+inline void ensure_winsock() {
+#ifdef _WIN32
+    static std::once_flag once;
+    std::call_once(once, [] {
+        WSADATA wsa{};
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+    });
+#endif
+}
 
 #include <nlohmann/json.hpp>
 
@@ -658,10 +686,11 @@ namespace {
 
 struct ModbusSim {
     int port = 0;
-    int listen_fd = -1;
+    socket_t listen_fd = static_cast<socket_t>(-1);
     std::atomic<bool> stop{false};
     std::thread worker;
     void start() {
+        ensure_winsock();
         listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
@@ -679,12 +708,15 @@ struct ModbusSim {
                 FD_ZERO(&rfds);
                 FD_SET(listen_fd, &rfds);
                 timeval tv{0, 100000};
-                if (::select(listen_fd + 1, &rfds, nullptr, nullptr, &tv) <= 0)
+                // First select() arg is ignored on Windows; the cast keeps
+                // the SOCKET value from truncating with a warning.
+                if (::select(static_cast<int>(listen_fd) + 1, &rfds, nullptr, nullptr, &tv) <=
+                    0)
                     continue;
-                int fd = ::accept(listen_fd, nullptr, nullptr);
-                if (fd < 0) continue;
+                socket_t fd = ::accept(listen_fd, nullptr, nullptr);
+                if (fd == static_cast<socket_t>(-1)) continue;
                 uint8_t req[260];
-                ssize_t n = ::recv(fd, req, sizeof(req), 0);
+                auto n = ::recv(fd, req, sizeof(req), 0);
                 if (n >= 12) {
                     uint8_t func = req[7];
                     int address = (req[8] << 8) | req[9];
@@ -730,14 +762,14 @@ struct ModbusSim {
                     }
                     ::send(fd, resp, rlen, 0);
                 }
-                ::close(fd);
+                CLOSE_SOCKET(fd);
             }
         });
     }
     void stop_server() {
         stop = true;
         if (worker.joinable()) worker.join();
-        if (listen_fd >= 0) ::close(listen_fd);
+        if (listen_fd != static_cast<socket_t>(-1)) CLOSE_SOCKET(listen_fd);
     }
 };
 
