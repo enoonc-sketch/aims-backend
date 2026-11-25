@@ -34,7 +34,9 @@
 #include <filesystem>
 #include <iostream>
 #include <thread>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 #include "login_dialog.h"
 #include "main_window.h"
@@ -70,6 +72,7 @@ bool waitForBackend(int port, int timeoutMs) {
     return false;
 }
 
+#ifndef _WIN32
 int g_signalFd[2] = {-1, -1};
 
 void onUnixSignal(int) {
@@ -109,6 +112,12 @@ void installQuitOnSignal(QApplication *app) {
     std::signal(SIGTERM, &onUnixSignal);
     std::signal(SIGINT, &onUnixSignal);
 }
+#else
+// Windows has no POSIX pipe()/read()/write() for signal forwarding and no
+// SIGTERM semantics: nothing to install; the Qt loop quits via the main
+// window close path.
+void installQuitOnSignal(QApplication *) {}
+#endif
 
 void printUsage() {    std::cout << "AIMS single-process app (Qt frontend + in-process HTTP backend)\n"
                  "\n"
