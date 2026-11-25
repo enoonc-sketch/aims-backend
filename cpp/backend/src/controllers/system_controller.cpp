@@ -5,9 +5,21 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <regex>
 #include <set>
 
+#ifdef _WIN32
+// Winsock2 provides the socket APIs (inet_pton/getaddrinfo/socket/...);
+// the POSIX headers do not exist on MSVC (C1083). winsock2.h comes before
+// windows.h (see Microsoft's documented include order). sys/stat.h and
+// sys/types.h exist in the MSVC CRT and are kept.
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#else
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -16,6 +28,7 @@
 #include <sys/types.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+#endif
 
 #include <cstring>
 
@@ -1700,7 +1713,9 @@ void SystemController::securityCheck(
             if (path.empty()) continue;
             struct stat st;
             if (stat(path.c_str(), &st) != 0) continue;
-            mode_t mode = st.st_mode & 0777;
+            // mode_t is not defined by the MSVC CRT headers; st_mode is an
+            // unsigned integer type on both platforms.
+            unsigned mode = static_cast<unsigned>(st.st_mode) & 0777;
             if (mode & 0077) {
                 char buf[16];
                 std::snprintf(buf, sizeof(buf), "0o%o", mode);
@@ -2039,7 +2054,31 @@ normalize_network(const nlohmann::json &values,
     return {clean, errors};
 }
 
+#ifdef _WIN32
+// SOCKET is UINT_PTR on Windows (not int) and closes with closesocket;
+// comm_test.cpp uses the same shim.
+using socket_t = SOCKET;
+#define CLOSE_SOCKET closesocket
+#else
+using socket_t = int;
+#define CLOSE_SOCKET close
+#endif
+
+#ifdef _WIN32
+// getaddrinfo/gethostname require Winsock to be initialised (WSAStartup).
+void ensure_winsock() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        WSADATA wsa{};
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+    });
+}
+#endif
+
 std::vector<std::string> local_ipv4_addresses() {
+#ifdef _WIN32
+    ensure_winsock();
+#endif
     std::vector<std::string> addrs;
     char hostname[256] = {0};
     if (gethostname(hostname, sizeof(hostname)) == 0) {
@@ -2062,8 +2101,8 @@ std::vector<std::string> local_ipv4_addresses() {
         }
     }
     if (addrs.empty()) {
-        int fd = socket(AF_INET, SOCK_DGRAM, 0);
-        if (fd >= 0) {
+        socket_t fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd != static_cast<socket_t>(-1)) {
             struct sockaddr_in dest {};
             dest.sin_family = AF_INET;
             dest.sin_port = htons(80);
@@ -2079,7 +2118,7 @@ std::vector<std::string> local_ipv4_addresses() {
                     }
                 }
             }
-            close(fd);
+            CLOSE_SOCKET(fd);
         }
     }
     return addrs;
@@ -2121,6 +2160,9 @@ nlohmann::json network_snapshot() {
 
 // TCP connect with timeout; returns {ok, detail}.
 std::pair<bool, std::string> tcp_connect(const std::string &host, int port, double timeout_s) {
+#ifdef _WIN32
+    ensure_winsock();
+#endif
     auto t0 = std::chrono::steady_clock::now();
     struct addrinfo hints {};
     hints.ai_family = AF_UNSPEC;
@@ -2133,25 +2175,47 @@ std::pair<bool, std::string> tcp_connect(const std::string &host, int port, doub
     bool ok = false;
     std::string detail;
     for (auto *p = res; p; p = p->ai_next) {
-        int fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-        if (fd < 0) continue;
+        socket_t fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (fd == static_cast<socket_t>(-1)) continue;
+#ifdef _WIN32
+        // SO_RCVTIMEO/SO_SNDTIMEO take a DWORD (milliseconds) on Windows,
+        // not struct timeval; suseconds_t does not exist on MSVC.
+        DWORD timeout_ms = static_cast<DWORD>(timeout_s * 1000.0);
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO,
+                   reinterpret_cast<const char *>(&timeout_ms), sizeof(timeout_ms));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO,
+                   reinterpret_cast<const char *>(&timeout_ms), sizeof(timeout_ms));
+#else
         struct timeval tv;
         tv.tv_sec = static_cast<time_t>(timeout_s);
         tv.tv_usec = static_cast<suseconds_t>((timeout_s - tv.tv_sec) * 1000000);
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#endif
         if (connect(fd, p->ai_addr, p->ai_addrlen) == 0) {
             ok = true;
             auto ms = static_cast<int>(
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
                     .count());
             detail = "TCP 握手成功（" + std::to_string(ms) + " ms）";
-            close(fd);
+            CLOSE_SOCKET(fd);
             break;
         }
         // Python reports socket errors as "{TypeName}: {exc}", e.g.
         // "ConnectionRefusedError: [Errno 111] Connection refused".
+#ifdef _WIN32
+        // Winsock reports errors via WSAGetLastError, not errno; translate
+        // to the POSIX codes the mapping below expects.
+        int e = WSAGetLastError();
+        if (e == WSAECONNREFUSED) e = ECONNREFUSED;
+        else if (e == WSAETIMEDOUT) e = ETIMEDOUT;
+        else if (e == WSAECONNRESET) e = ECONNRESET;
+        else if (e == WSAECONNABORTED) e = ECONNABORTED;
+        else if (e == WSAEHOSTUNREACH) e = EHOSTUNREACH;
+        else if (e == WSAENETUNREACH) e = ENETUNREACH;
+#else
         int e = errno;
+#endif
         std::string ename = "OSError";
         std::string emsg = std::string("[Errno ") + std::to_string(e) + "] " + std::strerror(e);
         if (e == ECONNREFUSED) ename = "ConnectionRefusedError";
@@ -2159,7 +2223,7 @@ std::pair<bool, std::string> tcp_connect(const std::string &host, int port, doub
         else if (e == ECONNRESET) ename = "ConnectionResetError";
         else if (e == ECONNABORTED) ename = "ConnectionAbortedError";
         detail = ename + ": " + emsg;
-        close(fd);
+        CLOSE_SOCKET(fd);
     }
     freeaddrinfo(res);
     if (!ok && detail.empty()) detail = "Connection failed";
@@ -2770,8 +2834,22 @@ void SystemController::listComponents(
     if (!require_user(req, err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json components = nlohmann::json::array();
+#ifdef _WIN32
+    // Windows has no uname(2): report the processor architecture instead.
+    std::string machine = "unknown";
+    SYSTEM_INFO si{};
+    GetNativeSystemInfo(&si);
+    switch (si.wProcessorArchitecture) {
+        case PROCESSOR_ARCHITECTURE_AMD64: machine = "x86_64"; break;
+        case PROCESSOR_ARCHITECTURE_ARM64: machine = "ARM64"; break;
+        case PROCESSOR_ARCHITECTURE_INTEL: machine = "x86"; break;
+        default: break;
+    }
+#else
     struct utsname un {};
     uname(&un);
+    std::string machine = un.machine;
+#endif
     std::string cwd = std::filesystem::current_path().string();
     auto comp = [&](const std::string &name, const std::string &category,
                     const nlohmann::json &version, const nlohmann::json &arch,
@@ -2787,7 +2865,7 @@ void SystemController::listComponents(
         c["license"] = license;
         return c;
     };
-    nlohmann::json backend = comp("Backend (FastAPI)", "service", "1.0.14", un.machine, cwd,
+    nlohmann::json backend = comp("Backend (FastAPI)", "service", "1.0.14", machine, cwd,
                                   "running", "proprietary");
     backend["python"] = nullptr;
     components.push_back(backend);
