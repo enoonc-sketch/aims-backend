@@ -245,7 +245,7 @@ DownloadResult download_binary(const std::string &primary_url,
                                  msg.find("错误状态码 504") != std::string::npos;
                 if (attempt < attempts_per_url && retryable) {
                     std::this_thread::sleep_for(
-                        std::chrono::seconds(std::min(1 << attempt, 10)));
+                        std::chrono::seconds((std::min)(1 << attempt, 10)));
                     continue;
                 }
                 break;

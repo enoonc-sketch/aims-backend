@@ -255,7 +255,7 @@ std::string fit_text(LlamaApi &api, llama_model *model, const std::string &text,
                          static_cast<int32_t>(toks.size()), false, false);
     if (n < 0) {
         // Tokenizer unavailable — conservative char cap.
-        size_t cap = static_cast<size_t>(std::max(budget, 1));
+        size_t cap = static_cast<size_t>((std::max)(budget, 1));
         if (text.size() <= cap) return text;
         return text.substr(0, cap / 2) + kTruncMark + text.substr(text.size() - cap / 2);
     }
@@ -264,7 +264,7 @@ std::string fit_text(LlamaApi &api, llama_model *model, const std::string &text,
     int mark_n = api.tokenize(model, kTruncMark.c_str(), static_cast<int32_t>(kTruncMark.size()),
                               mark_toks.data(), static_cast<int32_t>(mark_toks.size()), false, false);
     if (mark_n < 0) mark_n = 4;
-    int keep = std::max(budget - mark_n, 2);
+    int keep = (std::max)(budget - mark_n, 2);
     int head_n = static_cast<int>(keep * head_ratio);
     int tail_n = keep - head_n;
     auto detok = [&](const llama_token *t, int cnt) {
@@ -309,14 +309,14 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         int max_new = max_tokens_;
         int overhead = 64;
-        int system_budget = std::max((n_ctx_ - max_new - overhead) / 4, 64);
+        int system_budget = (std::max)((n_ctx_ - max_new - overhead) / 4, 64);
         std::string sys = system ? fit_text(api_, model_, *system, system_budget) : "";
         int sys_tokens = 0;
         if (!sys.empty()) {
             auto t = tokenize_all(api_, model_, sys, false);
             sys_tokens = static_cast<int>(t.size());
         }
-        int prompt_budget = std::max(n_ctx_ - max_new - overhead - sys_tokens, 128);
+        int prompt_budget = (std::max)(n_ctx_ - max_new - overhead - sys_tokens, 128);
         std::string fitted = fit_text(api_, model_, prompt, prompt_budget);
 
         // Build the chat-templated prompt; fall back to plain text when the
@@ -462,7 +462,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         std::vector<std::vector<float>> out;
         for (const auto &text : texts) {
-            std::string fitted = fit_text(api_, model_, text, std::max(n_ctx_ - 8, 16), 0.8);
+            std::string fitted = fit_text(api_, model_, text, (std::max)(n_ctx_ - 8, 16), 0.8);
             auto tokens = tokenize_all(api_, model_, fitted, true);
             if (tokens.empty()) return std::nullopt;
             api_.kv_cache_clear(ctx_);

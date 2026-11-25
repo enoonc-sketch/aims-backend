@@ -11,7 +11,11 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>  // GetCurrentProcessId (no getpid/unistd.h on MSVC)
+#else
 #include <unistd.h>
+#endif
 
 #include "sql_util.h"
 #include "util_time.h"
@@ -78,7 +82,11 @@ double round2(double v) { return std::round(v * 100.0) / 100.0; }
 
 nlohmann::json process_stats() {
     nlohmann::json out;
+#ifdef _WIN32
+    out["pid"] = static_cast<int64_t>(GetCurrentProcessId());
+#else
     out["pid"] = static_cast<int64_t>(getpid());
+#endif
     int64_t threads = 0, rss = 0;
     std::ifstream f("/proc/self/status");
     std::string line;

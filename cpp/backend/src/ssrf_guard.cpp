@@ -1,8 +1,19 @@
 // SSRF guard — mirrors app/services/ssrf_guard.py.
 #include "ssrf_guard.h"
 
+#ifdef _WIN32
+// Winsock2 provides inet_pton/inet_ntop/getaddrinfo/freeaddrinfo on
+// Windows; the POSIX headers do not exist on MSVC (C1083). winsock2.h
+// comes before windows.h (see Microsoft's documented include order).
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+
+#include <mutex>
+#else
 #include <arpa/inet.h>
 #include <netdb.h>
+#endif
 
 #include <cstring>
 #include <set>
@@ -12,6 +23,18 @@
 
 namespace aims::ssrf {
 namespace {
+
+#ifdef _WIN32
+// getaddrinfo/gethostname require Winsock to be initialised (WSAStartup);
+// inet_pton/inet_ntop do not, but resolve_host() uses getaddrinfo.
+void ensure_winsock() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        WSADATA wsa{};
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+    });
+}
+#endif
 
 bool ip_is_private(const std::string &ip) {
     in_addr a{};
@@ -55,6 +78,9 @@ bool ip_is_private(const std::string &ip) {
 }
 
 std::vector<std::string> resolve_host(const std::string &host) {
+#ifdef _WIN32
+    ensure_winsock();
+#endif
     std::vector<std::string> ips;
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;

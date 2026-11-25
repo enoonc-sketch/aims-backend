@@ -41,11 +41,21 @@ bool which(const std::string &name) {
 
 std::string run_capture(const std::string &cmd) {
     std::string out;
+#ifdef _WIN32
+    // MSVC has no popen/pclose (C3861); the underscore-prefixed CRT
+    // versions are the equivalents (same pattern as engine_installer.cpp).
+    FILE *pipe = _popen(cmd.c_str(), "r");
+#else
     FILE *pipe = popen(cmd.c_str(), "r");
+#endif
     if (!pipe) return out;
     char buf[1024];
     while (std::fgets(buf, sizeof(buf), pipe)) out += buf;
+#ifdef _WIN32
+    _pclose(pipe);
+#else
     pclose(pipe);
+#endif
     return out;
 }
 

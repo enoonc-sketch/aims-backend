@@ -9,6 +9,10 @@
 #include <cmath>
 #include <filesystem>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace aims::onnxif {
 
 bool available() {
@@ -20,6 +24,22 @@ bool available() {
 }
 
 #ifdef AIMS_HAVE_ONNXRUNTIME
+#ifdef _WIN32
+namespace {
+// ORT 1.32 dropped the const char* Ort::Session constructor on Windows;
+// the overload takes const wchar_t* (or const Ort::Model&). Convert the
+// UTF-8 model path to UTF-16. Linux keeps the const char* overload.
+std::wstring widen_path(const std::string &s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring w(static_cast<size_t>(n - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
+    return w;
+}
+}  // namespace
+#endif
+
 double anomaly_ratio(const std::string &model_path,
                      const std::vector<double> &values) {
     if (values.empty() || !std::filesystem::exists(model_path)) return -1.0;
@@ -27,7 +47,12 @@ double anomaly_ratio(const std::string &model_path,
         Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "aims-if");
         Ort::SessionOptions opts;
         opts.SetIntraOpNumThreads(1);
+#ifdef _WIN32
+        std::wstring wpath = widen_path(model_path);
+        Ort::Session session(env, wpath.c_str(), opts);
+#else
         Ort::Session session(env, model_path.c_str(), opts);
+#endif
         Ort::AllocatorWithDefaultOptions alloc;
         auto input_name = session.GetInputNameAllocated(0, alloc);
         auto output_name = session.GetOutputNameAllocated(0, alloc);

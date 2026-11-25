@@ -733,7 +733,7 @@ std::string build_xlsx_template(const std::vector<std::string> &headers,
     for (size_t c = 0; c < ncols; ++c) {
         size_t longest = codepoint_count(headers[c]);
         for (const auto &r : rows)
-            if (c < r.size()) longest = std::max(longest, codepoint_count(r[c]));
+            if (c < r.size()) longest = (std::max)(longest, codepoint_count(r[c]));
         cols += "<col min=\"" + std::to_string(c + 1) + "\" max=\"" + std::to_string(c + 1) +
                 "\" width=\"" + std::to_string(std::max<size_t>(10, longest + 4)) +
                 "\" customWidth=\"1\"/>";

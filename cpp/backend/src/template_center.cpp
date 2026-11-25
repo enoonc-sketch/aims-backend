@@ -45,7 +45,7 @@ int version_tuple_cmp(const std::string &a, const std::string &b) {
         return out;
     };
     auto av = split(a), bv = split(b);
-    size_t n = std::max(av.size(), bv.size());
+    size_t n = (std::max)(av.size(), bv.size());
     for (size_t i = 0; i < n; ++i) {
         int x = i < av.size() ? av[i] : 0;
         int y = i < bv.size() ? bv[i] : 0;
