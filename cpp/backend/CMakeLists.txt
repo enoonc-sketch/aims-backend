@@ -193,6 +193,12 @@ target_include_directories(aims_core PUBLIC src ${CMAKE_CURRENT_BINARY_DIR})
 # (vcpkg) they fail with C1083/LNK1181 (CI run #9). Imported targets carry
 # the include dirs with them.
 target_link_libraries(aims_core PUBLIC Drogon::Drogon Jsoncpp_lib ${AIMS_SQLITE3_TARGET} ${AIMS_PQXX_TARGET} OpenSSL::Crypto OpenSSL::SSL ${AIMS_MODBUS_TARGET} ${AIMS_ONNX_TARGET} ${AIMS_CURL_TARGET} ${AIMS_ZLIB_TARGET})
+# Winsock (ssrf_guard / system_controller / modbus_client / comm_test use
+# socket APIs on Windows): link Ws2_32 explicitly instead of relying on it
+# arriving transitively via Drogon/trantor.
+if(WIN32)
+  target_link_libraries(aims_core PRIVATE ws2_32)
+endif()
 if(AIMS_HAVE_MODBUS)
   target_compile_definitions(aims_core PUBLIC AIMS_HAVE_MODBUS)
 endif()
