@@ -45,3 +45,23 @@ gtest_discover_tests(aims_chain_test)
 gtest_discover_tests(aims_stage2_test)
 gtest_discover_tests(aims_stage3_test)
 gtest_discover_tests(aims_stage4_test)
+
+# ONNX Runtime DLLs next to the test executables (Windows, NuGet fallback
+# only): the aims_core-linked test binaries load onnxruntime.dll at
+# startup. Same reasoning as app/CMakeLists.txt — the vcpkg path is
+# handled by applocal; the -DONNXRUNTIME_ROOT path needs this explicit
+# copy, or ctest fails to start the tests on Windows.
+if(WIN32 AND DEFINED ONNXRUNTIME_ROOT)
+    foreach(_ort_test aims_auth_test aims_chain_test aims_stage2_test
+                     aims_stage3_test aims_stage4_test)
+        foreach(_ort_dll onnxruntime.dll onnxruntime_providers_shared.dll)
+            if(EXISTS "${ONNXRUNTIME_ROOT}/lib/${_ort_dll}")
+                add_custom_command(TARGET ${_ort_test} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "${ONNXRUNTIME_ROOT}/lib/${_ort_dll}"
+                        $<TARGET_FILE_DIR:${_ort_test}>
+                    COMMENT "Copying ${_ort_dll} next to ${_ort_test}")
+            endif()
+        endforeach()
+    endforeach()
+endif()

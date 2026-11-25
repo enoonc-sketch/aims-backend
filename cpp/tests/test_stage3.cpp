@@ -442,6 +442,52 @@ TEST(LlmEngine, TruncateAtChatStop) {
     EXPECT_EQ(llm::truncate_at_chat_stop("a<|im_start|>b<|im_end|>c"), "a");
 }
 
+// Stage-3 decode fix (2026-11-25): temperature sampling + repetition
+// penalty + sentence-level repetition guard replace greedy argmax.
+TEST(LlmEngine, SampleNextTokenArgmaxAtZeroTemp) {
+    float logits[] = {1.0f, 5.0f, 2.0f};
+    uint64_t rng = 12345;
+    EXPECT_EQ(llm::sample_next_token(logits, 3, {}, 0.0, 1.0, rng), 1);
+}
+
+TEST(LlmEngine, SampleNextTokenRepetitionPenalty) {
+    // Token 0 leads (10 vs 9.5), but it is in `recent`: penalty 2.0
+    // halves it to 5, so argmax (temperature 0) picks token 1.
+    float logits[] = {10.0f, 9.5f};
+    uint64_t rng = 12345;
+    EXPECT_EQ(llm::sample_next_token(logits, 2, {0}, 0.0, 2.0, rng), 1);
+    // Without the penalty the leader still wins.
+    float logits2[] = {10.0f, 9.5f};
+    EXPECT_EQ(llm::sample_next_token(logits2, 2, {}, 0.0, 2.0, rng), 0);
+}
+
+TEST(LlmEngine, SampleNextTokenDeterministic) {
+    // Same logits + same seed -> same token (stable comparisons).
+    float a[] = {1.0f, 2.0f, 3.0f, 0.5f};
+    float b[] = {1.0f, 2.0f, 3.0f, 0.5f};
+    uint64_t rng1 = 999;
+    uint64_t rng2 = 999;
+    EXPECT_EQ(llm::sample_next_token(a, 4, {}, 0.3, 1.1, rng1),
+              llm::sample_next_token(b, 4, {}, 0.3, 1.1, rng2));
+}
+
+TEST(LlmEngine, RepeatedSentenceGuard) {
+    // The stage-7 loop shape: two sentences alternating to max tokens.
+    const std::string loop =
+        "The device is an O2 analyzer. The device is connected to a sensor. "
+        "The device is an O2 analyzer. The device is connected to a sensor. "
+        "The device is an O2 analyzer.";
+    EXPECT_TRUE(llm::has_repeated_sentence(loop));
+    EXPECT_EQ(llm::truncate_at_repetition(loop),
+              "The device is an O2 analyzer. The device is connected to a sensor.");
+    // Clean text: unchanged. Two repeats are not a loop yet.
+    const std::string clean =
+        "The device is an O2 analyzer. Check the calibration. The device is an O2 analyzer.";
+    EXPECT_FALSE(llm::has_repeated_sentence(clean));
+    EXPECT_EQ(llm::truncate_at_repetition(clean), clean);
+    EXPECT_FALSE(llm::has_repeated_sentence("Single sentence only."));
+}
+
 TEST(LlmEngine, MockChatAndEmbed) {
     auto engine = llm::make_mock_engine(8);
     auto chat = engine->chat("hello", std::nullopt);
