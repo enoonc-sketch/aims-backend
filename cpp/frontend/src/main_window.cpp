@@ -67,6 +67,7 @@ MainWindow::MainWindow(ApiClient *api, QWidget *parent)
     }
     connect(nav_, &QListWidget::currentRowChanged, this, &MainWindow::switchPage);
     connect(api_, &ApiClient::sessionExpired, this, &MainWindow::onSessionExpired);
+    connect(api_, &ApiClient::permissionDenied, this, &MainWindow::onPermissionDenied);
     auto *sys = qobject_cast<SystemPage*>(pages_.last());
     connect(sys, &SystemPage::requestLogout, this, &MainWindow::onLogout);
 
@@ -81,7 +82,41 @@ MainWindow::MainWindow(ApiClient *api, QWidget *parent)
     clockLabel_->setText(QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss"));
 
     setupTray();
-    nav_->setCurrentRow(0);
+    applyPagePermissions();
+}
+
+QString MainWindow::pageIdForIndex(int i) {
+    // Same order as pages_ and the backend kPageIds; System is always shown
+    // (password change / logout live there).
+    static const char *kIds[] = {"dash", "dev",  "comm", "alarm", "data", "danal", "ai",
+                                 "know", "tpl",  "maint", "asset", "lab", "ext"};
+    if (i < 0 || i >= static_cast<int>(sizeof(kIds) / sizeof(kIds[0]))) return QString();
+    return QString::fromLatin1(kIds[i]);
+}
+
+void MainWindow::applyPagePermissions() {
+    api_->me();  // refreshes the page set (UI hint; backend still enforces)
+    int first = -1;
+    for (int i = 0; i < nav_->count(); ++i) {
+        const QString id = pageIdForIndex(i);
+        const bool visible = id.isEmpty() || api_->hasPage(id);
+        nav_->item(i)->setHidden(!visible);
+        if (visible && first < 0) first = i;
+    }
+    const int cur = nav_->currentRow();
+    // Only move when the current page disappeared: re-entering a visible
+    // page here would re-fire its requests (and possibly another 403).
+    if (cur < 0 || nav_->item(cur)->isHidden()) nav_->setCurrentRow(first);
+}
+
+void MainWindow::onPermissionDenied(const QString &path, const QString &detail) {
+    // Non-modal: pages may fire several requests; show one hint, then
+    // resync the navigation in case an admin changed this user's role.
+    statusBar()->showMessage(QStringLiteral("%1（%2）").arg(detail, path), 8000);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - lastDeniedMs_ < 5000) return;
+    lastDeniedMs_ = now;
+    QTimer::singleShot(0, this, [this] { applyPagePermissions(); });
 }
 
 void MainWindow::setupTray() {
@@ -100,6 +135,7 @@ void MainWindow::setupTray() {
 
 void MainWindow::switchPage(int index) {
     if (index < 0 || index >= pages_.size()) return;
+    if (nav_->item(index) && nav_->item(index)->isHidden()) return;
     PageBase *cur = qobject_cast<PageBase*>(stack_->currentWidget());
     if (cur) cur->onLeave();
     stack_->setCurrentIndex(index);
@@ -129,7 +165,7 @@ void MainWindow::showLoginAgain() {
     LoginDialog dlg(api_, this);
     if (dlg.exec() == QDialog::Accepted && dlg.loggedIn()) {
         show();
-        nav_->setCurrentRow(0);
+        applyPagePermissions();  // a different user may have logged in
     } else {
         QApplication::quit();
     }

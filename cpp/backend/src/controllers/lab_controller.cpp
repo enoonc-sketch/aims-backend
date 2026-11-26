@@ -57,7 +57,7 @@ void LabController::listSamples(const drogon::HttpRequestPtr &req,
                                 std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "lab", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 100;
     if (!query_page(req, 100, skip, limit, problems))
@@ -162,7 +162,7 @@ void LabController::downloadImportTemplate(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "lab", err)) return callback(err);
     std::string xlsx = tbl::build_xlsx_template(
         {"设备编号", "组分", "样品编号", "化验值", "在线值", "采样时间"},
         {{"DEV-001", "Methane", "S-0001", "85.1", "85.4", "2026-09-19 08:00:00"}});
@@ -277,7 +277,7 @@ void LabController::listCorrelations(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "lab", err)) return callback(err);
     std::string device_id = req->getParameter("device_id");
     AppContext &ctx = app_context();
     std::string sql = std::string("SELECT ") + kCorrCols + " FROM lab_correlation_results";
@@ -381,7 +381,7 @@ void LabController::dataCoverage(const drogon::HttpRequestPtr &req,
                                  std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "lab", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     std::string device_raw = req->getParameter("device_id");
     std::string comp_raw = req->getParameter("component_name");

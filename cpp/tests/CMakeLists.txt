@@ -36,6 +36,18 @@ add_executable(aims_stage4_test test_stage4.cpp
 target_include_directories(aims_stage4_test PRIVATE ../backend/src ${CMAKE_BINARY_DIR}/backend)
 target_link_libraries(aims_stage4_test PRIVATE aims_core GTest::gtest GTest::gtest_main)
 
+# Authorization regression tests (sec3): links the controllers under test
+# directly; Drogon self-registration of these controllers is harmless here
+# because no app().run() is called.
+add_executable(aims_authz_test test_authz.cpp
+  ../backend/src/controllers/controller_common.cpp
+  ../backend/src/controllers/external_controller.cpp
+  ../backend/src/controllers/templates_controller.cpp
+  ../backend/src/controllers/communication_controller.cpp
+  ../backend/src/controllers/devices_controller.cpp)
+target_include_directories(aims_authz_test PRIVATE ../backend/src ${CMAKE_BINARY_DIR}/backend)
+target_link_libraries(aims_authz_test PRIVATE aims_core GTest::gtest GTest::gtest_main)
+
 include(GoogleTest)
 gtest_discover_tests(aims_smoke_test)
 gtest_discover_tests(aims_bcrypt_test)
@@ -45,6 +57,7 @@ gtest_discover_tests(aims_chain_test)
 gtest_discover_tests(aims_stage2_test)
 gtest_discover_tests(aims_stage3_test)
 gtest_discover_tests(aims_stage4_test)
+gtest_discover_tests(aims_authz_test)
 
 # ONNX Runtime DLLs next to the test executables (Windows, NuGet fallback
 # only): the aims_core-linked test binaries load onnxruntime.dll at
@@ -53,7 +66,7 @@ gtest_discover_tests(aims_stage4_test)
 # copy, or ctest fails to start the tests on Windows.
 if(WIN32 AND DEFINED ONNXRUNTIME_ROOT)
     foreach(_ort_test aims_auth_test aims_chain_test aims_stage2_test
-                     aims_stage3_test aims_stage4_test)
+                     aims_stage3_test aims_stage4_test aims_authz_test)
         foreach(_ort_dll onnxruntime.dll onnxruntime_providers_shared.dll)
             if(EXISTS "${ONNXRUNTIME_ROOT}/lib/${_ort_dll}")
                 add_custom_command(TARGET ${_ort_test} POST_BUILD

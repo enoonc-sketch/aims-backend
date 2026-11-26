@@ -589,7 +589,7 @@ void IndustrialController::listTags(
     const std::string &device_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "comm", err)) return callback(err);
     json problems = json::array();
     int64_t did = 0;
     if (!path_id(device_id, did, problems)) return callback(problems_response(problems));
@@ -737,7 +737,7 @@ void IndustrialController::listConnections(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "comm", err)) return callback(err);
     int64_t limit = 200, offset = 0;
     json problems = json::array();
     if (!list_page(req, 200, 1000, limit, offset, problems))
@@ -760,7 +760,7 @@ void IndustrialController::listMappings(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "comm", err)) return callback(err);
     int64_t limit = 200, offset = 0;
     json problems = json::array();
     if (!list_page(req, 200, 1000, limit, offset, problems))
@@ -789,7 +789,7 @@ void IndustrialController::listAcquisitionEvents(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "comm", err)) return callback(err);
     int64_t limit = 200, offset = 0;
     json problems = json::array();
     if (!list_page(req, 200, 1000, limit, offset, problems))
@@ -833,7 +833,7 @@ void IndustrialController::listQualityEvents(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "comm", err)) return callback(err);
     int64_t limit = 200, offset = 0;
     json problems = json::array();
     if (!list_page(req, 200, 1000, limit, offset, problems))
@@ -863,7 +863,7 @@ void IndustrialController::listModels(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "comm", err)) return callback(err);
     int64_t limit = 100, offset = 0;
     json problems = json::array();
     if (!list_page(req, 100, 500, limit, offset, problems))
@@ -885,7 +885,7 @@ void IndustrialController::listAiFeedback(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "comm", err)) return callback(err);
     int64_t limit = 100, offset = 0;
     json problems = json::array();
     if (!list_page(req, 100, 500, limit, offset, problems))

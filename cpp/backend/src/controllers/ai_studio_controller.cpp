@@ -880,7 +880,7 @@ void AiStudioController::listCertifications(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "lab", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();
     std::optional<int64_t> device_id;

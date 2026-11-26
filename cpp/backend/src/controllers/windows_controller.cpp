@@ -205,7 +205,7 @@ void WindowsController::listWindows(const drogon::HttpRequestPtr &req,
                                     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "maint", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t limit = 100;
     bool include_ended = false;

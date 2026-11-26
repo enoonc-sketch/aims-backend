@@ -38,6 +38,8 @@ private slots:
     void trendChartScrollPerf();
     void allPagesConstruct();
     void singleInstanceLock();
+    void pagesParse();
+    void pageIdsMatchNav();
     void liveBackendSmoke();
 
 private:
@@ -149,6 +151,38 @@ void FrontendTest::singleInstanceLock() {
     SingleInstance third;
     QVERIFY(third.acquire());
     third.release();
+}
+
+void FrontendTest::pagesParse() {
+    bool unrestricted = false;
+    // Superuser / no roles: pages = null -> everything visible.
+    auto s = ApiClient::parsePages(QJsonObject{{"pages", QJsonValue()}}, unrestricted);
+    QVERIFY(unrestricted);
+    QVERIFY(s.isEmpty());
+    // Missing field behaves like null (older backend).
+    ApiClient::parsePages(QJsonObject{}, unrestricted);
+    QVERIFY(unrestricted);
+    // Restricted list.
+    s = ApiClient::parsePages(QJsonObject{{"pages", QJsonArray{"dash", "alarm"}}}, unrestricted);
+    QVERIFY(!unrestricted);
+    QCOMPARE(s.size(), 2);
+    QVERIFY(s.contains("alarm"));
+    QVERIFY(!s.contains("dev"));
+    // Empty list = no pages (NOT unrestricted).
+    s = ApiClient::parsePages(QJsonObject{{"pages", QJsonArray{}}}, unrestricted);
+    QVERIFY(!unrestricted);
+    QVERIFY(s.isEmpty());
+    // Fresh client is deny-by-default until /auth/me answers.
+    ApiClient fresh;
+    QVERIFY(!fresh.hasPage("dash"));
+}
+
+void FrontendTest::pageIdsMatchNav() {
+    // 13 permission-gated pages in backend kPageIds order, then System (always visible).
+    const QStringList expected = {"dash", "dev", "comm", "alarm", "data", "danal", "ai",
+                                  "know", "tpl", "maint", "asset", "lab", "ext"};
+    for (int i = 0; i < expected.size(); ++i) QCOMPARE(MainWindow::pageIdForIndex(i), expected[i]);
+    QVERIFY(MainWindow::pageIdForIndex(13).isEmpty());
 }
 
 void FrontendTest::liveBackendSmoke() {

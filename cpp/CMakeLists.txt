@@ -25,6 +25,28 @@ endif()
 # 2026-11-24): libpqxx is always the latest version via vcpkg, and the
 # backend CMakeLists hard-fails without a config-provided libpqxx — the
 # Ubuntu system libpqxx 7.8.1 build path is no longer supported.
+# ---- Security hardening (compiler / linker) ----
+option(AIMS_HARDENING "Enable compiler/linker security hardening" ON)
+option(AIMS_SANITIZERS "Build with AddressSanitizer + UBSan (debug/CI only)" OFF)
+if(AIMS_HARDENING)
+  if(MSVC)
+    add_compile_options(/guard:cf /sdl /GS /Qspectre /W4)
+    add_link_options(/guard:cf /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /CETCOMPAT)
+  else()
+    add_compile_options(-Wall -Wextra -Wformat=2 -Werror=format-security
+                        -fstack-protector-strong -fstack-clash-protection -fPIE)
+    add_compile_definitions($<$<NOT:$<CONFIG:Debug>>:_FORTIFY_SOURCE=3>
+                            _GLIBCXX_ASSERTIONS)
+    if(NOT APPLE)
+      add_link_options(-pie -Wl,-z,relro,-z,now,-z,noexecstack)
+    endif()
+  endif()
+endif()
+if(AIMS_SANITIZERS AND NOT MSVC)
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
 option(AIMS_BUILD_FRONTEND "Build the Qt Widgets frontend shell" ON)
 option(AIMS_BUILD_TESTS "Build the GoogleTest smoke tests" ON)
 

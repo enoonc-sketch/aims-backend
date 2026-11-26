@@ -317,7 +317,7 @@ void AnalysisController::listComponents(
     const std::string &device_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "danal", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!path_id(device_id, id, problems)) return callback(problems_response(problems));
@@ -344,7 +344,7 @@ void AnalysisController::downloadImportTemplate(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "danal", err)) return callback(err);
     std::string xlsx = tbl::build_xlsx_template(
         {"时间", "组分1", "组分2"},
         {{"2026-09-19 00:00:00", "40.1", "85.2"}, {"2026-09-19 01:00:00", "40.5", "85.0"}});
@@ -467,7 +467,7 @@ void AnalysisController::listDatasets(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "danal", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 50;
     if (!query_page(req, 50, skip, limit, problems))
@@ -545,7 +545,7 @@ void AnalysisController::getDataset(const drogon::HttpRequestPtr &req,
                                     const std::string &dataset_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "danal", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!path_id(dataset_id, id, problems)) return callback(problems_response(problems));
@@ -581,7 +581,7 @@ void AnalysisController::coresInfo(const drogon::HttpRequestPtr &req,
                                    std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "danal", err)) return callback(err);
     auto dir = cores_dir();
     nlohmann::json out;
     if (!dir) {

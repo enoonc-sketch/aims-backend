@@ -1,6 +1,7 @@
 // CommunicationController — see communication_controller.h.
 #include "controllers/communication_controller.h"
 
+#include <openssl/crypto.h>
 #include <sys/statvfs.h>
 
 #include <algorithm>
@@ -262,7 +263,10 @@ void CommunicationController::gatewayIngest(
         if (gw_row) {
             auto stored = sql::cell_str(*gw_row, 2);
             if (!presented.empty() && stored && !stored->empty()) {
-                key_ok = sha256_hex(presented) == *stored;
+                // Constant-time compare (no timing oracle on the key hash).
+                const std::string got = sha256_hex(presented);
+                key_ok = got.size() == stored->size() &&
+                         CRYPTO_memcmp(got.data(), stored->data(), got.size()) == 0;
             }
         }
         if (!gw_row || !key_ok) {
@@ -474,7 +478,7 @@ void CommunicationController::gatewaySyncStatus(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "comm", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t hours = 24;
     bool ok = val::query_int(req, "hours", 24, 1, 720, hours, problems);

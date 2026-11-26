@@ -104,7 +104,7 @@ void MaintenanceController::listWorkOrders(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "maint", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 100;
     if (!query_page(req, 100, skip, limit, problems))
@@ -148,7 +148,7 @@ void MaintenanceController::getWorkOrder(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback, const std::string &id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "maint", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t wid = 0;
     if (!path_id(id, wid, problems)) return callback(problems_response(problems));
@@ -453,7 +453,7 @@ void MaintenanceController::downloadWorkOrderTemplate(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "maint", err)) return callback(err);
     std::string xlsx = tbl::build_xlsx_template(
         {"标题", "设备编号", "类型", "优先级", "状态", "截止日期"},
         {{"更换采样探头", "DEV-001", "repair", "high", "open", "2026-10-01"}});
@@ -564,7 +564,7 @@ void MaintenanceController::listRecords(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "maint", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 100;
     if (!query_page(req, 100, skip, limit, problems))
@@ -669,7 +669,7 @@ void MaintenanceController::listSop(const drogon::HttpRequestPtr &req,
                                     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "maint", err)) return callback(err);
     std::string model_id = req->getParameter("device_model_id");
     std::string sop_type = req->getParameter("sop_type");
     AppContext &ctx = app_context();
@@ -701,7 +701,7 @@ void MaintenanceController::generateSop(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "maint", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     std::string device_raw = req->getParameter("device_id");
     std::string sop_type = req->getParameter("sop_type");
@@ -785,7 +785,7 @@ void MaintenanceController::listSpareParts(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "maint", err)) return callback(err);
     std::string model_id = req->getParameter("device_model_id");
     std::string low_stock = req->getParameter("low_stock_below");
     AppContext &ctx = app_context();

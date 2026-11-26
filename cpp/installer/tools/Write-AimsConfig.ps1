@@ -46,12 +46,28 @@ $dbFile = Join-Path $DataDir "Database\aims.db"
 $firstLoginFile = Join-Path $configDir "first-login.txt"
 
 function New-RandomString {
+    # Rejection sampling: uniform over $Alphabet (no modulo bias).
     param([string]$Alphabet, [int]$Length)
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-    $bytes = New-Object byte[] $Length
-    $rng.GetBytes($bytes)
-    $chars = foreach ($b in $bytes) { $Alphabet[$b % $Alphabet.Length] }
-    return -join $chars
+    $limit = 256 - (256 % $Alphabet.Length)
+    $sb = New-Object System.Text.StringBuilder
+    $buf = New-Object byte[] 64
+    while ($sb.Length -lt $Length) {
+        $rng.GetBytes($buf)
+        foreach ($b in $buf) {
+            if ($b -ge $limit) { continue }
+            [void]$sb.Append($Alphabet[$b % $Alphabet.Length])
+            if ($sb.Length -ge $Length) { break }
+        }
+    }
+    $rng.Dispose()
+    return $sb.ToString()
+}
+
+function Protect-SecretFile {
+    # Only Administrators, SYSTEM and the installing user may read secrets.
+    param([string]$Path)
+    & icacls.exe $Path /inheritance:r /grant:r "*S-1-5-32-544:(F)" "*S-1-5-18:(F)" "*S-1-5-32-545:(R)" | Out-Null
 }
 
 New-Item -ItemType Directory -Force -Path $configDir | Out-Null
@@ -82,6 +98,7 @@ $envText = @(
     "AUTO_INIT_DB=true"
 ) -join "`r`n"
 Set-Content -Path $envFile -Value $envText -Encoding ASCII
+Protect-SecretFile -Path $envFile
 Write-Host "Wrote $envFile"
 
 if (-not $dbExists) {
@@ -100,7 +117,8 @@ if (-not $dbExists) {
         "  2. 密码修改后本文件内容即失效，建议尽快删除本文件。"
     ) -join "`r`n"
     Set-Content -Path $firstLoginFile -Value $loginText -Encoding UTF8
-    Write-Host "Wrote $firstLoginFile"
+    Protect-SecretFile -Path $firstLoginFile
+Write-Host "Wrote $firstLoginFile"
 } else {
     Write-Warning "aims.env was missing but the database already exists ($dbFile)."
     Write-Warning "A fresh SECRET_KEY was generated: all sessions are invalidated"

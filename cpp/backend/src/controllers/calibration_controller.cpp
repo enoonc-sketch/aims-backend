@@ -143,7 +143,7 @@ void CalibrationController::listDue(const drogon::HttpRequestPtr &req,
                                     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "maint", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t days = 7;
     if (!val::query_int(req, "days", 7, 1, 90, days, problems))
@@ -179,7 +179,7 @@ void CalibrationController::getTrend(const drogon::HttpRequestPtr &req,
                                      const std::string &device_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "maint", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!path_id(device_id, id, problems)) return callback(problems_response(problems));
@@ -262,7 +262,7 @@ void CalibrationController::listRecords(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "maint", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 100;
     if (!query_page(req, 100, skip, limit, problems))
@@ -306,7 +306,7 @@ void CalibrationController::getRecord(const drogon::HttpRequestPtr &req,
                                       const std::string &record_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "maint", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!path_id(record_id, id, problems)) return callback(problems_response(problems));

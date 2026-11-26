@@ -441,7 +441,7 @@ void KnowledgeController::listDocuments(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "know", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 50;
@@ -515,7 +515,7 @@ void KnowledgeController::getDocument(
     const std::string &doc_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "know", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
@@ -559,7 +559,7 @@ void KnowledgeController::importTemplate(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "know", err)) return callback(err);
     // Minimal valid .xlsx: header row + one example row (Sheet1).
     std::vector<std::string> headers = {"标题", "内容", "类型"};
     std::vector<std::string> example = {"色谱仪常见故障",
@@ -934,7 +934,7 @@ void KnowledgeController::listChunks(
     const std::string &doc_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "know", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
@@ -954,7 +954,7 @@ void KnowledgeController::searchKnowledge(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    auto authed = require_user(req, err);
+    auto authed = require_page(req, "know", err);
     if (!authed) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();

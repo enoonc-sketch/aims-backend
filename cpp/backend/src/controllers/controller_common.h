@@ -84,6 +84,12 @@ std::optional<auth::Authenticated> require_permission(const drogon::HttpRequestP
                                                       const std::string &code,
                                                       drogon::HttpResponsePtr &err_out);
 
+// Require read access to a UI page's data ("page.<page_id>", e.g. "dev").
+// Superusers pass. A user with no roles at all is denied (secure default).
+std::optional<auth::Authenticated> require_page(const drogon::HttpRequestPtr &req,
+                                                const std::string &page_id,
+                                                drogon::HttpResponsePtr &err_out);
+
 // General rate limit (RateLimitMiddleware). Returns a 429 response when the
 // caller is over the limit, else nullptr. Only for /api/v1 paths.
 drogon::HttpResponsePtr rate_limit_check(const drogon::HttpRequestPtr &req);

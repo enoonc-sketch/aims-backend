@@ -1,5 +1,6 @@
 // Configuration — see config.h.
 #include "config.h"
+#include "secure_random.h"
 
 #include <algorithm>
 #include <cctype>
@@ -69,24 +70,9 @@ bool file_exists(const std::string &p) {
 }
 
 std::string random_token_urlsafe(size_t nbytes) {
-    static const char kAlphabet[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    std::string out;
-    // OS randomness via /dev/urandom (Linux) — config runs before any crypto
-    // init; fall back to rand() seeded from time/pid only if unreadable.
-    std::ifstream ur("/dev/urandom", std::ios::binary);
-    std::string raw;
-    if (ur) {
-        raw.resize(nbytes);
-        ur.read(raw.data(), static_cast<std::streamsize>(nbytes));
-        if (static_cast<size_t>(ur.gcount()) == nbytes) {
-            for (unsigned char c : raw) out += kAlphabet[c & 0x3f];
-            return out;
-        }
-    }
-    std::srand(static_cast<unsigned>(std::time(nullptr)) ^ 0x5f3759df);
-    for (size_t i = 0; i < nbytes; ++i) out += kAlphabet[std::rand() % 64];
-    return out;
+    // CSPRNG only; never fall back to rand()/time seeding.
+    return secure::random_string(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", nbytes);
 }
 
 }  // namespace

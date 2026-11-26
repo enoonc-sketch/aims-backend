@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "crypto_bcrypt.h"
+#include "secure_random.h"
 #include "logger.h"
 #include "password_policy.h"
 
@@ -113,10 +114,8 @@ std::string new_bootstrap_password(int length = 16) {
     // Alphabet from app/deploy/conf.py new_bootstrap_password (no look-alikes).
     static const char kAlphabet[] =
         "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-    std::string out;
-    std::random_device rd;
-    for (int i = 0; i < length; ++i) out += kAlphabet[rd() % 58];
-    return out;
+    return secure::random_string(std::string_view(kAlphabet, sizeof(kAlphabet) - 1),
+                                 static_cast<size_t>(length));
 }
 
 std::filesystem::path config_dir_for_db(const std::string &db_path) {

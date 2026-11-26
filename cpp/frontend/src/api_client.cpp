@@ -90,6 +90,8 @@ void ApiClient::clearTokens() {
     accessToken_.clear();
     refreshToken_.clear();
     mustChange_ = false;
+    pages_.clear();
+    pagesUnrestricted_ = false;
     QSettings s;
     s.remove(QStringLiteral("api/access_token"));
     s.remove(QStringLiteral("api/refresh_token"));
@@ -153,6 +155,10 @@ ApiResult ApiClient::request(const QString &method, const QString &path,
     else if (doc.isArray()) { out.array = doc.array(); out.isArray = true; }
     out.ok = out.status >= 200 && out.status < 300;
     if (!out.ok) out.error = detailText(out.json, out.status);
+    if (out.status == 403 && out.error != QStringLiteral("password_change_required")) {
+        out.error = QStringLiteral("没有权限：%1").arg(out.error);
+        emit permissionDenied(path, out.error);
+    }
     // Single 401 retry via refresh (single-use refresh token: one flight).
     if (out.status == 401 && !isRetry && !refreshToken_.isEmpty() &&
         path != "/auth/refresh" && path != "/auth/login") {
@@ -290,8 +296,22 @@ ApiResult ApiClient::me() {
     if (r.ok) {
         username_ = r.json.value(QStringLiteral("username")).toString(username_);
         mustChange_ = r.json.value(QStringLiteral("must_change_password")).toBool(mustChange_);
+        pages_ = parsePages(r.json, pagesUnrestricted_);
     }
     return r;
+}
+
+QSet<QString> ApiClient::parsePages(const QJsonObject &me, bool &unrestricted) {
+    QSet<QString> out;
+    const QJsonValue v = me.value(QStringLiteral("pages"));
+    if (!v.isArray()) {  // null / missing: superuser or no roles
+        unrestricted = true;
+        return out;
+    }
+    unrestricted = false;
+    for (const QJsonValue &p : v.toArray())
+        if (p.isString()) out.insert(p.toString());
+    return out;
 }
 
 }  // namespace aims

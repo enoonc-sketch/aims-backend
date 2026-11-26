@@ -1,6 +1,8 @@
 // bcrypt — see crypto_bcrypt.h for the rationale.
 #include "crypto_bcrypt.h"
 
+#include <stdexcept>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -232,10 +234,8 @@ void random_bytes(uint8_t *out, size_t len) {
     NTSTATUS st = BCryptGenRandom(nullptr, out, static_cast<ULONG>(len),
                                   BCRYPT_USE_SYSTEM_PREFERRED_RNG);
     if (!BCRYPT_SUCCESS(st)) {
-        // Fall back to std::random_device (still OS-seeded); salts are not
-        // secrets by themselves, but keep the primary path strong.
-        std::random_device rd;
-        for (size_t i = 0; i < len; ++i) out[i] = static_cast<uint8_t>(rd());
+        // Fail closed: never derive salts from a weaker generator.
+        throw std::runtime_error("BCryptGenRandom failed");
     }
 #else
     int fd = ::open("/dev/urandom", O_RDONLY);
@@ -249,8 +249,7 @@ void random_bytes(uint8_t *out, size_t len) {
         ::close(fd);
         if (got == len) return;
     }
-    std::random_device rd;
-    for (size_t i = 0; i < len; ++i) out[i] = static_cast<uint8_t>(rd());
+    throw std::runtime_error("/dev/urandom unavailable");
 #endif
 }
 

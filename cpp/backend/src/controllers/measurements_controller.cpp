@@ -331,7 +331,7 @@ void MeasurementsController::query(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "data", auth_err)) return callback(auth_err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t device_id = 0, hours = 24, limit = 2000;
     bool ok = val::query_int(req, "device_id", std::nullopt, std::nullopt, std::nullopt,
@@ -361,7 +361,7 @@ void MeasurementsController::trend(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "data", auth_err)) return callback(auth_err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t device_id = 0, hours = 24, limit = 5000;
     bool ok = val::query_int(req, "device_id", std::nullopt, std::nullopt, std::nullopt,
@@ -403,7 +403,7 @@ void MeasurementsController::listComponents(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "data", auth_err)) return callback(auth_err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t device_id = 0;
     bool ok = val::query_int(req, "device_id", std::nullopt, std::nullopt, std::nullopt,
@@ -437,7 +437,7 @@ void MeasurementsController::history(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "data", auth_err)) return callback(auth_err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t limit = 50, offset = 0;
     std::optional<int64_t> device_id, external_database_id, import_id;
@@ -559,7 +559,7 @@ void MeasurementsController::listImports(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "data", auth_err)) return callback(auth_err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t limit = 30;
     std::optional<std::string> source;

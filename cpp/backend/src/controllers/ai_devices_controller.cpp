@@ -39,7 +39,7 @@ void AiDevicesController::searchDevices(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();
     int64_t limit = 20;
@@ -142,7 +142,7 @@ void AiDevicesController::deviceFacets(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     return callback(json_response(200, devsearch::device_facets(*ctx.db)));
 }
@@ -153,7 +153,7 @@ void AiDevicesController::deviceContext(
     const std::string &device_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;

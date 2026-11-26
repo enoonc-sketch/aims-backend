@@ -107,7 +107,7 @@ void DevicesController::listDevices(const drogon::HttpRequestPtr &req,
     // Router-level _auth (app/api/v1/router.py): every business endpoint
     // requires a logged-in user, before any validation.
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "dev", auth_err)) return callback(auth_err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 100;
     bool ok = val::query_int(req, "skip", 0, 0, std::nullopt, skip, problems);
@@ -142,7 +142,7 @@ void DevicesController::getDevice(const drogon::HttpRequestPtr &req,
                                   const std::string &device_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "dev", auth_err)) return callback(auth_err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!val::path_int(device_id, "device_id", id, problems))
@@ -308,7 +308,7 @@ void DevicesController::listComponents(
     const std::string &device_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "dev", auth_err)) return callback(auth_err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!val::path_int(device_id, "device_id", id, problems))
@@ -503,7 +503,7 @@ void DevicesController::downloadDevicesImportTemplate(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "dev", err)) return callback(err);
     std::string xlsx = tbl::build_xlsx_template(
         {"设备编号", "设备名称", "型号", "通讯协议", "位置", "IP地址", "状态", "安装日期",
          "网关编号"},
@@ -675,7 +675,7 @@ void DevicesController::downloadTagsImportTemplate(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "dev", err)) return callback(err);
     std::string xlsx = tbl::build_xlsx_template(
         {"设备编号", "位号", "网关编号", "单位", "下限", "上限", "地址"},
         {{"DEV-001", "Methane", "GW-001", "%", "0", "100", "40001"}});

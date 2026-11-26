@@ -92,8 +92,8 @@ Name: "autostart"; Description: "开机自动启动 AIMS（登录后最小化到
 
 [Dirs]
 ; 数据目录：所有用户可写（多用户共用一台机器时不必各自为政），卸载保留。
-Name: "{commonappdata}\AIMS"; Permissions: users-modify; Flags: uninsneveruninstall
-Name: "{commonappdata}\AIMS\Config"; Permissions: users-modify; Flags: uninsneveruninstall
+Name: "{commonappdata}\AIMS"; Permissions: users-readexec admins-full system-full; Flags: uninsneveruninstall
+Name: "{commonappdata}\AIMS\Config"; Permissions: users-readexec admins-full system-full; Flags: uninsneveruninstall
 Name: "{commonappdata}\AIMS\Database"; Permissions: users-modify; Flags: uninsneveruninstall
 Name: "{commonappdata}\AIMS\Models"; Permissions: users-modify; Flags: uninsneveruninstall
 Name: "{commonappdata}\AIMS\Logs"; Permissions: users-modify; Flags: uninsneveruninstall

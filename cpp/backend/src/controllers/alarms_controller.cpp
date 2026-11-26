@@ -99,7 +99,7 @@ void AlarmsController::listAlarms(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "alarm", auth_err)) return callback(auth_err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 100;
     std::optional<int64_t> device_id;
@@ -265,7 +265,7 @@ void AlarmsController::listRules(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "alarm", auth_err)) return callback(auth_err);
     nlohmann::json problems = nlohmann::json::array();
     std::optional<int64_t> device_id;
     {
@@ -378,7 +378,7 @@ void AlarmsController::alarmStats(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "alarm", auth_err)) return callback(auth_err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t limit = 10;
     if (!val::query_int(req, "limit", 10, 1, 100, limit, problems))
@@ -426,7 +426,7 @@ void AlarmsController::listShelves(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "alarm", auth_err)) return callback(auth_err);
     AppContext &ctx = app_context();
     util::TimePoint now = util::now_utc();
     nlohmann::json out = nlohmann::json::array();
@@ -543,7 +543,7 @@ void AlarmsController::listWindows(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "alarm", auth_err)) return callback(auth_err);
     AppContext &ctx = app_context();
     nlohmann::json out = nlohmann::json::array();
     auto iso_or_null = [](const std::optional<std::string> &s) {
@@ -705,7 +705,7 @@ void AlarmsController::chain(
     const std::string &alarm_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr auth_err;
-    if (!require_user(req, auth_err)) return callback(auth_err);
+    if (!require_page(req, "alarm", auth_err)) return callback(auth_err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!val::path_int(alarm_id, "alarm_id", id, problems))

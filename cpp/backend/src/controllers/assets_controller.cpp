@@ -57,7 +57,7 @@ void AssetsController::listAssets(const drogon::HttpRequestPtr &req,
                                   std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "asset", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 100;
     if (!query_page(req, 100, skip, limit, problems))
@@ -102,7 +102,7 @@ void AssetsController::getAsset(const drogon::HttpRequestPtr &req,
                                 const std::string &asset_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "asset", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!path_id(asset_id, id, problems)) return callback(problems_response(problems));
@@ -241,7 +241,7 @@ void AssetsController::getAssetRoi(const drogon::HttpRequestPtr &req,
                                    const std::string &asset_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "asset", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!path_id(asset_id, id, problems)) return callback(problems_response(problems));
@@ -269,7 +269,7 @@ void AssetsController::getAssetRoiByDevice(
     const std::string &device_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "asset", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!path_id(device_id, id, problems)) return callback(problems_response(problems));
@@ -290,7 +290,7 @@ void AssetsController::listAssetDocuments(
     const std::string &asset_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "asset", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!path_id(asset_id, id, problems)) return callback(problems_response(problems));
@@ -370,7 +370,7 @@ void AssetsController::downloadImportTemplate(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "asset", err)) return callback(err);
     std::string xlsx = tbl::build_xlsx_template(
         {"资产编号", "资产名称", "类别", "设备编号", "采购日期", "采购金额", "折旧年限", "状态"},
         {{"AST-001", "在线分析仪主机", "分析设备", "DEV-001", "2024-01-01", "150000", "10",

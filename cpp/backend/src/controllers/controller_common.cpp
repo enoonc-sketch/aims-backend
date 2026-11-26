@@ -198,6 +198,19 @@ std::optional<auth::Authenticated> require_permission(const drogon::HttpRequestP
     return authed;
 }
 
+std::optional<auth::Authenticated> require_page(const drogon::HttpRequestPtr &req,
+                                                const std::string &page_id,
+                                                drogon::HttpResponsePtr &err_out) {
+    auto authed = require_user(req, err_out);
+    if (!authed) return std::nullopt;
+    AppContext &ctx = app_context();
+    if (!auth::has_permission(*ctx.db, authed->user, "page." + page_id)) {
+        err_out = error_response(403, "Permission required: page." + page_id);
+        return std::nullopt;
+    }
+    return authed;
+}
+
 drogon::HttpResponsePtr rate_limit_check(const drogon::HttpRequestPtr &req) {
     AppContext &ctx = app_context();
     if (!ctx.settings.rate_limit_enabled) return nullptr;

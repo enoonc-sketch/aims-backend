@@ -1168,7 +1168,7 @@ void TemplatesController::listCategories(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "tpl", err)) return callback(err);
     json out;
     out["categories"] = tpl::kCategories;
     callback(json_response(200, out));
@@ -1179,7 +1179,7 @@ void TemplatesController::listTemplates(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "tpl", err)) return callback(err);
     AppContext &ctx = app_context();
     db::Db &db = *ctx.db;
     try {
@@ -1349,7 +1349,7 @@ void TemplatesController::getTemplate(
     const std::string &template_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "tpl", err)) return callback(err);
     json problems = json::array();
     int64_t id = 0;
     if (!path_id(template_id, id, problems)) return callback(problems_response(problems));
@@ -1576,7 +1576,7 @@ void TemplatesController::favoriteTemplate(
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_permission(req, "template.write", err);
         if (!authed) return err;
         uid = authed->user.id;
         json problems = json::array();
@@ -1604,7 +1604,7 @@ void TemplatesController::defaultTemplate(
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_permission(req, "template.write", err);
         if (!authed) return err;
         uid = authed->user.id;
         json problems = json::array();
@@ -1711,7 +1711,7 @@ void TemplatesController::importLogs(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "tpl", err)) return callback(err);
     json problems = json::array();
     int64_t skip = 0, limit = 100;
     if (!query_page(req, 100, skip, limit, problems))
@@ -1745,7 +1745,7 @@ void TemplatesController::exportTemplate(
     const std::string &template_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    auto authed = require_user(req, err);
+    auto authed = require_page(req, "tpl", err);
     if (!authed) return callback(err);
     json problems = json::array();
     int64_t id = 0;
@@ -1771,7 +1771,7 @@ void TemplatesController::exportBatch(
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_page(req, "tpl", err);
         if (!authed) return err;
         uid = authed->user.id;
         auto body = parse_body(req, err);
@@ -1829,7 +1829,7 @@ void TemplatesController::listVersions(
     const std::string &template_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "tpl", err)) return callback(err);
     json problems = json::array();
     int64_t id = 0;
     if (!path_id(template_id, id, problems)) return callback(problems_response(problems));
@@ -1865,7 +1865,7 @@ void TemplatesController::diffVersions(
     const std::string &template_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "tpl", err)) return callback(err);
     json problems = json::array();
     int64_t from = 0, to = 0;
     bool ok = val::query_int(req, "from", std::nullopt, std::nullopt, std::nullopt, from,
@@ -2027,7 +2027,7 @@ void TemplatesController::usageLogs(
     const std::string &template_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "tpl", err)) return callback(err);
     json problems = json::array();
     int64_t id = 0;
     if (!path_id(template_id, id, problems)) return callback(problems_response(problems));

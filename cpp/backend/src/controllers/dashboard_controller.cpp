@@ -9,7 +9,7 @@ void DashboardController::getStats(const drogon::HttpRequestPtr &req,
                                    std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "dash", err)) return callback(err);
     AppContext &ctx = app_context();
     auto now = util::now_utc();
     std::string today_start = util::format_db(now).substr(0, 10) + " 00:00:00";
@@ -39,7 +39,7 @@ void DashboardController::getHealthOverview(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "dash", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json items = nlohmann::json::array();
     for (const auto &d : ctx.db->query(

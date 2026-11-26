@@ -544,7 +544,7 @@ void AiController::healthScore(const drogon::HttpRequestPtr &req,
                                const std::string &device_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!val::path_int(device_id, "device_id", id, problems))
@@ -745,7 +745,7 @@ void AiController::coresInfo(const drogon::HttpRequestPtr &req,
                              std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     auto cores = ai_cores::list_ai_cores(ctx.settings.models_dir);
     auto pack_name = [&](const std::string &name) -> nlohmann::json {
@@ -770,7 +770,7 @@ void AiController::listCores(const drogon::HttpRequestPtr &req,
                              std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     return callback(json_response(
         200, ai_cores::list_core_packs_from_db(*ctx.db, ctx.settings.models_dir)));
@@ -832,7 +832,7 @@ void AiController::getDownloadMirrors(const drogon::HttpRequestPtr &req,
                                       std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     return callback(json_response(200, dl::describe(dl::get_config(ctx.db))));
 }
@@ -894,7 +894,7 @@ void AiController::engineInfo(const drogon::HttpRequestPtr &req,
                               std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     bool installed = llm::llama_backend_available();
     std::string lib_path = llm::llama_library_path();
@@ -938,7 +938,7 @@ void AiController::modelsStatus(const drogon::HttpRequestPtr &req,
                                 std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     return callback(json_response(200, llm::status_json(*ctx.db, ctx.settings)));
 }
@@ -947,7 +947,7 @@ void AiController::modelsRecommend(const drogon::HttpRequestPtr &req,
                                    std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();
     bool ok = true;
@@ -1118,7 +1118,7 @@ void AiController::coreContent(const drogon::HttpRequestPtr &req,
                                const std::string &core_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     auto content = ai_cores::get_core_pack_content(*ctx.db, core_id);
     if (!content) return callback(error_response(404, "Core not downloaded to database yet"));
@@ -1129,7 +1129,7 @@ void AiController::listPackages(const drogon::HttpRequestPtr &req,
                                 std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     return callback(json_response(200, pypkg::list_packages(llm::llama_backend_available())));
 }
 
@@ -1155,7 +1155,7 @@ void AiController::listEngines(const drogon::HttpRequestPtr &req,
                                std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     // NativeEngineOut adds `version` (null when uninstalled); the raw
     // service dicts used by GET /ai/engine do not carry it.

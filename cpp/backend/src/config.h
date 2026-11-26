@@ -76,6 +76,9 @@ struct Settings {
     }
     bool dev_admin_allowed() const {
         if (is_production()) return false;
+        // The well-known dev admin credential must never be reachable from
+        // the network, even in development.
+        if (host != "127.0.0.1" && host != "localhost" && host != "::1") return false;
         if (!allow_dev_admin_set) return true;
         return allow_dev_admin;
     }

@@ -120,7 +120,7 @@ void AiFeedbackController::listDiagnoses(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();
     int64_t limit = 50;
@@ -169,7 +169,7 @@ void AiFeedbackController::getDiagnosis(
     const std::string &diagnosis_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
@@ -281,7 +281,7 @@ void AiFeedbackController::getDiagnosisResult(
     const std::string &diagnosis_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
@@ -378,7 +378,7 @@ void AiFeedbackController::pendingFeedback(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();
     int64_t limit = 100;
@@ -412,7 +412,7 @@ void AiFeedbackController::feedbackStats(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ai", err)) return callback(err);
     AppContext &ctx = app_context();
     nlohmann::json problems = nlohmann::json::array();
     std::string component_name = req->getParameter("component_name");

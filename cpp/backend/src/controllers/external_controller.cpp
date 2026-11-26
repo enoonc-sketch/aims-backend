@@ -715,7 +715,7 @@ void ExternalController::listSources(const drogon::HttpRequestPtr &req,
                                      std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ext", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 100;
     if (!query_page(req, 100, skip, limit, problems))
@@ -736,7 +736,7 @@ void ExternalController::createSource(
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_permission(req, "communication.write", err);
         if (!authed) return err;
         uid = authed->user.id;
         auto body = parse_body(req, err);
@@ -796,7 +796,7 @@ void ExternalController::getSource(const drogon::HttpRequestPtr &req,
                                    const std::string &source_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ext", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!path_id(source_id, id, problems)) return callback(problems_response(problems));
@@ -813,7 +813,7 @@ void ExternalController::updateSource(
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_permission(req, "communication.write", err);
         if (!authed) return err;
         uid = authed->user.id;
         nlohmann::json problems = nlohmann::json::array();
@@ -892,7 +892,7 @@ void ExternalController::deleteSource(
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_permission(req, "communication.write", err);
         if (!authed) return err;
         uid = authed->user.id;
         nlohmann::json problems = nlohmann::json::array();
@@ -915,7 +915,7 @@ void ExternalController::testLogin(const drogon::HttpRequestPtr &req,
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_permission(req, "communication.write", err);
         if (!authed) return err;
         uid = authed->user.id;
         nlohmann::json problems = nlohmann::json::array();
@@ -959,7 +959,7 @@ void ExternalController::listDatabases(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ext", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 100;
     if (!query_page(req, 100, skip, limit, problems))
@@ -986,7 +986,7 @@ void ExternalController::createDatabase(
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_permission(req, "communication.write", err);
         if (!authed) return err;
         uid = authed->user.id;
         auto body = parse_body(req, err);
@@ -1077,7 +1077,7 @@ void ExternalController::getDatabase(
     const std::string &database_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ext", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!path_id(database_id, id, problems)) return callback(problems_response(problems));
@@ -1094,7 +1094,7 @@ void ExternalController::updateDatabase(
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_permission(req, "communication.write", err);
         if (!authed) return err;
         uid = authed->user.id;
         nlohmann::json problems = nlohmann::json::array();
@@ -1209,7 +1209,7 @@ void ExternalController::deleteDatabase(
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_permission(req, "communication.write", err);
         if (!authed) return err;
         uid = authed->user.id;
         nlohmann::json problems = nlohmann::json::array();
@@ -1231,7 +1231,7 @@ void ExternalController::refreshDatabase(
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_permission(req, "communication.write", err);
         if (!authed) return err;
         uid = authed->user.id;
         nlohmann::json problems = nlohmann::json::array();
@@ -1250,7 +1250,7 @@ void ExternalController::listLogs(const drogon::HttpRequestPtr &req,
                                   const std::string &database_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ext", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0, skip = 0, limit = 50;
     if (!path_id(database_id, id, problems)) return callback(problems_response(problems));
@@ -1273,7 +1273,7 @@ void ExternalController::listContinuity(
     const std::string &database_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ext", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0, skip = 0, limit = 100;
     if (!path_id(database_id, id, problems)) return callback(problems_response(problems));
@@ -1294,7 +1294,7 @@ void ExternalController::listGaps(const drogon::HttpRequestPtr &req,
                                   std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ext", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 100;
     if (!query_page(req, 100, skip, limit, problems))
@@ -1339,7 +1339,7 @@ void ExternalController::resolveGap(const drogon::HttpRequestPtr &req,
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_permission(req, "communication.write", err);
         if (!authed) return err;
         uid = authed->user.id;
         nlohmann::json problems = nlohmann::json::array();
@@ -1366,7 +1366,7 @@ void ExternalController::databaseHealth(
     const std::string &database_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ext", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!path_id(database_id, id, problems)) return callback(problems_response(problems));
@@ -1381,7 +1381,7 @@ void ExternalController::dataCoverage(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "ext", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     std::string comp = req->getParameter("component_name");
     int64_t device_id = 0, hours = 168, expected = 60;

@@ -33,9 +33,16 @@ private slots:
     void onLogout();
     void onTrayActivated(QSystemTrayIcon::ActivationReason reason);
     void onTrayExit();
+    void onPermissionDenied(const QString &path, const QString &detail);
 
 private:
     void setupTray();
+public:
+    // Re-read /auth/me and show only the pages this user may open.
+    void applyPagePermissions();
+    // Page id for nav row i ("" = always visible, e.g. System).
+    static QString pageIdForIndex(int i);
+private:
     static bool quitting_;
     ApiClient *api_;
     QStackedWidget *stack_;
@@ -44,6 +51,7 @@ private:
     QLabel *clockLabel_;
     QTimer *clockTimer_ = nullptr;
     QList<PageBase*> pages_;
+    qint64 lastDeniedMs_ = 0;
 };
 
 }  // namespace aims

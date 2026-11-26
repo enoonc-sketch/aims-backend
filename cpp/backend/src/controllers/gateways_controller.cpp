@@ -39,7 +39,7 @@ void GatewaysController::listGateways(const drogon::HttpRequestPtr &req,
                                       std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "dev", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t skip = 0, limit = 100;
     if (!query_page(req, 100, skip, limit, problems))
@@ -79,7 +79,7 @@ void GatewaysController::getGateway(const drogon::HttpRequestPtr &req,
                                     const std::string &gateway_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "dev", err)) return callback(err);
     nlohmann::json problems = nlohmann::json::array();
     int64_t id = 0;
     if (!path_id(gateway_id, id, problems)) return callback(problems_response(problems));
@@ -295,7 +295,7 @@ void GatewaysController::downloadImportTemplate(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    if (!require_page(req, "dev", err)) return callback(err);
     std::string xlsx = tbl::build_xlsx_template(
         {"网关编号", "网关名称", "IP地址", "端口", "协议", "状态"},
         {{"GW-001", "车间网关1", "192.168.1.1", "502", "MQTT", "online"}});

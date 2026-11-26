@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QTimer>
 
@@ -37,6 +38,15 @@ public:
     QString accessToken() const { return accessToken_; }
     bool mustChangePassword() const { return mustChange_; }
     QString currentUser() const { return username_; }
+
+    // Page access from /auth/me "pages" (UI hint only — the backend enforces
+    // every request). unrestricted = superuser or user without roles.
+    bool pagesUnrestricted() const { return pagesUnrestricted_; }
+    bool hasPage(const QString &pageId) const {
+        return pagesUnrestricted_ || pages_.contains(pageId);
+    }
+    // Parse the /auth/me "pages" field: null/missing -> unrestricted.
+    static QSet<QString> parsePages(const QJsonObject &me, bool &unrestricted);
 
     // Synchronous (blocking with local event loop) wrappers — the UI runs
     // them off the paint path; pages call them from slots / worker lambdas.
@@ -71,6 +81,8 @@ public:
 signals:
     void sessionExpired();  // refresh failed: UI must show the login page
     void tokensChanged();
+    // A request was refused with 403 (not the forced-password gate).
+    void permissionDenied(const QString &path, const QString &detail);
 
 private:
     ApiResult request(const QString &method, const QString &path,
@@ -86,6 +98,8 @@ private:
     QString refreshToken_;
     QString username_;
     bool mustChange_ = false;
+    QSet<QString> pages_;
+    bool pagesUnrestricted_ = false;  // deny-by-default until /auth/me answers
     bool refreshing_ = false;
     QTimer *refreshTimer_ = nullptr;
 };
