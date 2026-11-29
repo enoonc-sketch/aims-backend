@@ -170,6 +170,14 @@ tr:hover{background:#f5f5f5}
 .st-cert.st-conditional,.st-status.st-conditional{background:#fffbe6;color:#d48806}
 .st-cert.st-failed,.st-status.st-failed{background:#fff2f0;color:#cf1322}
 .st-cert.st-insufficient,.st-status.st-insufficient{background:#f5f5f5;color:#595959}
+/* P0: Prevent horizontal clipping in flex containers at 1366x768 */
+.main, .da-main, #page-tpl > #tpl-list > div > div:last-child { min-width: 0; }
+@media (max-width: 1400px) {
+  .sidebar { width: 196px; min-width: 196px; }
+  .content { padding: 14px; }
+  .da-left { width: 270px; min-width: 270px; padding: 14px; }
+  .da-metrics { grid-template-columns: repeat(2, 1fr); }
+}
 </style>
 </head>
 <body>
@@ -672,6 +680,7 @@ tr:hover{background:#f5f5f5}
 <div class="table-wrap">
 <table><thead><tr><th>ID</th><th>Title</th><th>Type</th><th>Priority</th><th>Status</th><th>Due Date</th><th>Device</th></tr></thead><tbody id="woBody"></tbody></table>
 </div>
+</div>
 <div class="tc" id="maint-mwin">
 <p class="ai-muted" style="margin:0 0 12px">While a window is active, readings for the device (or component) are marked “maintenance”: they raise no process alarms and are excluded from AI analysis. Every window needs a reason and an expiry (max 7 days).</p>
 <div class="ai-row">
@@ -1066,9 +1075,9 @@ tr:hover{background:#f5f5f5}
 <h3 style="margin-bottom:6px" data-i18n="stTitle">Function Test</h3>
 <p class="ai-muted" style="margin:0 0 12px" data-i18n="stHint">Runs in this page. Signs in with the test account (default admin / admin, editable) or your current sign-in. No backend settings. Read-only: apart from the sign-in it only sends GET requests and never changes data.</p>
 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
-<label style="font-size:13px"><span data-i18n="stAcct">Test account</span> <input type="text" id="stUser" value="admin" autocomplete="off" style="width:110px"></label>
-<label style="font-size:13px"><span data-i18n="stPw">Password</span> <input type="password" id="stPw" value="admin" autocomplete="off" style="width:110px"></label>
-<label style="font-size:13px"><input type="checkbox" id="stUseSession"> <span data-i18n="stUseSession">Use current page sign-in instead</span></label>
+<label style="font-size:13px"><span data-i18n="stAcct">Test account</span> <input type="text" id="stUser" value="" placeholder="username" autocomplete="off" style="width:110px"></label>
+<label style="font-size:13px"><span data-i18n="stPw">Password</span> <input type="password" id="stPw" value="" placeholder="password" autocomplete="off" style="width:110px"></label>
+<label style="font-size:13px"><input type="checkbox" id="stUseSession" checked> <span data-i18n="stUseSession">Use current page sign-in instead</span></label>
 </div>
 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
 <label style="font-size:13px"><input type="checkbox" id="stConn" checked> <span data-i18n="stConn">Connectivity (every page's data API)</span></label>
@@ -1183,11 +1192,9 @@ tr:hover{background:#f5f5f5}
 </div>
 </div>
 <script>
-// ===== API Bridge: connect this HTML straight to the FastAPI + DB backend =====
+// ===== API Bridge: connect this HTML straight to the FastAPI / C++ Drogon backend =====
 // Falls back to local demo data whenever the backend is unreachable, so the page
 // keeps working standalone (matches the offline / EXE mode).
-// Same-origin by default (the UI is served by the backend at /ui, so https pages never
-// call an http API = no mixed content, and no CORS is needed). file:// falls back to loopback.
 document.addEventListener('DOMContentLoaded', function() {
   var el = document.getElementById('apiEndpoint');
   if (el && !el.value) el.value = defaultApiBase();
@@ -1196,21 +1203,29 @@ function defaultApiBase() {
   return (location.protocol === 'http:' || location.protocol === 'https:')
     ? location.origin + '/api/v1' : 'http://127.0.0.1:8000/api/v1';
 }
-// 补丁 1.0.14-p1：本机保存的 API 端点连不上时（换了端口/机器、旧配置残留），
-// 自动改用页面所在地址，不再让整个界面一直“无法连接后端”。见 aimsFetch 的网络错误分支。
+// P0: Validate API endpoint protocol; block cleartext non-loopback HTTP from HTTPS pages.
+function aimsNormalizeApiBase(raw) {
+  var v = String(raw || '').trim().replace(/\/$/, '');
+  if (!/^https?:\/\//i.test(v)) return defaultApiBase();
+  if (location.protocol === 'https:' && /^http:\/\//i.test(v)) {
+    if (!/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/|$)/i.test(v)) {
+      return defaultApiBase();
+    }
+  }
+  return v;
+}
 var _aimsEndpointFallback = false;
 function apiBase() {
   try {
     var saved = localStorage.getItem('aims_api_endpoint');
-    if (saved && !_aimsEndpointFallback) return saved.replace(/\/$/, '');
+    if (saved && !_aimsEndpointFallback) return aimsNormalizeApiBase(saved);
   } catch (e) {}
   var el = document.getElementById('apiEndpoint');
   var v = (el && el.value) ? el.value : defaultApiBase();
-  return v.replace(/\/$/, '');
+  return aimsNormalizeApiBase(v);
 }
 
 // ---- Session tokens: short-lived access token + rotating refresh token ----
-// 登录失效时全站统一的提示文案（随界面语言切换）（登录接口自身 401 是"用户名或密码错误"，不走这条）
 function aimsExpiredMsg() {
   try { return t('sessionExpired'); } catch (e) { return 'Your session has expired. Please sign in again (System → Login).'; }
 }
@@ -1222,21 +1237,15 @@ function aimsStoreTokens(data) {
   try {
     localStorage.setItem('aims_token', data.access_token);
     if (data.refresh_token) localStorage.setItem('aims_refresh', data.refresh_token);
-    // 登录 / 刷新 / 改密码都会返回 must_change_password：有这个字段就同步，
-    // 没有就不动（老后端兼容）。
     if (data.must_change_password !== undefined) aimsSetMustChangePassword(!!data.must_change_password);
   } catch (e) {}
   aimsReportUiState();
 }
 function aimsClearTokens() {
   try { localStorage.removeItem('aims_token'); localStorage.removeItem('aims_refresh'); aimsSetMustChangePassword(false); } catch (e) {}
-  // 1.0.14 修复：登出/会话过期也要藏起改密弹窗——旧代码只清令牌，z-index 10000
-  // 全屏覆盖的 #forcePwdOverlay（没有关闭按钮）会一直盖住登录表单，只能手动刷新页面。
   aimsHideForcePwd();
   aimsReportUiState();
 }
-// ---- 强制改密码：账号仍用默认管理员口令时，改掉之前只能用“修改密码”这一个功能。
-// 标志由后端在登录 / 刷新 / /auth/me 里给出，存在令牌旁边，刷新页面后也还在。
 function aimsMustChangePassword() {
   try { return localStorage.getItem('aims_must_change_pw') === '1'; } catch (e) { return false; }
 }
@@ -1248,10 +1257,6 @@ function aimsSetMustChangePassword(on) {
 }
 var _aimsRefreshing = null;   // one refresh at a time (refresh tokens are single-use)
 function aimsRefresh(staleAccess) {
-  // 跨页签协调：refresh token 是单次使用的，桌面窗口 + 浏览器两个页签同时刷新时，
-  // 后到的那个按旧逻辑会被判成"重放"→ 后端把整族吊销 → 两个页签一起被强制登出。
-  // 这里在发请求前先看一眼 localStorage：如果 access token 已经被别的页签换新了，
-  // 就直接复用新令牌，不再重复 POST（后端仍有并发宽容窗口兜底真正的同时到达）。
   var cur = aimsTokens();
   if (staleAccess && cur.access && cur.access !== staleAccess) {
     return Promise.resolve({ access_token: cur.access, refresh_token: cur.refresh });
@@ -1264,7 +1269,7 @@ function aimsRefresh(staleAccess) {
       body: JSON.stringify({ refresh_token: rt })
     }).then(function(r) {
       if (!r.ok) {
-        if (r.status === 401 || r.status === 403) { aimsClearTokens(); }   // token really invalid/revoked
+        if (r.status === 401 || r.status === 403) { aimsClearTokens(); }
         var ex = new Error('session expired'); ex.httpStatus = r.status; throw ex;
       }
       return r.json();
@@ -1275,7 +1280,6 @@ function aimsRefresh(staleAccess) {
   return _aimsRefreshing;
 }
 
-// Turns FastAPI error bodies (string | [{loc,msg}] | {message}) into one readable line.
 function aimsDetailText(body, status) {
   var d = body && body.detail;
   if (Array.isArray(d)) {
@@ -1288,12 +1292,7 @@ function aimsDetailText(body, status) {
 
 // ---- Session lifecycle: proactive refresh, cross-tab sync, expiry handling ----
 var _aimsRefreshTimer = null;
-var _aimsUser = null;          // last /auth/me result (display only; the server decides permissions)
-// ---- 操作按钮的显示层收敛（P0，1.0.13）：只决定按钮显不显示，不决定放不放行。
-// 依据是 /auth/me 返回的已有角色列表（roles）与超管标志，与页面权限同一套
-// 逻辑；真正的放行由服务端 require_permission 决定。管理员在“权限设置”里
-// 改过角色权限后，以服务端为准：按钮可见也可能调接口时 403，按钮隐藏也不
-// 代表接口一定拒绝（无角色的老账号仍以服务端判定为准）。
+var _aimsUser = null;
 function aimsHasRole(code) {
   if (!_aimsUser) return false;
   if (_aimsUser.is_superuser) return true;
@@ -1305,7 +1304,7 @@ function aimsCanResolve() { return aimsHasRole('maintainer') || aimsHasRole('adm
 function aimsCanCalibrate() { return aimsHasRole('maintainer') || aimsHasRole('admin'); }
 function aimsCanRuleWrite() { return aimsHasRole('admin'); }
 function aimsCanDeleteData() { return aimsHasRole('admin'); }
-function aimsJwtExp(token) {   // client-side read of `exp` for scheduling ONLY, never for trust
+function aimsJwtExp(token) {
   try {
     var part = String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
     var payload = JSON.parse(decodeURIComponent(escape(atob(part))));
@@ -1318,7 +1317,7 @@ function aimsScheduleRefresh() {
   if (!t.access || !t.refresh) return;
   var exp = aimsJwtExp(t.access);
   if (!exp) return;
-  var wait = Math.max(5000, exp - Date.now() - 60000);   // refresh ~1 min before expiry
+  var wait = Math.max(5000, exp - Date.now() - 60000);
   _aimsRefreshTimer = setTimeout(function() {
     aimsRefresh().then(aimsScheduleRefresh).catch(function() { aimsSessionExpired(); });
   }, wait);
@@ -1339,7 +1338,6 @@ function aimsSessionExpired(msg, silent) {
   if (bar) { bar.style.display = ''; bar.textContent = msg || aimsExpiredMsg(); }
   if (!silent) aimsShowExpiredToast(msg);
 }
-// Global notice (visible on every page) with a one-click jump to System → Login.
 function aimsShowExpiredToast(msg) {
   var t = document.getElementById('sessionToast');
   if (!t) {
@@ -1357,7 +1355,7 @@ function aimsShowExpiredToast(msg) {
     t.appendChild(span); t.appendChild(go); t.appendChild(x);
     document.body.appendChild(t);
   }
-  var _tb = t.querySelectorAll('button');   // 弹窗可能是切换语言前创建的：每次显示都刷新按钮文字
+  var _tb = t.querySelectorAll('button');
   if (_tb[0]) _tb[0].textContent = window.t('signIn');
   if (_tb[1]) _tb[1].setAttribute('aria-label', window.t('dismiss'));
   document.getElementById('sessionToastMsg').textContent = msg || aimsExpiredMsg();
@@ -1436,12 +1434,7 @@ function aimsRenderAdminOnly() {
   if (p) p.style.display = on ? '' : 'none';
 }
 // ===== 登录门禁 =====
-// 未登录时进不了这些页面：点击会跳到「系统设置 → 登录」，登录成功后自动回到原来想去的页面。
-// 「系统设置」页本身承载登录表单，所以未登录时只开放“登录”这一个标签页，其余设置类标签页锁定。
-// 数据分析（danal）也是高级功能（AI 解读、导入、图表），未登录同样锁定；
-// 仪表盘 / 设备 / 通讯 / 告警 / 数据是基础浏览页，未登录时只显示演示数据，仍可看。
-// 要增减受保护的页面只改这一个数组。
-var AIMS_LOCKED_PAGES = ['dev', 'comm', 'alarm', 'data', 'danal', 'ai', 'know', 'tpl', 'maint', 'asset', 'lab', 'calib', 'ext', 'sys'];  // 1.0.14：fix-3 的门禁扩大（除仪表盘外全部页面）+ 1.0.13 的 calib
+var AIMS_LOCKED_PAGES = ['dev', 'comm', 'alarm', 'data', 'danal', 'ai', 'know', 'tpl', 'maint', 'asset', 'lab', 'calib', 'ext', 'sys'];
 var AIMS_SYS_OPEN_TABS = ['login'];
 var _aimsPendingPage = null;
 var _aimsPendingTab = null;
@@ -1458,7 +1451,7 @@ function aimsRefreshLocks() {
   document.querySelectorAll('#page-sys .tab-btn').forEach(function(b) {
     var m = /switchSysTab\('(\w+)'/.exec(b.getAttribute('onclick') || '');
     var open = logged || (m && AIMS_SYS_OPEN_TABS.indexOf(m[1]) >= 0);
-    if (logged && aimsMustChangePassword()) open = !!(m && m[1] === 'password');  // 默认口令未改：只开放“修改密码”
+    if (logged && aimsMustChangePassword()) open = !!(m && m[1] === 'password');
     b.style.display = open ? '' : 'none';
     if (b.classList.contains('active') && m) activeTabId = m[1];
   });
@@ -1477,9 +1470,6 @@ function aimsShowLoginNeeded(id) {
   var bar = document.getElementById('sessionBanner');
   if (bar) { bar.style.display = ''; bar.textContent = tf('loginNeeded', name); }
 }
-// 未登录打开受保护页面：不直接跳走，而是在该页面原地显示锁定屏——
-// 页面内容本身不渲染，🔒 + 页面名 + “去登录”按钮都在本页，登录后自动回到这里。
-// 这才是“直接锁定”：侧栏的 🔒 只是提示，进页面才真正锁住。
 function aimsShowPageLock(id) {
   _aimsPendingPage = id;
   document.querySelectorAll('.page').forEach(function(p) { p.classList.remove('active'); });
@@ -1512,8 +1502,6 @@ function aimsAfterLogin() {
     if (btn && typeof switchSysTab === 'function') switchSysTab(tb, btn);
   }
 }
-// 托盘“设置”用 #sys/settings 这样的 hash 直达指定页面/标签页。
-// 未登录时先记下来去登录，登录成功后 aimsAfterLogin 再跳过去。
 function aimsApplyDeepLink() {
   var h = (location.hash || '').replace(/^#/, '');
   if (!h) return;
@@ -1536,8 +1524,6 @@ function aimsApplyDeepLink() {
   }
   if (page === 'dev' && tab) aimsFocusDevice(tab);
 }
-// 补丁 1.0.14-p1：托盘"最近报警"点开 #dev/<设备编号>：在设备页按编号筛选出这台设备。
-// 设备列表可能还在加载，最多等 5 秒；编号只用于填搜索框（textContent 比较），不拼 HTML。
 function aimsFocusDevice(code) {
   try { code = decodeURIComponent(code); } catch (e) {}
   var tries = 0;
@@ -1552,14 +1538,13 @@ function aimsFocusDevice(code) {
     if (tries++ < 25) setTimeout(attempt, 200);
   })();
 }
-function aimsKickIfLocked() {      // 会话失效/退出登录时，若正停在受保护页面，原地显示锁定屏
+function aimsKickIfLocked() {
   var ap = document.querySelector('.page.active');
   if (!ap) return;
   var pid = ap.id.replace(/^page-/, '');
   if (pid !== 'sys' && aimsPageLocked(pid)) { aimsShowPageLock(pid); }
 }
 document.addEventListener('DOMContentLoaded', aimsRefreshLocks);
-// Another tab logged in/out or rotated the refresh token: follow it.
 window.addEventListener('storage', function(e) {
   if (e.key === 'aims_token' || e.key === 'aims_refresh') {
     if (!aimsTokens().access) { aimsSessionExpired(t('signedOutOtherTab'), true); }
@@ -1568,9 +1553,6 @@ window.addEventListener('storage', function(e) {
 });
 document.addEventListener('DOMContentLoaded', function() {
   if (aimsTokens().access) {
-    // 1.0.14 修复：access token 已过期时先刷新再取 /auth/me。旧代码直接取
-    // /auth/me，401 就 aimsSessionExpired() 清掉令牌——refresh token 明明还有
-    // 7 天有效期，用户却被登出、还得用默认口令重新走一遍强制改密。
     var _boot = Promise.resolve();
     try {
       var _exp = aimsJwtExp(aimsTokens().access);
@@ -1599,19 +1581,17 @@ function aimsFetch(path, options) {
   var retried = !!options._retried;
   var url = apiBase() + path;
   var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-  // 补丁 1.0.14-p1：默认超时 4 秒太短（首次查询、AI、慢磁盘时常被误报“无法连接”），改为 15 秒
   var timer = controller ? setTimeout(function(){ controller.abort(); }, options.timeout || 15000) : null;
   var opts = Object.assign({}, options);
   delete opts._retried;
   if (controller) opts.signal = controller.signal;
   opts.headers = Object.assign({'Content-Type': 'application/json'}, options.headers || {});
   var token = aimsTokens().access;
-  var hadToken = !!token;   // 记住发请求时是否带过 Token：只有"登录过"的 401 才弹全局失效提示
+  var hadToken = !!token;
   if (token) opts.headers['Authorization'] = 'Bearer ' + token;
   return fetch(url, opts).then(function(resp) {
     if (timer) clearTimeout(timer);
     if (resp.status === 401 && !retried && aimsTokens().refresh && path.indexOf('/auth/') !== 0) {
-      // access token expired: rotate the refresh token once, then replay the request
       return aimsRefresh(token).then(function() {
         aimsScheduleRefresh();
         return aimsFetch(path, Object.assign({}, options, { _retried: true }));
@@ -1627,9 +1607,6 @@ function aimsFetch(path, options) {
       var ra = parseInt(resp.headers.get('Retry-After'), 10);
       if (!isNaN(ra)) err.retryAfter = ra;
       if (resp.status === 403 && body && /PASSWORD_CHANGE_REQUIRED/i.test(String(body.detail || ''))) {
-        // 服务端要求先改密码（比如页面启动时的自动取数先于 /auth/me）：补上标志并跳过去。
-        // 1.0.14：detail 统一为小写 password_change_required（1.0.13 契约），这里大小写不敏感，
-        // 以兼容 fix-3 的大写 PASSWORD_CHANGE_REQUIRED；同时弹出 fix-3 的改密码窗口。
         err.message = t('forcePwdRequired');
         aimsSetMustChangePassword(true);
         aimsShowForcePwd();
@@ -1637,8 +1614,6 @@ function aimsFetch(path, options) {
         aimsGoToChangePassword();
       }
       if (resp.status === 401 && path.indexOf('/auth/') !== 0) {
-        // 受保护接口返回 401：曾经登录过（带过 Token）→ 全局重新认证提示；
-        // 匿名访问（从未登录）→ 保持页面内的静默提示，不弹"登录已失效"。
         if (hadToken || retried) {
           aimsSessionExpired(aimsExpiredMsg());
           err.message = aimsExpiredMsg();
@@ -1648,12 +1623,14 @@ function aimsFetch(path, options) {
       }
       throw err;
     });
-    return resp.json();
+    // P0: Handle 204 No Content / empty body cleanly instead of throwing JSON SyntaxError.
+    if (resp.status === 204) return null;
+    return resp.text().then(function(txt) {
+      if (!txt) return null;
+      return JSON.parse(txt);
+    });
   }).catch(function(err) {
     if (timer) clearTimeout(timer);
-    // 补丁 1.0.14-p1：网络层失败（没拿到任何 HTTP 响应）时的自愈：
-    //  1) 用的是本机保存的端点且与页面地址不同 → 改用页面地址重试一次；
-    //  2) GET 请求 → 等 800ms 再试一次（后端刚重启、网络瞬断）。写请求不自动重试，避免重复提交。
     var netErr = !err || (err.httpStatus == null && (err.name === 'TypeError' || err.name === 'AbortError'));
     if (netErr && !options._netRetried) {
       var saved = null;
@@ -1676,8 +1653,6 @@ function aimsFetch(path, options) {
   }).then(function(v) { aimsShowNetBanner(false); return v; });
 }
 
-// 补丁 1.0.14-p1：连不上后端时页面顶部给一个明确的提示条（含当前地址与一键“恢复默认地址”），
-// 连上后自动消失；浏览器重新联网时自动刷新数据。
 function aimsShowNetBanner(on) {
   var b = document.getElementById('aimsNetBanner');
   if (!on) { if (b) b.style.display = 'none'; return; }
@@ -1712,13 +1687,40 @@ window.addEventListener('online', function() {
 });
 window.addEventListener('offline', function() { aimsShowNetBanner(true); });
 
-// Triggers a browser download of a template file served by a GET endpoint
-// with Content-Disposition: attachment — no blob handling needed, the
-// browser does the right thing just by navigating to the URL.
-function downloadTemplate(path) {
-  window.open(apiBase() + path, '_blank');
+// P0: Authenticated blob download (with 401 refresh retry) instead of unauthenticated window.open().
+function downloadTemplate(path, _retried) {
+  var url = apiBase() + path;
+  var token = aimsTokens().access;
+  var opts = { method: 'GET', headers: {} };
+  if (token) opts.headers['Authorization'] = 'Bearer ' + token;
+  return fetch(url, opts).then(function(resp) {
+    if (resp.status === 401 && !_retried && aimsTokens().refresh) {
+      return aimsRefresh(token).then(function() {
+        aimsScheduleRefresh();
+        return downloadTemplate(path, true);
+      });
+    }
+    if (!resp.ok) {
+      if (resp.status === 401 && token) aimsSessionExpired(aimsExpiredMsg());
+      throw new Error('HTTP ' + resp.status);
+    }
+    var disp = resp.headers.get('Content-Disposition') || '';
+    var m = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(disp);
+    var fname = m ? decodeURIComponent(m[1] || m[2]) : 'template.xlsx';
+    return resp.blob().then(function(blob) {
+      var a = document.createElement('a');
+      var objUrl = URL.createObjectURL(blob);
+      a.href = objUrl;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function() { URL.revokeObjectURL(objUrl); }, 1000);
+    });
+  }).catch(function(err) {
+    alert((err && err.message) ? err.message : aimsExpiredMsg());
+  });
 }
-
 // ===== Table import (批量导入): shared by Devices/Communication/Data Analysis/
 // Knowledge/Maintenance/Assets/Lab. Posts a CSV/Excel file as multipart form
 // data — NOT via aimsFetch, which always forces a JSON Content-Type header
@@ -1818,14 +1820,15 @@ function renderImportResult(elId, result) {
   var el = document.getElementById(elId);
   if (!el) return;
   var cols = Object.keys(result.columns_detected || {}).map(function(k) {
-    return k + '→"' + result.columns_detected[k] + '"';
+    return escHtml(k) + '→"' + escHtml(result.columns_detected[k]) + '"';
   }).join(', ') || '-';
   var html = '<div class="alert-item alert-normal">'
     + '<strong>' + escHtml(result.file_name) + '</strong>'
-    + tf('importResult', result.row_count, result.inserted, result.updated || 0, result.skipped || 0)
-    + '<div style="font-size:12px;color:#666;margin-top:4px">' + t('importCols') + cols + '</div>';
+    + escHtml(tf('importResult', result.row_count, result.inserted, result.updated || 0, result.skipped || 0))
+    + '<div style="font-size:12px;color:#666;margin-top:4px">' + escHtml(t('importCols')) + cols + '</div>';
   if (result.warnings && result.warnings.length) {
-    html += '<div style="font-size:12px;color:#c07a00;margin-top:4px">' + result.warnings.slice(0, 8).join('<br>') + '</div>';
+    html += '<div style="font-size:12px;color:#c07a00;margin-top:4px">'
+      + result.warnings.slice(0, 8).map(escHtml).join('<br>') + '</div>';
   }
   html += '</div>';
   el.innerHTML = html;
