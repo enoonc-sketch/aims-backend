@@ -211,9 +211,21 @@ def _load_all() -> dict[str, Optional[str]]:
         db.close()
 
 
+def _live_default(key: str, d: SettingDef) -> Any:
+    """实时读取环境变量 / settings 当前值作为默认，避免导入期冻结导致运行时覆盖或 monkeypatch 失效。"""
+    if key not in _ENV_OF:
+        return d.default
+    env_name, fallback = _ENV_OF[key]
+    if key == "upload.max_mb":
+        return int(_env("MAX_UPLOAD_BYTES", 20 * 1024 * 1024)) // (1024 * 1024) or 1
+    if env_name:
+        return int(_env(env_name, fallback))
+    return d.default
+
+
 def runtime(key: str) -> Any:
-    """读取方调用：数据库里存了合法值就用它，否则用环境变量默认。任何异常都回退默认，
-    绝不因为设置表读不到而让登录/上传/采集失败。"""
+    """读取方调用：数据库里存了合法值就用它，否则实时读取环境变量/settings 默认。
+    任何异常都回退默认，绝不因为设置表读不到而让登录/上传/采集失败。"""
     global _CACHE_AT
     d = REGISTRY[key]
     now = _time.monotonic()
@@ -228,7 +240,18 @@ def runtime(key: str) -> Any:
             _CACHE.clear()
             _CACHE.update(stored)
             _CACHE_AT = now
-    return d.effective(_CACHE.get(key))
+    raw = _CACHE.get(key)
+    if raw in (None, ""):
+        return _live_default(key, d)
+    try:
+        parsed = d.parse(raw)
+    except SettingError:
+        return _live_default(key, d)
+    if d.type == "int":
+        return int(parsed)
+    if d.type == "bool":
+        return parsed == "true"
+    return parsed
 
 
 def get(key: str) -> Optional[SettingDef]:
