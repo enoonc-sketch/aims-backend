@@ -1,10 +1,5 @@
 // ===== 登录门禁 =====
-// 未登录时进不了这些页面：点击会跳到「系统设置 → 登录」，登录成功后自动回到原来想去的页面。
-// 「系统设置」页本身承载登录表单，所以未登录时只开放“登录”这一个标签页，其余设置类标签页锁定。
-// 数据分析（danal）也是高级功能（AI 解读、导入、图表），未登录同样锁定；
-// 仪表盘 / 设备 / 通讯 / 告警 / 数据是基础浏览页，未登录时只显示演示数据，仍可看。
-// 要增减受保护的页面只改这一个数组。
-var AIMS_LOCKED_PAGES = ['dev', 'comm', 'alarm', 'data', 'danal', 'ai', 'know', 'tpl', 'maint', 'asset', 'lab', 'calib', 'ext', 'sys'];  // 1.0.14：fix-3 的门禁扩大（除仪表盘外全部页面）+ 1.0.13 的 calib
+var AIMS_LOCKED_PAGES = ['dev', 'comm', 'alarm', 'data', 'danal', 'ai', 'know', 'tpl', 'maint', 'asset', 'lab', 'calib', 'ext', 'sys'];
 var AIMS_SYS_OPEN_TABS = ['login'];
 var _aimsPendingPage = null;
 var _aimsPendingTab = null;
@@ -21,7 +16,7 @@ function aimsRefreshLocks() {
   document.querySelectorAll('#page-sys .tab-btn').forEach(function(b) {
     var m = /switchSysTab\('(\w+)'/.exec(b.getAttribute('onclick') || '');
     var open = logged || (m && AIMS_SYS_OPEN_TABS.indexOf(m[1]) >= 0);
-    if (logged && aimsMustChangePassword()) open = !!(m && m[1] === 'password');  // 默认口令未改：只开放“修改密码”
+    if (logged && aimsMustChangePassword()) open = !!(m && m[1] === 'password');
     b.style.display = open ? '' : 'none';
     if (b.classList.contains('active') && m) activeTabId = m[1];
   });
@@ -40,9 +35,6 @@ function aimsShowLoginNeeded(id) {
   var bar = document.getElementById('sessionBanner');
   if (bar) { bar.style.display = ''; bar.textContent = tf('loginNeeded', name); }
 }
-// 未登录打开受保护页面：不直接跳走，而是在该页面原地显示锁定屏——
-// 页面内容本身不渲染，🔒 + 页面名 + “去登录”按钮都在本页，登录后自动回到这里。
-// 这才是“直接锁定”：侧栏的 🔒 只是提示，进页面才真正锁住。
 function aimsShowPageLock(id) {
   _aimsPendingPage = id;
   document.querySelectorAll('.page').forEach(function(p) { p.classList.remove('active'); });
@@ -75,8 +67,6 @@ function aimsAfterLogin() {
     if (btn && typeof switchSysTab === 'function') switchSysTab(tb, btn);
   }
 }
-// 托盘“设置”用 #sys/settings 这样的 hash 直达指定页面/标签页。
-// 未登录时先记下来去登录，登录成功后 aimsAfterLogin 再跳过去。
 function aimsApplyDeepLink() {
   var h = (location.hash || '').replace(/^#/, '');
   if (!h) return;
@@ -99,8 +89,6 @@ function aimsApplyDeepLink() {
   }
   if (page === 'dev' && tab) aimsFocusDevice(tab);
 }
-// 补丁 1.0.14-p1：托盘"最近报警"点开 #dev/<设备编号>：在设备页按编号筛选出这台设备。
-// 设备列表可能还在加载，最多等 5 秒；编号只用于填搜索框（textContent 比较），不拼 HTML。
 function aimsFocusDevice(code) {
   try { code = decodeURIComponent(code); } catch (e) {}
   var tries = 0;
@@ -115,14 +103,13 @@ function aimsFocusDevice(code) {
     if (tries++ < 25) setTimeout(attempt, 200);
   })();
 }
-function aimsKickIfLocked() {      // 会话失效/退出登录时，若正停在受保护页面，原地显示锁定屏
+function aimsKickIfLocked() {
   var ap = document.querySelector('.page.active');
   if (!ap) return;
   var pid = ap.id.replace(/^page-/, '');
   if (pid !== 'sys' && aimsPageLocked(pid)) { aimsShowPageLock(pid); }
 }
 document.addEventListener('DOMContentLoaded', aimsRefreshLocks);
-// Another tab logged in/out or rotated the refresh token: follow it.
 window.addEventListener('storage', function(e) {
   if (e.key === 'aims_token' || e.key === 'aims_refresh') {
     if (!aimsTokens().access) { aimsSessionExpired(t('signedOutOtherTab'), true); }
@@ -131,9 +118,6 @@ window.addEventListener('storage', function(e) {
 });
 document.addEventListener('DOMContentLoaded', function() {
   if (aimsTokens().access) {
-    // 1.0.14 修复：access token 已过期时先刷新再取 /auth/me。旧代码直接取
-    // /auth/me，401 就 aimsSessionExpired() 清掉令牌——refresh token 明明还有
-    // 7 天有效期，用户却被登出、还得用默认口令重新走一遍强制改密。
     var _boot = Promise.resolve();
     try {
       var _exp = aimsJwtExp(aimsTokens().access);
@@ -162,19 +146,17 @@ function aimsFetch(path, options) {
   var retried = !!options._retried;
   var url = apiBase() + path;
   var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-  // 补丁 1.0.14-p1：默认超时 4 秒太短（首次查询、AI、慢磁盘时常被误报“无法连接”），改为 15 秒
   var timer = controller ? setTimeout(function(){ controller.abort(); }, options.timeout || 15000) : null;
   var opts = Object.assign({}, options);
   delete opts._retried;
   if (controller) opts.signal = controller.signal;
   opts.headers = Object.assign({'Content-Type': 'application/json'}, options.headers || {});
   var token = aimsTokens().access;
-  var hadToken = !!token;   // 记住发请求时是否带过 Token：只有"登录过"的 401 才弹全局失效提示
+  var hadToken = !!token;
   if (token) opts.headers['Authorization'] = 'Bearer ' + token;
   return fetch(url, opts).then(function(resp) {
     if (timer) clearTimeout(timer);
     if (resp.status === 401 && !retried && aimsTokens().refresh && path.indexOf('/auth/') !== 0) {
-      // access token expired: rotate the refresh token once, then replay the request
       return aimsRefresh(token).then(function() {
         aimsScheduleRefresh();
         return aimsFetch(path, Object.assign({}, options, { _retried: true }));
@@ -190,9 +172,6 @@ function aimsFetch(path, options) {
       var ra = parseInt(resp.headers.get('Retry-After'), 10);
       if (!isNaN(ra)) err.retryAfter = ra;
       if (resp.status === 403 && body && /PASSWORD_CHANGE_REQUIRED/i.test(String(body.detail || ''))) {
-        // 服务端要求先改密码（比如页面启动时的自动取数先于 /auth/me）：补上标志并跳过去。
-        // 1.0.14：detail 统一为小写 password_change_required（1.0.13 契约），这里大小写不敏感，
-        // 以兼容 fix-3 的大写 PASSWORD_CHANGE_REQUIRED；同时弹出 fix-3 的改密码窗口。
         err.message = t('forcePwdRequired');
         aimsSetMustChangePassword(true);
         aimsShowForcePwd();
@@ -200,8 +179,6 @@ function aimsFetch(path, options) {
         aimsGoToChangePassword();
       }
       if (resp.status === 401 && path.indexOf('/auth/') !== 0) {
-        // 受保护接口返回 401：曾经登录过（带过 Token）→ 全局重新认证提示；
-        // 匿名访问（从未登录）→ 保持页面内的静默提示，不弹"登录已失效"。
         if (hadToken || retried) {
           aimsSessionExpired(aimsExpiredMsg());
           err.message = aimsExpiredMsg();
@@ -211,12 +188,14 @@ function aimsFetch(path, options) {
       }
       throw err;
     });
-    return resp.json();
+    // P0: Handle 204 No Content / empty body cleanly instead of throwing JSON SyntaxError.
+    if (resp.status === 204) return null;
+    return resp.text().then(function(txt) {
+      if (!txt) return null;
+      return JSON.parse(txt);
+    });
   }).catch(function(err) {
     if (timer) clearTimeout(timer);
-    // 补丁 1.0.14-p1：网络层失败（没拿到任何 HTTP 响应）时的自愈：
-    //  1) 用的是本机保存的端点且与页面地址不同 → 改用页面地址重试一次；
-    //  2) GET 请求 → 等 800ms 再试一次（后端刚重启、网络瞬断）。写请求不自动重试，避免重复提交。
     var netErr = !err || (err.httpStatus == null && (err.name === 'TypeError' || err.name === 'AbortError'));
     if (netErr && !options._netRetried) {
       var saved = null;
@@ -239,8 +218,6 @@ function aimsFetch(path, options) {
   }).then(function(v) { aimsShowNetBanner(false); return v; });
 }
 
-// 补丁 1.0.14-p1：连不上后端时页面顶部给一个明确的提示条（含当前地址与一键“恢复默认地址”），
-// 连上后自动消失；浏览器重新联网时自动刷新数据。
 function aimsShowNetBanner(on) {
   var b = document.getElementById('aimsNetBanner');
   if (!on) { if (b) b.style.display = 'none'; return; }
@@ -275,10 +252,37 @@ window.addEventListener('online', function() {
 });
 window.addEventListener('offline', function() { aimsShowNetBanner(true); });
 
-// Triggers a browser download of a template file served by a GET endpoint
-// with Content-Disposition: attachment — no blob handling needed, the
-// browser does the right thing just by navigating to the URL.
-function downloadTemplate(path) {
-  window.open(apiBase() + path, '_blank');
+// P0: Authenticated blob download (with 401 refresh retry) instead of unauthenticated window.open().
+function downloadTemplate(path, _retried) {
+  var url = apiBase() + path;
+  var token = aimsTokens().access;
+  var opts = { method: 'GET', headers: {} };
+  if (token) opts.headers['Authorization'] = 'Bearer ' + token;
+  return fetch(url, opts).then(function(resp) {
+    if (resp.status === 401 && !_retried && aimsTokens().refresh) {
+      return aimsRefresh(token).then(function() {
+        aimsScheduleRefresh();
+        return downloadTemplate(path, true);
+      });
+    }
+    if (!resp.ok) {
+      if (resp.status === 401 && token) aimsSessionExpired(aimsExpiredMsg());
+      throw new Error('HTTP ' + resp.status);
+    }
+    var disp = resp.headers.get('Content-Disposition') || '';
+    var m = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(disp);
+    var fname = m ? decodeURIComponent(m[1] || m[2]) : 'template.xlsx';
+    return resp.blob().then(function(blob) {
+      var a = document.createElement('a');
+      var objUrl = URL.createObjectURL(blob);
+      a.href = objUrl;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function() { URL.revokeObjectURL(objUrl); }, 1000);
+    });
+  }).catch(function(err) {
+    alert((err && err.message) ? err.message : aimsExpiredMsg());
+  });
 }
-

@@ -24,6 +24,10 @@ struct ResolvedUrl {
 ResolvedUrl resolve_public_url(const std::string &url,
                                  const std::string &field = "url");
 
+// Validate a redirect target URL (each hop of a manual redirect loop):
+// same public-URL validation as resolve_public_url.
+std::string validate_redirect_url(const std::string &location, const std::string &field);
+
 // Validate a raw hostname/IP probe target (network diagnostics).
 std::string validate_probe_target(const std::string &target);
 // Registered-gateway/TAG address or loopback is allowed; unregistered

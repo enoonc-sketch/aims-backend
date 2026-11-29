@@ -1,9 +1,15 @@
 // SSRF guard — mirrors app/services/ssrf_guard.py.
 #include "ssrf_guard.h"
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netdb.h>
+#endif
 
+#include <cctype>
 #include <cstring>
 #include <set>
 #include <stdexcept>
@@ -13,32 +19,43 @@
 namespace aims::ssrf {
 namespace {
 
+bool ipv4_is_private(uint32_t v) {
+    auto in = [&](uint32_t net, int bits) {
+        uint32_t mask = bits == 0 ? 0u : (~0u << (32 - bits));
+        return (v & mask) == net;
+    };
+    if (in(0x0A000000, 8)) return true;    // 10/8
+    if (in(0xAC100000, 12)) return true;   // 172.16/12
+    if (in(0xC0A80000, 16)) return true;   // 192.168/16
+    if (in(0x7F000000, 8)) return true;    // 127/8 loopback
+    if (in(0xA9FE0000, 16)) return true;   // 169.254/16 link-local
+    if (in(0x00000000, 8)) return true;    // 0/8 unspecified
+    if (in(0xC0000000, 24)) return true;   // 192.0.0.0/24 (IETF assignments)
+    if (in(0xC0000200, 24)) return true;   // 192.0.2/24 TEST-NET-1
+    if (in(0xC6120000, 15)) return true;   // 198.18.0.0/15 benchmarking/CGNAT
+    if (in(0xC6336400, 24)) return true;   // 198.51.100/24
+    if (in(0xCB007100, 24)) return true;   // 203.0.113/24
+    if (in(0xE0000000, 4)) return true;    // 224/4 multicast
+    if (in(0xF0000000, 4)) return true;    // 240/4 reserved
+    if (v == 0xFFFFFFFFu) return true;     // broadcast
+    return false;
+}
+
 bool ip_is_private(const std::string &ip) {
     in_addr a{};
     if (inet_pton(AF_INET, ip.c_str(), &a) == 1) {
-        uint32_t v = ntohl(a.s_addr);
-        auto in = [&](uint32_t net, int bits) {
-            uint32_t mask = bits == 0 ? 0u : (~0u << (32 - bits));
-            return (v & mask) == net;
-        };
-        if (in(0x0A000000, 8)) return true;    // 10/8
-        if (in(0xAC100000, 12)) return true;   // 172.16/12
-        if (in(0xC0A80000, 16)) return true;   // 192.168/16
-        if (in(0x7F000000, 8)) return true;    // 127/8 loopback
-        if (in(0xA9FE0000, 16)) return true;   // 169.254/16 link-local
-        if (in(0x00000000, 8)) return true;    // 0/8 unspecified
-        if (in(0xC0000000, 24)) return true;   // 192.0.0.0/24 (IETF assignments)
-        if (in(0xC0000200, 24)) return true;   // 192.0.2/24 TEST-NET-1
-        if (in(0xC6120000, 15)) return true;   // 198.18.0.0/15 benchmarking/CGNAT
-        if (in(0xC6336400, 24)) return true;   // 198.51.100/24
-        if (in(0xCB007100, 24)) return true;   // 203.0.113/24
-        if (in(0xE0000000, 4)) return true;    // 224/4 multicast
-        if (in(0xF0000000, 4)) return true;    // 240/4 reserved
-        if (v == 0xFFFFFFFFu) return true;     // broadcast
-        return false;
+        return ipv4_is_private(ntohl(a.s_addr));
     }
     in6_addr a6{};
     if (inet_pton(AF_INET6, ip.c_str(), &a6) == 1) {
+        // P0: Unwrap IPv4-mapped IPv6 (::ffff:a.b.c.d) and check against IPv4 private ranges.
+        if (IN6_IS_ADDR_V4MAPPED(&a6)) {
+            uint32_t v4 = (static_cast<uint32_t>(a6.s6_addr[12]) << 24) |
+                          (static_cast<uint32_t>(a6.s6_addr[13]) << 16) |
+                          (static_cast<uint32_t>(a6.s6_addr[14]) << 8) |
+                          static_cast<uint32_t>(a6.s6_addr[15]);
+            return ipv4_is_private(v4);
+        }
         if (IN6_IS_ADDR_LOOPBACK(&a6) || IN6_IS_ADDR_UNSPECIFIED(&a6) ||
             IN6_IS_ADDR_LINKLOCAL(&a6) || IN6_IS_ADDR_SITELOCAL(&a6) ||
             IN6_IS_ADDR_MULTICAST(&a6))
@@ -62,7 +79,6 @@ std::vector<std::string> resolve_host(const std::string &host) {
     addrinfo *res = nullptr;
     int rc = getaddrinfo(host.c_str(), nullptr, &hints, &res);
     if (rc != 0) {
-        // Mirrors Python resolve_host: SSRFError("无法解析主机名: {host} ({err})").
         throw std::invalid_argument(std::string("无法解析主机名: ") + host + " (" +
                                     gai_strerror(rc) + ")");
     }
@@ -84,7 +100,6 @@ std::vector<std::string> resolve_host(const std::string &host) {
     return ips;
 }
 
-// Minimal URL parse: scheme://[userinfo@]host[:port][/path...]
 struct Parsed {
     std::string scheme;
     std::string host;
@@ -96,9 +111,9 @@ Parsed parse_url(const std::string &url) {
     Parsed p;
     size_t scheme_end = url.find("://");
     if (scheme_end == std::string::npos) return p;
-    p.scheme = url.substr(0, scheme_end);
+    p.scheme = sql::lower_ascii(url.substr(0, scheme_end));
     std::string rest = url.substr(scheme_end + 3);
-    size_t slash = rest.find('/');
+    size_t slash = rest.find_first_of("/?#");
     std::string authority = slash == std::string::npos ? rest : rest.substr(0, slash);
     size_t at = authority.rfind('@');
     if (at != std::string::npos) authority = authority.substr(at + 1);
@@ -147,12 +162,9 @@ std::string parse_hostname(const std::string &target) {
     return t;
 }
 
-// Mirrors app/services/ssrf_guard.py::validate_public_url exactly,
-// including the field-prefixed messages (the HTTP layer returns e.what()
-// verbatim as the 400 detail, so the wording must match Python).
-std::string validate_public_url(const std::string &url, const std::string &field) {
+ResolvedUrl resolve_public_url(const std::string &url, const std::string &field) {
     std::string u = sql::trim_ascii(url);
-    if (u.empty()) return url;
+    if (u.empty()) return ResolvedUrl{url, "", {}};
     Parsed p = parse_url(u);
     if (!p.ok || (p.scheme != "http" && p.scheme != "https")) {
         throw std::invalid_argument(field + " 只允许 http/https，当前 scheme: " +
@@ -161,8 +173,6 @@ std::string validate_public_url(const std::string &url, const std::string &field
     if (p.host.empty()) {
         throw std::invalid_argument(field + " 缺少主机名: " + u);
     }
-    // NOTE: no localhost/metadata special case — Python resolves the name
-    // and rejects the resulting loopback/link-local address below.
     std::vector<std::string> ips = resolve_host(p.host);
     for (const auto &ip : ips) {
         if (ip_is_private(ip)) {
@@ -170,17 +180,19 @@ std::string validate_public_url(const std::string &url, const std::string &field
                                         "）。外部数据源必须配置公网厂商平台地址。");
         }
     }
-    return url;
+    return ResolvedUrl{url, p.host, std::move(ips)};
 }
 
-ResolvedUrl resolve_public_url(const std::string &url, const std::string &field) {
-    std::string v = validate_public_url(url, field);
-    Parsed p = parse_url(v);
-    ResolvedUrl r;
-    r.url = v;
-    r.host = p.host;
-    r.ips = resolve_host(p.host);
-    return r;
+std::string validate_public_url(const std::string &url, const std::string &field) {
+    return resolve_public_url(url, field).url;
+}
+
+std::string validate_redirect_url(const std::string &location, const std::string &field) {
+    std::string u = sql::trim_ascii(location);
+    if (u.empty()) {
+        throw std::invalid_argument(field + " 重定向目标为空。");
+    }
+    return validate_public_url(u, field);
 }
 
 std::string validate_probe_target(const std::string &target) {
@@ -208,12 +220,9 @@ bool check_probe_target(db::Db &db, const std::string &target, std::string &err)
     for (const auto &ip : ips)
         if (ip_is_private(ip)) any_private = true;
     if (!any_private) return true;
-    // Private: allowed when it is a registered gateway / TAG address or a
-    // loopback address; otherwise refused.
     auto gw = db.query("SELECT COUNT(*) FROM gateways WHERE ip_address = ?", {host});
     if (!gw.empty() && sql::cell_int(gw[0], 0).value_or(0) > 0) return true;
-    auto tag = db.query(
-        "SELECT COUNT(*) FROM device_components WHERE tag_address = ?", {host, host});
+    auto tag = db.query("SELECT COUNT(*) FROM device_components WHERE tag_address = ?", {host});
     if (!tag.empty() && sql::cell_int(tag[0], 0).value_or(0) > 0) return true;
     if (host == "127.0.0.1" || host == "::1" || host == "localhost") return true;
     err = "目标地址 " + host + " 是内网地址且未在系统登记。";

@@ -97,14 +97,15 @@ function renderImportResult(elId, result) {
   var el = document.getElementById(elId);
   if (!el) return;
   var cols = Object.keys(result.columns_detected || {}).map(function(k) {
-    return k + '→"' + result.columns_detected[k] + '"';
+    return escHtml(k) + '→"' + escHtml(result.columns_detected[k]) + '"';
   }).join(', ') || '-';
   var html = '<div class="alert-item alert-normal">'
     + '<strong>' + escHtml(result.file_name) + '</strong>'
-    + tf('importResult', result.row_count, result.inserted, result.updated || 0, result.skipped || 0)
-    + '<div style="font-size:12px;color:#666;margin-top:4px">' + t('importCols') + cols + '</div>';
+    + escHtml(tf('importResult', result.row_count, result.inserted, result.updated || 0, result.skipped || 0))
+    + '<div style="font-size:12px;color:#666;margin-top:4px">' + escHtml(t('importCols')) + cols + '</div>';
   if (result.warnings && result.warnings.length) {
-    html += '<div style="font-size:12px;color:#c07a00;margin-top:4px">' + result.warnings.slice(0, 8).join('<br>') + '</div>';
+    html += '<div style="font-size:12px;color:#c07a00;margin-top:4px">'
+      + result.warnings.slice(0, 8).map(escHtml).join('<br>') + '</div>';
   }
   html += '</div>';
   el.innerHTML = html;

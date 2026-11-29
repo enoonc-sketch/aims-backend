@@ -1,7 +1,9 @@
-// AIMS Qt frontend — TrendChart implementation (Qt Charts).
+// AIMS Qt frontend — TrendChart implementation (Qt Charts, Industrial Light Theme).
 #include "trend_chart.h"
 
 #include <QChart>
+#include <QMargins>
+#include <QPen>
 #include <QTimer>
 #include <QValueAxis>
 
@@ -9,13 +11,27 @@ namespace aims {
 
 TrendChart::TrendChart(QWidget *parent) : QChartView(parent) {
     series_ = new QLineSeries(this);
-    series_->setUseOpenGL(false);  // offscreen/CI-safe; OpenGL path untested here
+    series_->setUseOpenGL(false);
+    series_->setPen(QPen(QColor("#1D4ED8"), 2.0));
+
     axisX_ = new QValueAxis(this);
     axisY_ = new QValueAxis(this);
     axisX_->setRange(0, 10000);
     axisY_->setRange(-1, 1);
+    axisX_->setTickCount(6);
+    axisY_->setTickCount(5);
     axisX_->setTitleText(QStringLiteral("采样点"));
-    QChart *chart = new QChart();
+    axisX_->setLabelsColor(QColor("#64748B"));
+    axisY_->setLabelsColor(QColor("#64748B"));
+    axisX_->setGridLineColor(QColor("#E2E8F0"));
+    axisY_->setGridLineColor(QColor("#E2E8F0"));
+    axisX_->setLinePenColor(QColor("#CBD5E1"));
+    axisY_->setLinePenColor(QColor("#CBD5E1"));
+
+    auto *chart = new QChart();
+    chart->setBackgroundBrush(QBrush(QColor("#FFFFFF")));
+    chart->setPlotAreaBackgroundVisible(false);
+    chart->setMargins(QMargins(10, 8, 12, 8));
     chart->addSeries(series_);
     chart->addAxis(axisX_, Qt::AlignBottom);
     chart->addAxis(axisY_, Qt::AlignLeft);
@@ -24,7 +40,9 @@ TrendChart::TrendChart(QWidget *parent) : QChartView(parent) {
     chart->legend()->hide();
     chart->setAnimationOptions(QChart::NoAnimation);
     setChart(chart);
-    setRenderHint(QPainter::Antialiasing, false);  // 10k points: speed over AA
+    setStyleSheet(QStringLiteral("QChartView { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; }"));
+    setRenderHint(QPainter::Antialiasing, false);
+
     flushTimer_ = new QTimer(this);
     flushTimer_->setInterval(100);
     connect(flushTimer_, &QTimer::timeout, this, &TrendChart::flushPending);

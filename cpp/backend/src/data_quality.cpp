@@ -5,6 +5,7 @@
 #include <cmath>
 #include <deque>
 #include <numeric>
+#include <set>
 
 #include "maintenance_window.h"
 #include "sql_util.h"
@@ -221,7 +222,6 @@ QualityReport assess_rows(db::Db &db, int64_t device_id, const std::string &devi
     if (override == CALIBRATING) override_reason = "device_calibrating";
     if (override == MAINTENANCE) override_reason = "device_maintenance";
 
-    // TAG limits per component.
     std::map<std::string, std::pair<std::optional<double>, std::optional<double>>> tags;
     for (const auto &r : db.query(
              "SELECT component_name, low_limit, high_limit FROM device_components "
@@ -232,7 +232,6 @@ QualityReport assess_rows(db::Db &db, int64_t device_id, const std::string &devi
         tags[*name] = {sql::cell_double(r, 1), sql::cell_double(r, 2)};
     }
 
-    // Group row indices by component, in first-appearance order.
     std::vector<std::string> comp_order;
     std::map<std::string, std::vector<size_t>> by_comp;
     for (size_t i = 0; i < rows.size(); ++i) {
@@ -243,7 +242,6 @@ QualityReport assess_rows(db::Db &db, int64_t device_id, const std::string &devi
 
     for (const std::string &comp : comp_order) {
         std::vector<size_t> &idxs = by_comp[comp];
-        // Sort each component's rows by time (stable: equal times keep order).
         std::stable_sort(idxs.begin(), idxs.end(), [&](size_t a, size_t b) {
             return rows[a].time < rows[b].time;
         });
@@ -325,8 +323,6 @@ std::vector<std::map<std::string, std::string>> validate_measurement(
     const std::optional<double> &low, const std::optional<double> &high,
     std::optional<util::TimePoint> source_timestamp,
     std::optional<util::TimePoint> received_at) {
-    // Mirrors data_quality.validate_measurement; only the rule_code/severity
-    // shape is reproduced here (the /industrial endpoint itself is stage 2).
     std::vector<std::map<std::string, std::string>> issues;
     static const std::vector<std::string> codes = {"good", "uncertain", "bad", "stale",
                                                    "estimated", "manual", "calibrating",
@@ -348,6 +344,82 @@ std::vector<std::map<std::string, std::string>> validate_measurement(
             issues.push_back({{"rule_code", "STALE_SOURCE"}, {"severity", "warning"}});
     }
     return issues;
+}
+
+BatchValidationResult validate_batch_readings(db::Db &db, int64_t device_id,
+                                              const std::vector<RowInput> &rows) {
+    BatchValidationResult res;
+    res.stats.received = static_cast<int>(rows.size());
+    if (rows.empty()) return res;
+
+    util::TimePoint future_cutoff = util::add_minutes(util::now_utc(), FUTURE_TOLERANCE_MIN);
+    std::set<std::pair<std::string, std::string>> seen_in_batch;
+    std::vector<std::pair<RowInput, std::string>> candidates;
+    std::vector<std::string> unique_times;
+    std::set<std::string> seen_times;
+
+    for (const auto &r : rows) {
+        std::string comp = sql::trim_ascii(r.component_name);
+        if (comp.empty()) {
+            res.stats.blocked++;
+            res.stats.block_reasons["missing_component"]++;
+            continue;
+        }
+        if (!std::isfinite(r.value)) {
+            res.stats.blocked++;
+            res.stats.block_reasons["not_finite"]++;
+            continue;
+        }
+        if (r.time > future_cutoff) {
+            res.stats.blocked++;
+            res.stats.block_reasons["future_timestamp"]++;
+            continue;
+        }
+        std::string ts = util::format_db(r.time);
+        std::pair<std::string, std::string> key{ts, comp};
+        if (!seen_in_batch.insert(key).second) {
+            res.stats.duplicates++;
+            res.stats.block_reasons["batch_duplicate"]++;
+            continue;
+        }
+        RowInput cleaned = r;
+        cleaned.component_name = comp;
+        candidates.emplace_back(std::move(cleaned), ts);
+        if (seen_times.insert(ts).second) unique_times.push_back(ts);
+    }
+
+    // Single batched DB duplicate lookup (chunked by 400 to stay well under SQLite param limit).
+    std::set<std::pair<std::string, std::string>> existing_in_db;
+    constexpr size_t kChunk = 400;
+    for (size_t off = 0; off < unique_times.size(); off += kChunk) {
+        size_t end = std::min(off + kChunk, unique_times.size());
+        std::string placeholders;
+        db::Params params{std::to_string(device_id)};
+        for (size_t i = off; i < end; ++i) {
+            if (i > off) placeholders += ",";
+            placeholders += "?";
+            params.push_back(unique_times[i]);
+        }
+        std::string sql =
+            "SELECT time, component_name FROM measurements WHERE device_id = ? AND time IN (" +
+            placeholders + ")";
+        for (const auto &row : db.query(sql, params)) {
+            auto t = sql::cell_str(row, 0);
+            auto c = sql::cell_str(row, 1);
+            if (t && c) existing_in_db.emplace(*t, *c);
+        }
+    }
+
+    for (auto &[r, ts] : candidates) {
+        if (existing_in_db.count({ts, r.component_name})) {
+            res.stats.duplicates++;
+            res.stats.block_reasons["db_duplicate"]++;
+            continue;
+        }
+        res.accepted_rows.push_back(std::move(r));
+    }
+    res.stats.accepted = static_cast<int>(res.accepted_rows.size());
+    return res;
 }
 
 }  // namespace aims::dq
