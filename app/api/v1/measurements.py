@@ -55,8 +55,8 @@ def _chain_summary(out: data_chain.ChainOutcome) -> dict:
     }
 
 
-@router.post("", response_model=MeasurementOut, status_code=201)
-def ingest_measurement(payload: MeasurementIn, db: Session = Depends(get_db), user: User = Depends(require_permission("measurement.write"))):
+@router.post("", response_model=MeasurementOut, status_code=201, dependencies=[Depends(require_permission("measurement.write"))])
+def ingest_measurement(payload: MeasurementIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     device = db.get(Device, payload.device_id)
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
@@ -84,8 +84,8 @@ def ingest_measurement(payload: MeasurementIn, db: Session = Depends(get_db), us
     return out
 
 
-@router.post("/batch", status_code=201)
-def ingest_batch(payload: MeasurementBatchIn, db: Session = Depends(get_db), user: User = Depends(require_permission("measurement.write"))):
+@router.post("/batch", status_code=201, dependencies=[Depends(require_permission("measurement.write"))])
+def ingest_batch(payload: MeasurementBatchIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-insert readings for a device, e.g. from a CSV/Excel import (Data page)."""
     # 安全报告 M-05：批量写入的磁盘熔断（见 retention.ensure_disk_room_for_bulk_write）。
     from app.services.retention import ensure_disk_room_for_bulk_write
@@ -249,13 +249,13 @@ def _dataframe_to_measurements(df, device_id: int, import_id: int, time_column: 
     return rows, columns_detected, str(time_col), fmt, warnings
 
 
-@router.post("/import", response_model=ImportResult, status_code=201)
+@router.post("/import", response_model=ImportResult, status_code=201, dependencies=[Depends(require_permission("measurement.import"))])
 async def import_measurements_file(
     device_id: int = Form(...),
     file: UploadFile = File(...),
     time_column: Optional[str] = Form(None, description="Override auto-detected timestamp column name"),
     db: Session = Depends(get_db),
-    user: User = Depends(require_permission("measurement.import")),
+    user: User = Depends(get_current_user),
 ):
     """Import measurements from an uploaded CSV/Excel file (Data page 数据导入).
 

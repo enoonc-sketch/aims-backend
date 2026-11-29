@@ -135,9 +135,9 @@ def require_permission(code: str):
         if not has_permission(db,user,code):
             raise HTTPException(status_code=403, detail=f"Permission required: {code}")
         return user
-    # tools/security_audit.py 的路由门靠依赖名识别权限校验；闭包默认名
-    # "dependency" 看不出来，改成带码的名字（不影响 FastAPI 行为）。
+    # tools/security_audit.py 靠依赖名识别；tools/audit_api_permissions.py 靠 _permission_code 识别
     dependency.__name__ = f"require_permission[{code}]"
+    dependency._permission_code = code  # type: ignore[attr-defined]
     return dependency
 
 __all__=["get_db","get_current_user","user_must_change_password","enforce_password_change","PASSWORD_CHANGE_REQUIRED","get_current_user_optional","get_current_superuser","has_permission","require_permission"]

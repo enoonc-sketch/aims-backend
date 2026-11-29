@@ -94,6 +94,10 @@ class SettingDef:
             return v == "true"
         return v
 
+    def normalize(self, value: Any) -> str:
+        """兼容 main 调用方的别名：校验并规范化成入库字符串。"""
+        return self.parse(value)
+
 
 _RET_LIMITS = {
     # 审计日志合规上不宜太短；登录失败/入库记录只是排障用，允许很短
@@ -168,6 +172,25 @@ for (_k, _g, _l, _le, _envn, _fb, _lo, _hi, _u, _h) in _RUNTIME:
     _DEFS.append(_d)
     _ENV_OF[_k] = (_envn, _fb)
 
+_DEFS.extend([
+    SettingDef(
+        "download.mirror_mode", "download", "下载镜像模式", "Download mirror mode", "str", "mirror_first",
+        choices=("auto", "mirror_first", "primary_only"),
+        help="模型/核心包/引擎下载时先试谁：mirror_first（镜像优先，国内推荐）、auto（官方源优先，失败切镜像）、primary_only（仅官方源）。改完立即生效，下次下载起用。",
+        consumer="app.services.download_mirrors",
+    ),
+    SettingDef(
+        "download.ghproxy_base", "download", "GitHub 镜像代理地址", "GitHub mirror proxy base", "str", "https://ghproxy.cn",
+        help="GitHub 发布/文件下载走的代理前缀（格式：{代理}/{原始地址}，如 https://ghproxy.cn/https://github.com/…）。默认值 https://ghproxy.cn。",
+        consumer="app.services.download_mirrors",
+    ),
+    SettingDef(
+        "download.hf_mirror_base", "download", "HuggingFace 镜像地址", "HuggingFace mirror base", "str", "https://hf-mirror.com",
+        help="HuggingFace 模型下载的镜像站（与官方同站同路径）。默认值 https://hf-mirror.com。",
+        consumer="app.services.download_mirrors",
+    ),
+])
+
 REGISTRY: dict[str, SettingDef] = {d.key: d for d in _DEFS}
 
 GROUPS = {
@@ -177,6 +200,7 @@ GROUPS = {
     "ai": ("AI", "AI"),
     "ui": ("界面", "Interface"),
     "retention": ("数据保留", "Data retention"),
+    "download": ("下载镜像", "Download mirrors"),
 }
 
 # --- 运行时读取（带短缓存）-------------------------------------------------
@@ -205,7 +229,7 @@ def _load_all() -> dict[str, Optional[str]]:
     db = get_session_factory()()
     try:
         rows = db.execute(select(SystemSetting.key, SystemSetting.value)
-                          .where(SystemSetting.key.in_(list(_ENV_OF)))).all()
+                          .where(SystemSetting.key.in_(list(REGISTRY)))).all()
         return {k: v for k, v in rows}
     finally:
         db.close()

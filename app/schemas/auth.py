@@ -53,6 +53,9 @@ class UserOut(BaseModel):
     roles: list[str] = []
     pages: Optional[list[str]] = None
     permission: Optional[str] = None
+    # 阶段 D：/auth/me 下发该用户全部权限码（超管为 ["*"]），供新前端菜单/按钮过滤；
+    # 仅 /auth/me 与 PATCH /auth/me 计算，其余接口返回空列表。
+    permissions: list[str] = []
 
 
 class UserCreate(BaseModel):
