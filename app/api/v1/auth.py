@@ -18,8 +18,8 @@ Security behaviour
   detection). Only keyed digests of refresh tokens are stored.
 * Login, refresh and /auth/me report `must_change_password` when the account still
   uses the built-in default administrator password (see user_must_change_password
-  in app.api.deps: a flag set at bootstrap, or the stored hash still being the
-  default password): the frontend then sends the user to change it before any
+  in app.api.deps: a flag set at bootstrap, or latched at login when the presented
+  password is still a legacy default): the frontend then sends the user to change it before any
   other feature can be used, and the server itself refuses other API calls
   until then. The password policy never accepts that password as a new one, so
   the flag clears itself the moment the password is changed.
@@ -182,20 +182,23 @@ def _issue_tokens(db: Session, user: User, family_id: str, request: Request, now
             user_agent=_user_agent(request),
         )
     )
-    # fix-3 的令牌标记：仍在用默认口令时打上 pwd_default（改密后哈希已换新，
-    # 下次签发自然不再带标记；刷新走同一函数，标记会重新算一遍）。
-    # must_change_password 取两套标记的"或"，与 /auth/me 的返回值口径一致。
-    pwd_default = uses_default_password(user.username, user.hashed_password)
-    extra = {"username": user.username}
-    if pwd_default:
+    # 两套强制改密机制并存对齐：无论来自数据库列（如管理员重置密码）还是登录时
+    # 栓住的默认口令（见 login），都在登录与 refresh 签发时同步写入令牌标记与
+    # 响应体，避免刷新后绕过门禁。must_change_password 参数由调用方用
+    # user_must_change_password(user)（数据库列）算出；pwd_default 标记与之
+    # 同义——签发时该列为真即说明账号仍在用默认口令或刚被要求改密。
+    need_change = bool(must_change_password)
+    extra: dict = {"username": user.username}
+    if need_change:
         extra["pwd_default"] = True
+        extra["must_change_password"] = True
     return TokenResponse(
         access_token=create_access_token(user.id, extra=extra),
         token_type="bearer",
         expires_in=_rt("security.access_token_minutes") * 60,
         refresh_token=refresh_plain,
         refresh_expires_in=_rt("security.refresh_token_days") * 86400,
-        must_change_password=bool(must_change_password or pwd_default),
+        must_change_password=need_change,
     )
 
 
@@ -237,6 +240,11 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     # only this (ip, username) pair is cleared; other addresses' failures stay on record
     db.execute(delete(LoginFailure).where(LoginFailure.username == key, _ip_clause(ip)))
     user.last_login_at = now
+    # 默认口令栓住：口令刚验过，只有这一刻能判定它是不是旧版默认口令；是就把
+    # user.must_change_password 置位（随本次登录的 db.commit() 落盘），此后
+    # 所有判定只读该列，不再需要明文候选值（见 security.uses_default_password）。
+    if uses_default_password(user.username, payload.password):
+        user.must_change_password = True
     tokens = _issue_tokens(db, user, family_id=uuid4().hex, request=request, now=now,
                            must_change_password=user_must_change_password(user))
     record_audit(db, user_id=user.id, action="AUTH_LOGIN_SUCCESS", entity="auth",
@@ -416,9 +424,9 @@ def change_password(
     # recovered from disk afterwards. Best-effort: a missing/unwritable file must
     # never fail a password change.
     try:
-        from app.deploy.conf import first_login_credentials_path
+        from app.deploy.conf import remove_first_login_credentials
 
-        first_login_credentials_path().unlink(missing_ok=True)
+        remove_first_login_credentials()
     except Exception:
         logging.getLogger(__name__).debug("ignored exception (best-effort path)", exc_info=True)
     return tokens
@@ -427,7 +435,7 @@ def change_password(
 @router.get("/me", response_model=UserOut)
 def me(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     out = UserOut.model_validate(user)
-    # 1.0.14 修复：这里只报新鲜判定（数据库列 + 当前口令哈希现算），不 OR 令牌里的
+    # 1.0.14 修复：这里只报新鲜判定（数据库列，登录时栓住），不 OR 令牌里的
     # pwd_default——令牌是签发时的快照：改密后旧令牌（15~60 分钟有效期内）还带着
     # pwd_default，旧代码会让 /auth/me 对已改过密码的账号继续谎报"必须改密"。
     # 两套拦截机制（deps 里的令牌检查与列检查）不受影响，仍并存。

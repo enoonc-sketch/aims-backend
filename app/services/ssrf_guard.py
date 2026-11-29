@@ -20,7 +20,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -33,7 +33,9 @@ class SSRFError(ValueError):
 
 
 def _ip_is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """非环回、非私网、非链路本地、非保留/未指定地址。"""
+    """非环回、非私网、非链路本地、非保留/未指定地址；自动拆包 IPv4-mapped IPv6。"""
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
     return not (
         ip.is_loopback
         or ip.is_private
@@ -77,6 +79,30 @@ def validate_public_url(url: str, *, field: str = "url") -> str:
                 f"{field} 指向内网/保留地址（{ip}）。外部数据源必须配置公网厂商平台地址。"
             )
     return url
+
+
+def resolve_and_pin_public_url(url: str, *, field: str = "url") -> tuple[str, str, str]:
+    """校验公网 URL 并返回 (pinned_ip, original_host, validated_url)。
+
+    调用方（如 external_scraper）应使用 pinned_ip 建立连接并保留 Host 头与 SNI，
+    防止校验通过后、实际连接前发生 DNS Rebinding 指向内网或 169.254.169.254。
+    """
+    validated = validate_public_url(url, field=field)
+    parsed = urlparse(validated)
+    host = parsed.hostname or ""
+    ips = resolve_host(host)
+    for ip in ips:
+        if not _ip_is_public(ip):
+            raise SSRFError(f"{field} 指向内网/保留地址（{ip}）。")
+    return str(ips[0]), host, validated
+
+
+def validate_redirect_url(current_url: str, location: str, *, field: str = "redirect_url") -> str:
+    """逐跳校验 HTTP 301/302/303/307/308 重定向目标，防止公网地址跳回内网或云元数据段。"""
+    if not location or not location.strip():
+        raise SSRFError(f"{field} 为空。")
+    next_url = urljoin(current_url, location.strip())
+    return validate_public_url(next_url, field=field)
 
 
 def _strip_port(value: str) -> str:
@@ -134,8 +160,8 @@ def check_probe_target(db: Session, host: str, port: int, *, registered_ok: bool
     if registered_ok and _host_in_registered_assets(db, host):
         return host
 
-    # 环回 / 本机名：本机自检放行
-    if host.lower() in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+    # 环回 / 本机名：本机自检放行（不含 0.0.0.0 未指定地址）
+    if host.lower() in ("localhost", "127.0.0.1", "::1"):
         return host
 
     # 安全报告 L-11：以前循环里一见到环回 IP 就直接放行，后面的解析结果

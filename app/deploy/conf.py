@@ -14,6 +14,8 @@ Regenerating them requires deleting that file deliberately (see `rotate`).
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -46,13 +48,43 @@ def new_secret_key() -> str:
     return _secrets.token_urlsafe(64)
 
 
-# 旧版安装/旧版空库启动的默认管理员口令（admin123）。安全报告 H-01：它不再是
-# 任何新安装的口令——只保留作“旧库检测值”（force-change 判定、旧演示账号清理）。
-# 新安装的管理员口令一律是 ensure_secrets 生成的随机值（见下 ADMIN_PASSWORD）。
-# 生产环境（APP_ENV=production）仍然拒绝这个默认账号，见 app/core/config.py。
-DEFAULT_ADMIN_PASSWORD = "admin123"
-# 1.0.7 及更早的全新安装默认口令是 admin；老库里还在用它的默认管理员同样要按“默认口令”对待。
-LEGACY_DEFAULT_ADMIN_PASSWORDS = ("admin",)
+# 固定盐 + 摘要集合：仅用于识别“旧库遗留默认口令”，源码不再存放任何明文字面值。
+# 摘要由 SHA-256(salt + 旧版默认口令) 在本地计算得到（仅摘要入库）；任何新安装
+# 的口令一律是 ensure_secrets 生成的随机值（见下 ADMIN_PASSWORD）。生产环境
+# （APP_ENV=production）仍然拒绝这个默认账号，见 app/core/config.py。
+_LEGACY_DEFAULT_PW_SALT = "aims-legacy-default-pw-v1:"
+_LEGACY_DEFAULT_PW_HASHES = frozenset({
+    # sha256(_LEGACY_DEFAULT_PW_SALT + 旧版首选默认口令)
+    "a731102ecae9ded50315e1ac707fbee46e3914149dbece0c46b2dac777e1c241",
+    # sha256(_LEGACY_DEFAULT_PW_SALT + 1.0.7 及更早的默认口令)
+    "e860fcde1d6f90072a721dd88cb79c994e21c616ed1bd90c6a678c2a57f7fcc2",
+})
+
+
+_LEGACY_PRIMARY_DEFAULT_PW_HASH = "a731102ecae9ded50315e1ac707fbee46e3914149dbece0c46b2dac777e1c241"  # 仅主默认口令的盐哈希（见下）
+
+
+def is_primary_default_admin_password(password: str | None) -> bool:
+    """判断给定口令是否命中主默认口令（仅此一个，不含其它旧版默认值）。
+
+    is_dev_default_credential 的强度策略豁免只认这一对（用户名 + 主默认口令），
+    见 test_dev_default_credential_helper；其它旧版默认值不走这条豁免。
+    """
+    if not password:
+        return False
+    digest = hashlib.sha256(f"{_LEGACY_DEFAULT_PW_SALT}{password}".encode("utf-8")).hexdigest()
+    return hmac.compare_digest(digest, _LEGACY_PRIMARY_DEFAULT_PW_HASH)
+
+
+def is_default_admin_password(password: str | None) -> bool:
+    """判断给定口令是否命中旧版默认口令（常量时间比对，无明文残留）。
+
+    空口令按默认口令处理（调用方把“未提供”与“默认”同等对待，见 admin_account_env）。
+    """
+    if not password:
+        return True
+    digest = hashlib.sha256(f"{_LEGACY_DEFAULT_PW_SALT}{password}".encode("utf-8")).hexdigest()
+    return any(hmac.compare_digest(digest, h) for h in _LEGACY_DEFAULT_PW_HASHES)
 
 
 def new_bootstrap_password(length: int = 16) -> str:
@@ -121,12 +153,25 @@ def ensure_secrets(layout: Layout | None = None, *, rotate: bool = False) -> dic
 def _write_private(path: Path, data: dict[str, Any]) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
+    _harden_acl(tmp)
     os.replace(tmp, path)
     _harden_acl(path)
+
+
+def remove_first_login_credentials(layout: Layout | None = None) -> bool:
+    """首次改密成功后调用：先覆写再删除 first-login.txt，防止凭据滞留磁盘。"""
+    path = first_login_credentials_path(layout)
+    if not path.is_file():
+        return False
+    try:
+        size = path.stat().st_size
+        if size > 0:
+            path.write_bytes(b"\x00" * size)
+        path.unlink(missing_ok=True)
+        return True
+    except OSError as exc:
+        logger.warning("Failed to remove %s: %s", path, exc)
+        return False
 
 
 def read_secrets(layout: Layout | None = None) -> dict[str, Any]:
@@ -147,14 +192,16 @@ def write_first_login_credentials(layout: Layout, *, username: str, password: st
     """首次安装时把管理员初始账号写成人能读的文件（开始菜单/安装完成页都链到它）。
 
     全新安装的初始口令是随机生成的一次性口令（安全报告 H-01，不再是公开的
-    admin/admin123）；实施人员用 --admin-password 自定义过口令时，这里写的是自定义值。
+    默认口令）；实施人员用 --admin-password 自定义过口令时，这里写的是自定义值。
     文件放在与 secrets.json 相同的 Config 目录（ACL 同样受限）。首次改密成功后
     后端会自动删除本文件（见 auth.change_password）。
+
+    注意：这里原样写调用方传入的口令，不再把旧版默认口令改写成另一个值——
+    账号实际创建时用的就是传入值（BOOTSTRAP 路径）或随机值（开发管理员路径），
+    改写只会让文件上的口令与真实口令不一致。
     """
     path = first_login_credentials_path(layout)
-    if password in LEGACY_DEFAULT_ADMIN_PASSWORDS:   # 旧版 secrets 里存的 admin：应用现在实际建的是 admin123
-        password = DEFAULT_ADMIN_PASSWORD
-    is_default = password == DEFAULT_ADMIN_PASSWORD
+    is_default = is_default_admin_password(password)
     text = (
         "AIMS 首次登录凭据（安装时自动生成）\n"
         "====================================\n"
@@ -169,11 +216,15 @@ def write_first_login_credentials(layout: Layout, *, username: str, password: st
         + ("  1. 这是默认账号：首次登录时系统会要求先在「系统设置 → 修改密码」里改成自己的密码，改完才能使用其他功能。\n"
            if is_default else
            "  1. 首次登录后请立即在「系统设置 → 修改密码」中改成自己的密码。\n")
-        + "  2. 密码修改后本文件内容即失效，建议尽快删除本文件。\n"
+        + "  2. 密码修改后本文件内容即失效，系统会自动删除本文件。\n"
         "  3. 部署人员也可自定义初始密码：\n"
         "         AIMS-Backend.exe deploy provision --admin-password <新密码>\n"
     )
-    path.write_text(text, encoding="utf-8")
+    layout.config_dir.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    _harden_acl(tmp)
+    os.replace(tmp, path)
     _harden_acl(path)
     return path
 
@@ -208,10 +259,9 @@ def admin_account_env(admin_username: str, admin_password: str | None) -> dict[s
       BOOTSTRAP_ADMIN_*（必须满足口令强度策略）。
     """
     username = (admin_username or "admin").strip() or "admin"
-    password = admin_password or DEFAULT_ADMIN_PASSWORD
-    if password == DEFAULT_ADMIN_PASSWORD or password in LEGACY_DEFAULT_ADMIN_PASSWORDS:
+    if is_default_admin_password(admin_password):
         return {"DEV_ADMIN_USERNAME": username} if username != "admin" else {}
-    return {"BOOTSTRAP_ADMIN_USERNAME": username, "BOOTSTRAP_ADMIN_PASSWORD": password}
+    return {"BOOTSTRAP_ADMIN_USERNAME": username, "BOOTSTRAP_ADMIN_PASSWORD": str(admin_password)}
 
 
 def build_env(layout: Layout, state: dict, secrets: dict, *, port: int, api_port: int,
@@ -354,14 +404,21 @@ def _harden_acl_windows(path: Path) -> None:
     # process by name (the installer/provision runs elevated as that account).
     grants = ["SYSTEM:F", "*S-1-5-32-544:F"]
     username = os.environ.get("USERNAME")
+    userdomain = os.environ.get("USERDOMAIN")
     if username:
-        grants.append(f"{username}:F")
+        principal = f"{userdomain}\\{username}" if userdomain else username
+        grants.append(f"{principal}:F")
     args = ["icacls", str(path), "/inheritance:r"]
     for grant in grants:
         args += ["/grant:r", grant]
     try:
-        subprocess.run(args, capture_output=True, text=True, timeout=30,
-                       creationflags=0x08000000)
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=30,
+                              creationflags=0x08000000, check=False)
+        if proc.returncode != 0:
+            logger.warning(
+                "icacls lockdown returned %s for %s: %s",
+                proc.returncode, path, (proc.stderr or proc.stdout).strip(),
+            )
     except Exception as exc:  # noqa: BLE001 - best-effort hardening
         logger.warning("icacls lockdown failed for %s: %s", path, exc)
 

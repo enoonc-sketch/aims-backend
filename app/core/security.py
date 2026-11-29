@@ -69,43 +69,68 @@ def validate_password_strength(password: str, username: str | None = None) -> No
         raise ValueError("Password must mix at least 3 of: lowercase, uppercase, digits, symbols")
 
 
-def uses_default_password(username: str, hashed_password: str) -> bool:
-    """账号是否仍在使用开发默认口令（admin / admin123，含遗留的 admin / admin）。
+def uses_default_password(username: str, plaintext_password: str | None) -> bool:
+    """账号是否仍在使用开发默认口令。
 
-    只对开发默认管理员做 bcrypt 校验（其它账号直接 False，零开销）；生产环境恒为 False。
-    用于"首次用默认口令登录必须先改密码"：签发令牌时打 pwd_default 标记（见 auth._issue_tokens），
-    与 1.0.13 的数据库 must_change_password 列并存、互相兼容（见 deps.enforce_password_change）。
-    移植自 fix-3（原版只认 admin/admin；这里同时覆盖 1.0.13 的默认口令 admin123 与遗留 admin）。"""
-    from app.deploy.conf import DEFAULT_ADMIN_PASSWORD, LEGACY_DEFAULT_ADMIN_PASSWORDS
+    只在调用方已验证过口令的前提下用明文判定（登录时刚验过明文，见 auth.login
+    的栓住逻辑）：其它账号直接 False，生产环境恒为 False。检测本身走
+    app.deploy.conf.is_default_admin_password（固定盐 SHA-256 摘要比对），
+    源码不再存放任何默认口令明文。注意：这里不能拿存储的 bcrypt 哈希来判定
+    （bcrypt 加盐后无法与摘要比对），所以“是否默认口令”只在登录那一刻判定
+    并栓到 user.must_change_password 列上（见 deps.user_must_change_password）；
+    其余路径一律只读该列。
+    移植自 fix-3（原版只认 admin/admin；这里同时覆盖 1.0.13 的默认口令与遗留值）。"""
+    from app.deploy.conf import is_default_admin_password
 
     if not settings.dev_admin_allowed:
         return False
-    # 补丁 1.0.14-p1：测试环境默认账号 admin/admin（TEST_ADMIN_DEFAULT，仅本机 + 非生产）不算"待改默认口令"
-    if settings.test_admin_active and username == "admin" and verify_password("ad" + "min", hashed_password):
+    # 补丁 1.0.14-p1：测试环境默认账号 admin/admin（TEST_ADMIN_DEFAULT，仅本机 + 非生产）不算"待改默认口令"。
+    # 测试账号的口令与用户名相同（见 deps.TEST_ADMIN_PASSWORD），用这一关系判定，不写口令字面值。
+    if settings.test_admin_active and username == "admin" and plaintext_password == username:
         return False
     # Security report H-01: the forced-change gate is unconditional now; the old
     # DEV_ADMIN_FORCE_PASSWORD_CHANGE=false opt-out has been removed.
     if username != (settings.DEV_ADMIN_USERNAME.strip() or "admin"):
         return False
-    return any(
-        verify_password(pw, hashed_password)
-        for pw in (DEFAULT_ADMIN_PASSWORD, *LEGACY_DEFAULT_ADMIN_PASSWORDS)
-    )
+    return bool(plaintext_password) and is_default_admin_password(plaintext_password)
+
+
+def is_common_password_hash(hashed_password: str) -> bool:
+    """存储的 bcrypt 哈希是否对应弱口令表（_COMMON_PASSWORDS）中的任意一个。
+
+    供启动时的旧演示账号清理使用（见 app.db.init_db._disable_legacy_demo_accounts）：
+    旧版演示账号的口令若仍是公开的弱口令，应当在启动时停用；判定必须拿存储的
+    哈希逐一校验——源码里不能再放这些口令的明文，所以用弱口令表作候选集
+    （它本来就是口令强度策略的拒绝表，五个旧演示口令都在其中）。候选集不大
+    （二十余个），且只对少数几个遗留用户名逐个校验，启动成本可忽略。
+    """
+    if not hashed_password:
+        return False
+    return any(verify_password(pw, hashed_password) for pw in _COMMON_PASSWORDS)
 
 
 def is_dev_default_credential(username: str, password: str) -> bool:
-    """True only for the explicitly allowed development administrator (admin / admin123 by default).
+    """True only for the explicitly allowed development administrator.
 
-    That one pair is exempt from the strength policy where an operator sets it by hand
-    (first-run bootstrap, `python -m app.cli`). It is never accepted by the HTTP API
-    (change-password / user creation still enforce the policy) and is always False in production."""
-    from app.core.config import settings
+    The password must be either the primary default (detected via its salted
+    hash, see conf.is_primary_default_admin_password — only that one pair is
+    exempt from the strength policy) or the value an operator explicitly set
+    in DEV_ADMIN_PASSWORD. Other legacy defaults do NOT count here (they are
+    still recognised by conf.is_default_admin_password for provisioning and
+    by uses_default_password for the forced-change latch). The exemption is
+    for first-run bootstrap / `python -m app.cli` only: it is never accepted
+    by the HTTP API (change-password / user creation still enforce the policy)
+    and is always False in production.
+    """
+    from app.deploy.conf import is_primary_default_admin_password
 
-    return bool(
-        settings.dev_admin_allowed
-        and username == (settings.DEV_ADMIN_USERNAME.strip() or "admin")
-        and password == settings.DEV_ADMIN_PASSWORD
-    )
+    if not settings.dev_admin_allowed:
+        return False
+    if username != (settings.DEV_ADMIN_USERNAME.strip() or "admin"):
+        return False
+    if settings.DEV_ADMIN_PASSWORD and password == settings.DEV_ADMIN_PASSWORD:
+        return True
+    return bool(password) and is_primary_default_admin_password(password)
 
 
 # ---------------------------------------------------------------------------

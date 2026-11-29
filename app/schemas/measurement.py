@@ -42,6 +42,7 @@ class ImportResult(BaseModel):
     format: str  # "wide" | "long"
     status: str
     warnings: list[str] = []
+    quality_stats: dict | None = None  # data_quality.validate_batch_readings 的统计（接收/入库/异常/拦截）
 
 
 class TrendPoint(BaseModel):

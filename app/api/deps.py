@@ -7,7 +7,6 @@ from sqlalchemy.orm import Session
 from app.core import audit_context
 from app.core.config import settings
 from app.core.security import decode_access_token, verify_password
-from app.deploy.conf import DEFAULT_ADMIN_PASSWORD, LEGACY_DEFAULT_ADMIN_PASSWORDS
 from app.db.session import get_db
 from app.models.system import User, UserRole, Role, RolePermission, Permission
 
@@ -34,9 +33,9 @@ def get_current_user(request: Request, user: Optional[User] = Depends(get_curren
     # fix-3 的令牌检查（与全局 enforce_password_change 并存）。
     # 1.0.14 修复：不再按令牌里的 pwd_default 快照拦人——令牌是签发时的快照，
     # 改密后旧令牌（15~60 分钟有效期内）还带着它，会把已改过密码的账号继续拦
-    # 在业务接口外。只按新鲜判定 user_must_change_password（数据库列 + 当前口令
-    # 哈希现算）拦：默认口令账号的新鲜判定恒为真，照样拦得住；令牌标记只留在
-    # 登录/刷新响应里给前端弹改密窗用。
+    # 在业务接口外。只按新鲜判定 user_must_change_password（数据库列）拦：
+    # 默认口令账号在登录时就被栓到该列上（见 security.uses_default_password），
+    # 所以列检查照样拦得住；令牌标记只留在登录/刷新响应里给前端弹改密窗用。
     # Security report H-01: the forced-change gate is unconditional now — the
     # old DEV_ADMIN_FORCE_PASSWORD_CHANGE=false opt-out has been removed.
     if (user_must_change_password(user)
@@ -57,24 +56,19 @@ def is_test_admin(user: User) -> bool:
 def user_must_change_password(user: User) -> bool:
     """这个账号是否必须先改密码才能用其他功能（登录 / 刷新 / /auth/me 与服务端拦截共用同一判定）。
 
-    两条来源取“或”：
-      * 存着的标志：用初始口令建账号时打上（见 _bootstrap_admin），用户自己改密码后清零；
+    唯一来源是数据库列 user.must_change_password：
+      * 用初始口令建账号时打上（见 _bootstrap_admin），用户自己改密码后清零；
         别人替他重置密码不会清零——被别人给过密码的账号仍应自己改一次。
-      * 现算的检查：开发管理员账号的口令哈希仍是内置默认口令。覆盖老库升级
-        的情况——1.0.6 及更早的库没有这一列，管理员又一直没改过默认口令时，
-        迁移只会补列（默认 False），没有这一条就漏拦了。
+      * 仍在用旧版默认口令的账号，在登录时被一次性栓到这一列（见
+        security.uses_default_password 与 auth.login：登录刚验过明文口令，
+        只有那一刻能判定；栓住之后所有判定只读列，不再需要明文候选值）。
+        旧库升级时补列的同时也会把开发管理员先行置位（见
+        init_db._ensure_sqlite_chain_columns 与迁移 010），覆盖“持有旧刷新
+        令牌、升级后一直没用口令登录过”的窗口。
     生产环境下默认账号本就不放行，也不触发。"""
     if is_test_admin(user):            # 补丁 1.0.14-p1：测试环境 admin/admin 不强制改密
         return False
-    if getattr(user, "must_change_password", False):
-        return True
-    if not settings.dev_admin_allowed:
-        return False
-    return (
-        user.username == (settings.DEV_ADMIN_USERNAME.strip() or "admin")
-        and any(verify_password(pw, user.hashed_password)
-                for pw in (DEFAULT_ADMIN_PASSWORD, *LEGACY_DEFAULT_ADMIN_PASSWORDS))
-    )
+    return bool(getattr(user, "must_change_password", False))
 
 PASSWORD_CHANGE_REQUIRED = "password_change_required"
 # 账号被要求先改密码时，仍然放行的接口（前缀 /api/v1 之后的路径 -> 允许的方法）。
@@ -112,7 +106,7 @@ def enforce_password_change(request: Request, user: Optional[User] = Depends(get
     """全局依赖：默认口令账号必须先改密码，否则除 _PWCHANGE_ALLOWED 外的 /api 接口一律 403。
     服务端强制，不只靠前端界面拦。get_current_user_optional 在一次请求里有缓存，不会多查一次库。
 
-    判定只用新鲜的 user_must_change_password（数据库列，或现算的默认口令哈希）：
+    判定只用新鲜的 user_must_change_password（数据库列，登录时栓住）：
     1.0.14 修复——旧代码还 OR 了令牌里的 pwd_default 快照，改密后旧令牌在有效期内
     会继续拦人（见 get_current_user）。令牌标记不再参与拦截，只留在登录/刷新
     响应里给前端弹改密窗。重置密码等只置列的场景下，列检查单独拦住。
