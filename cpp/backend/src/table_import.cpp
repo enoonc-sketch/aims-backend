@@ -308,8 +308,6 @@ uint32_t crc32_of(const std::string &data) {
 std::string build_zip(const std::vector<std::pair<std::string, std::string>> &entries) {
     std::string out;
     std::vector<std::tuple<std::string, uint32_t, uint32_t, uint32_t>> central;
-    // Python zipfile sets general-purpose flag bit 11 (UTF-8) whenever a
-    // member name is non-ASCII; without it readers decode names as cp437.
     auto utf8_flag = [](const std::string &name) -> uint16_t {
         for (unsigned char c : name)
             if (c >= 0x80) return 0x800;
@@ -369,7 +367,6 @@ std::string build_zip(const std::vector<std::pair<std::string, std::string>> &en
 bool read_zip(const std::string &raw, std::map<std::string, std::string> &entries,
               std::string &err) {
     entries.clear();
-    // Find the end-of-central-directory record.
     if (raw.size() < 22) {
         err = "文件不是有效的 ZIP 容器。";
         return false;
@@ -393,7 +390,9 @@ bool read_zip(const std::string &raw, std::map<std::string, std::string> &entrie
         err = "模板包成员数超过上限（2000）。";
         return false;
     }
+    constexpr uint64_t kMaxTotalUncompressed = 256ull * 1024 * 1024;
     uint64_t uncompressed_total = 0;
+    uint64_t actual_uncompressed_total = 0;
     size_t p = cd_offset;
     for (uint16_t i = 0; i < total; ++i) {
         if (p + 46 > raw.size() || raw.compare(p, 4, "PK\x01\x02") != 0) {
@@ -407,6 +406,7 @@ bool read_zip(const std::string &raw, std::map<std::string, std::string> &entrie
         uint16_t name_len = zip_get16(raw, p + 28);
         uint16_t extra_len = zip_get16(raw, p + 30);
         uint16_t comment_len = zip_get16(raw, p + 32);
+        uint32_t external_attr = zip_get32(raw, p + 38);
         uint32_t lh_offset = zip_get32(raw, p + 42);
         if (p + 46 + name_len > raw.size()) {
             err = "文件不是有效的 ZIP 容器。";
@@ -414,12 +414,20 @@ bool read_zip(const std::string &raw, std::map<std::string, std::string> &entrie
         }
         std::string name = raw.substr(p + 46, name_len);
         p += 46 + name_len + extra_len + comment_len;
+
+        // P0: Reject symlink members (Unix S_IFLNK = 0120000 in upper 16 bits of external_attr).
+        uint32_t unix_mode = (external_attr >> 16) & 0170000u;
+        if (unix_mode == 0120000u) {
+            err = "模板包内包含符号链接成员：" + name + "，已拒绝。";
+            return false;
+        }
+
         if (size > 128u * 1024 * 1024) {
             err = "模板包内单文件过大：" + name + "。";
             return false;
         }
         uncompressed_total += size;
-        if (uncompressed_total > 256ull * 1024 * 1024) {
+        if (uncompressed_total > kMaxTotalUncompressed) {
             err = "模板包解压后体积异常庞大，疑似 zip 炸弹，已拒绝。";
             return false;
         }
@@ -444,16 +452,21 @@ bool read_zip(const std::string &raw, std::map<std::string, std::string> &entrie
                 err = "文件不是有效的 ZIP 容器。";
                 return false;
             }
-            data = inflated;
+            data = std::move(inflated);
         } else {
             err = "文件不是有效的 ZIP 容器。";
+            return false;
+        }
+        actual_uncompressed_total += data.size();
+        if (actual_uncompressed_total > kMaxTotalUncompressed) {
+            err = "模板包真实解压体积超过上限，疑似 zip 炸弹，已拒绝。";
             return false;
         }
         if (crc32_of(data) != crc) {
             err = "文件不是有效的 ZIP 容器。";
             return false;
         }
-        entries[name] = data;
+        entries[name] = std::move(data);
     }
     return true;
 }
@@ -716,7 +729,6 @@ std::optional<std::string> row_value(const std::vector<std::string> &row,
 std::string build_xlsx_template(const std::vector<std::string> &headers,
                                 const std::vector<std::vector<std::string>> &example_rows) {
     size_t ncols = headers.size();
-    // Pad example rows to the header width so shared-string indices line up.
     std::vector<std::vector<std::string>> rows = example_rows;
     for (auto &r : rows) r.resize(ncols, "");
     std::vector<std::string> strings = headers;
@@ -863,7 +875,6 @@ bool get_upload_file(const drogon::HttpRequestPtr &req, const std::string &field
         err_out = error_response(400, "File is empty");
         return false;
     }
-    // Content sniffing (upload_security.inspect_table_bytes).
     if (ext == "xlsx") {
         if (raw.rfind("PK\x03\x04", 0) != 0) {
             err_out = error_response(
@@ -906,8 +917,6 @@ bool get_upload_file(const drogon::HttpRequestPtr &req, const std::string &field
             return false;
         }
     }
-    // Python read_upload() notes {filename, size, sha256} for the
-    // AuditMiddleware row; mirror it at the same point (file accepted).
     aims::http::audit_note_upload(filename, static_cast<int64_t>(raw.size()),
                                   aims::http::sha256_hex(raw));
     out = UploadedFile{filename, ext, raw};

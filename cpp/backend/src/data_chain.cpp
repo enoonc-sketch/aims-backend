@@ -11,12 +11,8 @@
 namespace aims::chain {
 namespace {
 
-// _LATE_AFTER: readings older than this get flagged as backfill/history data.
 constexpr int LATE_AFTER_MIN = 15;
 
-// One evaluation point: (timestamp or nullopt, value, assessment).
-// A nullopt timestamp is evaluate_alarm_rules' single-point call: delay and
-// late-note logic are skipped, and the alarm keeps the server-default time.
 using EvalPoint = std::tuple<std::optional<util::TimePoint>, double, dq::Assessment>;
 
 diag::AlarmInfo insert_alarm(db::Db &db, int64_t device_id, std::optional<int64_t> rule_id,
@@ -57,7 +53,6 @@ bool in_recovery_band(const RuleRow &rule, double value) {
     return true;
 }
 
-// Start of the breach run in progress before `before` (history look-back).
 std::optional<util::TimePoint> breach_run_start(db::Db &db, int64_t device_id,
                                                 const std::string &component_name,
                                                 const RuleRow &rule,
@@ -79,7 +74,6 @@ std::optional<util::TimePoint> breach_run_start(db::Db &db, int64_t device_id,
             continue;
         }
         if (in_recovery_band(rule, *v)) break;
-        // Neutral zone: neither breach nor recovery — keep looking back.
     }
     return run_start;
 }
@@ -90,6 +84,7 @@ int auto_resolve_on_recovery(db::Db &db, const RuleRow &rule, const std::string 
     if (rule.deadband <= 0 || points.empty()) return 0;
     const auto &[ts, value, assessment] = points.back();
     (void)ts;
+    (void)component_name;
     if (dq::excluded_from_alarms(assessment.quality)) return 0;
     if (!in_recovery_band(rule, value)) return 0;
     auto rows = db.query(
@@ -321,8 +316,6 @@ TagRow get_or_create_tag(db::Db &db, const DeviceRow &device, const std::string 
                          const std::optional<std::string> &tag_address) {
     auto tag = load_tag(db, device.id, component_name);
     if (!tag) {
-        // is_major is NOT NULL in the DDL (its True default lives in the
-        // Python model); a fresh TAG is always a major component.
         db.exec_params(
             "INSERT INTO device_components (device_id, component_name, unit, is_major, "
             "low_limit, high_limit, gateway_id, tag_address) VALUES (?,?,?,1,?,?,?,?)",
@@ -331,8 +324,6 @@ TagRow get_or_create_tag(db::Db &db, const DeviceRow &device, const std::string 
              high_limit ? sql::fmt_double(*high_limit) : std::optional<std::string>{},
              gateway_id ? std::to_string(*gateway_id) : std::optional<std::string>{},
              tag_address});
-        // Concurrent insert may have hit the unique index: re-read the row
-        // the other writer created instead of failing.
         auto created = load_tag(db, device.id, component_name);
         if (!created) throw std::runtime_error("get_or_create_tag failed to reload tag");
         if (gateway_id) link_gateway(db, device.id, *gateway_id);
@@ -442,19 +433,31 @@ ChainOutcome process_readings(db::Db &db, const DeviceRow &device, std::vector<R
                    {dq::CALIBRATING, 0}, {dq::MAINTENANCE, 0}, {dq::COMM_LOST, 0}};
     if (rows.empty()) return out;
 
-    // Grade (in place) — must run before the write (baseline tail is DB-side).
-    std::vector<dq::RowInput> grade_rows;
-    grade_rows.reserve(rows.size());
+    // P0: Unified batch pre-validation & batched DB deduplication before grading/writing.
+    std::vector<dq::RowInput> raw_inputs;
+    raw_inputs.reserve(rows.size());
     for (const auto &r : rows)
-        grade_rows.push_back(dq::RowInput{r.time, r.component_name, r.value, r.quality, r.import_id});
+        raw_inputs.push_back(dq::RowInput{r.time, r.component_name, r.value, r.quality, r.import_id});
+    dq::BatchValidationResult validated = dq::validate_batch_readings(db, device.id, raw_inputs);
+    out.batch_stats = validated.stats;
+    if (validated.accepted_rows.empty()) {
+        rows.clear();
+        return out;
+    }
+
+    std::vector<dq::RowInput> &grade_rows = validated.accepted_rows;
     dq::QualityReport report = dq::assess_rows(db, device.id, device.status, grade_rows, realtime);
-    for (size_t i = 0; i < rows.size(); ++i) rows[i].quality = grade_rows[i].quality;
+    rows.clear();
+    rows.reserve(grade_rows.size());
+    for (const auto &g : grade_rows) {
+        rows.push_back(Reading{g.time, g.component_name, g.value, g.quality, g.import_id});
+        if (g.quality != dq::GOOD) out.batch_stats.abnormal++;
+    }
     out.quality = report.summary();
 
     bulk_upsert_measurements(db, device.id, rows);
 
     util::TimePoint now = util::now_utc();
-    // Per-component groups, in first-appearance order.
     std::vector<std::string> comp_order;
     std::map<std::string, std::vector<size_t>> by_comp;
     for (size_t i = 0; i < rows.size(); ++i) {

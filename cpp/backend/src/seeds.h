@@ -37,4 +37,8 @@ void init_all(db::Db &db, const Settings &settings);
 // a local SQLite file.
 std::string first_login_path(const Settings &settings);
 
+// Securely erase first-login.txt (zero-overwrite then delete) after the
+// first password change succeeds. No-op when the file does not exist.
+void remove_first_login_credentials(const Settings &settings);
+
 }  // namespace aims::seeds

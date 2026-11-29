@@ -32,7 +32,7 @@ struct Settings {
     bool allow_dev_admin_set = false;
     bool allow_dev_admin = true;
     std::string dev_admin_username = "admin";
-    std::string dev_admin_password = "admin123";
+    std::string dev_admin_password;  // P0: no hardcoded default password literal
     bool test_admin_default = false;
     std::string bootstrap_admin_username;
     std::string bootstrap_admin_password;
@@ -60,11 +60,6 @@ struct Settings {
     int ai_local_llm_ctx = 4096;
     int ai_local_llm_max_tokens = 512;
     int ai_local_llm_gpu_layers = 0;
-    // Local chat decode strategy (stage-3 decode fix, 2026-11-25):
-    // temperature sampling aligned with Python (llm_local.py passes
-    // temperature=0.3) + repetition penalty (llama-cpp-python default
-    // 1.1). The old greedy argmax looped on diagnose polish with the
-    // small Qwen 0.5B model (stage 7 report §3.3, L18).
     double ai_local_llm_temperature = 0.3;
     double ai_local_llm_repeat_penalty = 1.1;
     bool ai_local_embedding_enabled = true;
@@ -86,6 +81,11 @@ struct Settings {
     // SQLite file path from DATABASE_URL, or empty for :memory:/Postgres.
     std::string sqlite_path() const;
 };
+
+// Harden credential file permissions:
+// - Windows: icacls /inheritance:r, grant only SYSTEM, Administrators, and current user SID.
+// - POSIX: chmod 0600 (owner_read | owner_write).
+void harden_credential_acl(const std::string &path);
 
 // Load settings. `exe_dir` is the directory of the running binary (used for
 // the aims.env search and for the dev-secret path). Throws std::runtime_error

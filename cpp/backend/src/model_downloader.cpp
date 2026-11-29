@@ -5,17 +5,21 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <thread>
 
 #include <curl/curl.h>
 #include <openssl/evp.h>
 
 #include "logger.h"
+#include "ssrf_guard.h"
 
 namespace aims::dl {
 namespace fs = std::filesystem;
 
 namespace {
+
+constexpr int kMaxRedirects = 5;
 
 struct Sha256 {
     EVP_MD_CTX *ctx = nullptr;
@@ -85,59 +89,121 @@ size_t string_cb(char *ptr, size_t size, size_t nmemb, void *userdata) {
     return size * nmemb;
 }
 
-CURL *make_curl(const std::string &url) {
+int url_port(const std::string &url) {
+    bool is_https = (url.rfind("https://", 0) == 0);
+    size_t start = url.find("://");
+    if (start == std::string::npos) return is_https ? 443 : 80;
+    start += 3;
+    size_t slash = url.find_first_of("/?#", start);
+    std::string auth = (slash == std::string::npos) ? url.substr(start)
+                                                    : url.substr(start, slash - start);
+    size_t at = auth.rfind('@');
+    if (at != std::string::npos) auth = auth.substr(at + 1);
+    size_t colon = std::string::npos;
+    if (!auth.empty() && auth.front() == '[') {
+        size_t close = auth.find(']');
+        if (close != std::string::npos && close + 1 < auth.size() && auth[close + 1] == ':')
+            colon = close + 1;
+    } else {
+        colon = auth.rfind(':');
+    }
+    if (colon != std::string::npos) {
+        try {
+            return std::stoi(auth.substr(colon + 1));
+        } catch (...) {
+        }
+    }
+    return is_https ? 443 : 80;
+}
+
+bool is_redirect_status(long code) {
+    return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
+}
+
+// Build CURLOPT_RESOLVE entry ("host:port:ip") to pin DNS and prevent rebinding.
+curl_slist *build_resolve_pin(const ssrf::ResolvedUrl &resolved) {
+    if (resolved.host.empty() || resolved.ips.empty()) return nullptr;
+    int port = url_port(resolved.url);
+    std::string ip = resolved.ips.front();
+    if (ip.find(':') != std::string::npos && ip.front() != '[') ip = "[" + ip + "]";
+    std::string entry = resolved.host + ":" + std::to_string(port) + ":" + ip;
+    return curl_slist_append(nullptr, entry.c_str());
+}
+
+CURL *make_curl(const std::string &url, const std::string &user_agent, long timeout_seconds) {
     CURL *c = curl_easy_init();
     curl_easy_setopt(c, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AIMS-CoreDownloader/1.3");
+    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 0L);  // P0: manual SSRF-checked redirects
+    curl_easy_setopt(c, CURLOPT_USERAGENT, user_agent.c_str());
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 20L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 180L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, timeout_seconds);
     return c;
 }
 
-// One GET attempt against one URL. The body lands in `tail_path` (fresh
-// file); the caller merges it into the .part file according to the HTTP
-// status (206 = append/resume, 200 = restart from scratch). Throws
-// std::runtime_error on failure. Returns the HTTP status code.
 long stream_to_tail(const std::string &url, const std::string &tail_path, int64_t resume_from) {
-    CURL *curl = make_curl(url);
-    curl_slist *headers = nullptr;
-    if (resume_from > 0) {
-        std::string range = "Range: bytes=" + std::to_string(resume_from) + "-";
-        headers = curl_slist_append(headers, range.c_str());
-        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-    }
-    std::ofstream out(tail_path, std::ios::binary | std::ios::trunc);
-    if (!out) {
+    std::string current_url = url;
+    for (int hop = 0; hop <= kMaxRedirects; ++hop) {
+        ssrf::ResolvedUrl resolved = ssrf::resolve_public_url(current_url, "download_url");
+        CURL *curl = make_curl(resolved.url, "AIMS-CoreDownloader/1.3", 180L);
+        curl_slist *resolve_list = build_resolve_pin(resolved);
+        if (resolve_list) curl_easy_setopt(curl, CURLOPT_RESOLVE, resolve_list);
+        curl_slist *headers = nullptr;
+        if (resume_from > 0) {
+            std::string range = "Range: bytes=" + std::to_string(resume_from) + "-";
+            headers = curl_slist_append(headers, range.c_str());
+            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        }
+        std::ofstream out(tail_path, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            if (headers) curl_slist_free_all(headers);
+            if (resolve_list) curl_slist_free_all(resolve_list);
+            curl_easy_cleanup(curl);
+            throw std::runtime_error("无法写入临时下载文件 " + tail_path);
+        }
+        FileWriteCtx wctx{&out, 0, 0, false};
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, file_write_cb);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &wctx);
+        CURLcode rc = curl_easy_perform(curl);
+        long http_code = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+        char *redir_ptr = nullptr;
+        curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &redir_ptr);
+        std::string next_url = redir_ptr ? std::string(redir_ptr) : "";
+        out.close();
         if (headers) curl_slist_free_all(headers);
+        if (resolve_list) curl_slist_free_all(resolve_list);
         curl_easy_cleanup(curl);
-        throw std::runtime_error("无法写入临时下载文件 " + tail_path);
+
+        if (rc != CURLE_OK) {
+            std::error_code ec;
+            fs::remove(tail_path, ec);
+            throw std::runtime_error(describe_error(rc, http_code));
+        }
+        if (is_redirect_status(http_code) && !next_url.empty()) {
+            std::error_code ec;
+            fs::remove(tail_path, ec);
+            if (hop == kMaxRedirects) throw std::runtime_error("下载重定向次数超过上限");
+            current_url = ssrf::validate_redirect_url(next_url, "download_redirect");
+            continue;
+        }
+        if (wctx.failed) {
+            std::error_code ec;
+            fs::remove(tail_path, ec);
+            throw std::runtime_error("写入下载文件失败");
+        }
+        if (http_code == 416) {
+            std::error_code ec;
+            fs::remove(tail_path, ec);
+            return http_code;
+        }
+        if (http_code < 200 || http_code >= 300) {
+            std::error_code ec;
+            fs::remove(tail_path, ec);
+            throw std::runtime_error(describe_error(CURLE_OK, http_code));
+        }
+        return http_code;
     }
-    FileWriteCtx wctx{&out, 0, 0, false};
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, file_write_cb);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &wctx);
-    CURLcode rc = curl_easy_perform(curl);
-    long http_code = 0;
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
-    out.close();
-    if (headers) curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
-    if (rc != CURLE_OK) {
-        std::error_code ec;
-        fs::remove(tail_path, ec);
-        throw std::runtime_error(describe_error(rc, http_code));
-    }
-    if (wctx.failed) {
-        std::error_code ec;
-        fs::remove(tail_path, ec);
-        throw std::runtime_error("写入下载文件失败");
-    }
-    if (http_code < 200 || http_code >= 300) {
-        std::error_code ec;
-        fs::remove(tail_path, ec);
-        throw std::runtime_error(describe_error(CURLE_OK, http_code));
-    }
-    return http_code;
+    throw std::runtime_error("下载重定向次数超过上限");
 }
 
 int64_t file_size_or_zero(const std::string &path) {
@@ -161,6 +227,45 @@ void append_file(const std::string &src, const std::string &dst) {
         std::streamsize n = in.gcount();
         if (n > 0) out.write(buf, n);
     }
+}
+
+std::string get_string_with_ssrf(const std::string &url, const std::string &user_agent,
+                                 long timeout_seconds, const char *accept_header) {
+    std::string current_url = url;
+    for (int hop = 0; hop <= kMaxRedirects; ++hop) {
+        ssrf::ResolvedUrl resolved = ssrf::resolve_public_url(current_url, "download_url");
+        CURL *curl = make_curl(resolved.url, user_agent, timeout_seconds);
+        curl_slist *resolve_list = build_resolve_pin(resolved);
+        if (resolve_list) curl_easy_setopt(curl, CURLOPT_RESOLVE, resolve_list);
+        curl_slist *headers = nullptr;
+        if (accept_header && *accept_header) {
+            headers = curl_slist_append(headers, accept_header);
+            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        }
+        std::string body;
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, string_cb);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+        CURLcode rc = curl_easy_perform(curl);
+        long http_code = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+        char *redir_ptr = nullptr;
+        curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &redir_ptr);
+        std::string next_url = redir_ptr ? std::string(redir_ptr) : "";
+        if (headers) curl_slist_free_all(headers);
+        if (resolve_list) curl_slist_free_all(resolve_list);
+        curl_easy_cleanup(curl);
+
+        if (rc != CURLE_OK) throw std::runtime_error(describe_error(rc, http_code));
+        if (is_redirect_status(http_code) && !next_url.empty()) {
+            if (hop == kMaxRedirects) throw std::runtime_error("HTTP 重定向次数超过上限");
+            current_url = ssrf::validate_redirect_url(next_url, "download_redirect");
+            continue;
+        }
+        if (http_code < 200 || http_code >= 300)
+            throw std::runtime_error(describe_error(CURLE_OK, http_code));
+        return body;
+    }
+    throw std::runtime_error("HTTP 重定向次数超过上限");
 }
 
 }  // namespace
@@ -197,8 +302,6 @@ DownloadResult download_binary(const std::string &primary_url,
                 int64_t resume_from = file_size_or_zero(tmp);
                 long code = stream_to_tail(cand.url, tail, resume_from);
                 if (resume_from > 0 && code == 416) {
-                    // Partial file already complete (or the server disagrees
-                    // about the remote size) — drop it and restart clean.
                     log::info("download", "server returned 416; restarting download from scratch");
                     fs::remove(tmp, ec);
                     code = stream_to_tail(cand.url, tail, 0);
@@ -233,8 +336,6 @@ DownloadResult download_binary(const std::string &primary_url,
                 log::warn("download", "attempt " + std::to_string(attempt) + "/" +
                                           std::to_string(attempts_per_url) + " failed for " +
                                           cand.url + ": " + e.what());
-                // Retryable only within the same URL; a hash mismatch or a
-                // non-retryable error moves on to the next mirror.
                 std::string msg = e.what();
                 bool retryable = msg.find("超时") != std::string::npos ||
                                  msg.find("无法建立连接") != std::string::npos ||
@@ -265,18 +366,12 @@ std::pair<std::string, std::string> fetch_bytes(const std::string &url,
     auto cands = candidate_urls(url, {}, config);
     std::vector<std::string> errors;
     for (const auto &u : cands) {
-        CURL *curl = make_curl(u);
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L);
-        std::string body;
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, string_cb);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
-        CURLcode rc = curl_easy_perform(curl);
-        long http_code = 0;
-        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
-        curl_easy_cleanup(curl);
-        if (rc == CURLE_OK && http_code >= 200 && http_code < 300) return {body, u};
-        errors.push_back(label_for(u) + " " + u + " → " +
-                         describe_error(rc, http_code));
+        try {
+            std::string body = get_string_with_ssrf(u, "AIMS-CoreDownloader/1.3", 60L, nullptr);
+            return {body, u};
+        } catch (const std::exception &e) {
+            errors.push_back(label_for(u) + " " + u + " → " + e.what());
+        }
     }
     std::string joined;
     for (size_t i = 0; i < errors.size(); ++i) {
@@ -288,28 +383,8 @@ std::pair<std::string, std::string> fetch_bytes(const std::string &url,
 
 std::string http_get(const std::string &url, const std::string &user_agent,
                      long timeout_seconds) {
-    CURL *curl = curl_easy_init();
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, user_agent.c_str());
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 20L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_seconds);
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, nullptr);
-    curl_slist *headers = nullptr;
-    headers = curl_slist_append(headers, "Accept: application/vnd.github+json");
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-    std::string body;
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, string_cb);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
-    CURLcode rc = curl_easy_perform(curl);
-    long http_code = 0;
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
-    if (headers) curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
-    if (rc != CURLE_OK) throw std::runtime_error(describe_error(rc, http_code));
-    if (http_code < 200 || http_code >= 300)
-        throw std::runtime_error(describe_error(CURLE_OK, http_code));
-    return body;
+    return get_string_with_ssrf(url, user_agent, timeout_seconds,
+                                "Accept: application/vnd.github+json");
 }
 
 }  // namespace aims::dl

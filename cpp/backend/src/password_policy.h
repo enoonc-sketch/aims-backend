@@ -11,6 +11,11 @@ namespace aims {
 bool validate_password_strength(const std::string &password, const std::string &username,
                                 std::string *err);
 
+// True when `plain` matches a built-in default admin password, by salted
+// SHA-256 digest comparison (constant-time); the plaintext is never stored.
+// Digests are populated locally before release builds (see password_policy.cpp).
+bool is_default_admin_password(const std::string &plain);
+
 // True when the account still uses a built-in default password
 // (admin/admin123 or legacy admin/admin) — only for the dev admin account,
 // only when dev admin is allowed and the test-admin exemption does not apply.

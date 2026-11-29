@@ -3,6 +3,7 @@
 
 #include <openssl/sha.h>
 
+#include <cctype>
 #include <random>
 #include <regex>
 
@@ -52,6 +53,49 @@ int version_tuple_cmp(const std::string &a, const std::string &b) {
         if (x != y) return x < y ? -1 : 1;
     }
     return 0;
+}
+
+std::string py_quote(const std::string &s) {
+    std::string out = "'";
+    for (char c : s) {
+        if (c == '\'') out += "\\'";
+        else if (c == '\\') out += "\\\\";
+        else out += c;
+    }
+    return out + "'";
+}
+
+bool check_safe_member_path(const std::string &name, std::string &err) {
+    if (name.empty()) {
+        err = "模板包内包含空路径成员。";
+        return false;
+    }
+    if (name.find('\0') != std::string::npos) {
+        err = "模板包内包含非法空字节路径，拒绝导入。";
+        return false;
+    }
+    if (name.find('\\') != std::string::npos) {
+        err = "模板包内包含非法路径（反斜杠）：" + py_quote(name) + "，疑似路径穿越攻击。";
+        return false;
+    }
+    if (name.front() == '/' ||
+        (name.size() >= 2 && std::isalpha(static_cast<unsigned char>(name[0])) && name[1] == ':')) {
+        err = "模板包内包含绝对路径：" + py_quote(name) + "。";
+        return false;
+    }
+    size_t pos = 0;
+    while (pos <= name.size()) {
+        size_t slash = name.find('/', pos);
+        std::string part = name.substr(pos, slash == std::string::npos ? std::string::npos
+                                                                       : slash - pos);
+        if (part == "..") {
+            err = "模板包内包含 .. 上跳路径（路径穿越攻击）：" + py_quote(name) + "，拒绝导入。";
+            return false;
+        }
+        if (slash == std::string::npos) break;
+        pos = slash + 1;
+    }
+    return true;
 }
 
 }  // namespace
@@ -106,44 +150,8 @@ bool parse_package(const std::string &raw, ParsedPackage &out, std::string &err)
         err = zerr == "文件不是有效的 ZIP 容器。" ? "文件不是有效的 ZIP/.aimstpl 容器。" : zerr;
         return false;
     }
-    // Path checks with Python _norm_member messages.
-    auto py_quote = [](const std::string &s) {
-        std::string out = "'";
-        for (char c : s) {
-            if (c == '\'') out += "\\'";
-            else if (c == '\\') out += "\\\\";
-            else out += c;
-        }
-        return out + "'";
-    };
     for (const auto &[name, _] : entries) {
-        if (name.find('\\') != std::string::npos) {
-            err = "模板包内包含非法路径（反斜杠）：" + py_quote(name) + "，疑似路径穿越攻击。";
-            return false;
-        }
-        if (!name.empty() && name.front() == '/') {
-            err = "模板包内包含绝对路径：" + py_quote(name) + "。";
-            return false;
-        }
-        bool dotdot = false;
-        size_t pos = 0;
-        while (pos <= name.size()) {
-            size_t slash = name.find('/', pos);
-            std::string part = name.substr(pos, slash == std::string::npos
-                                                  ? std::string::npos
-                                                  : slash - pos);
-            if (part == "..") dotdot = true;
-            if (slash == std::string::npos) break;
-            pos = slash + 1;
-        }
-        if (dotdot) {
-            err = "模板包内包含 .. 上跳路径（路径穿越攻击）：" + py_quote(name) + "，拒绝导入。";
-            return false;
-        }
-        if (name.empty()) {
-            err = "模板包内包含空路径成员。";
-            return false;
-        }
+        if (!check_safe_member_path(name, err)) return false;
     }
     std::vector<std::string> missing;
     if (!entries.count("manifest.json")) missing.push_back("manifest.json");
@@ -257,6 +265,10 @@ std::string build_package(const nlohmann::json &manifest, const nlohmann::json &
 bool iter_bundle(const std::string &raw,
                  std::vector<std::pair<std::string, std::string>> &out, std::string &err) {
     out.clear();
+    if (raw.size() > 50ull * 1024 * 1024) {
+        err = "批量模板包超过 50 MB 上限。";
+        return false;
+    }
     std::map<std::string, std::string> entries;
     std::string zerr;
     if (!tbl::read_zip(raw, entries, zerr)) {
@@ -265,12 +277,9 @@ bool iter_bundle(const std::string &raw,
     }
     for (const auto &[name, data] : entries) {
         if (name.empty() || name.back() == '/') continue;
+        if (!check_safe_member_path(name, err)) return false;
         std::string low = sql::lower_ascii(name);
         if (low.size() < 8 || low.substr(low.size() - 8) != ".aimstpl") continue;
-        if (name.find('\\') != std::string::npos || name.find("..") != std::string::npos) {
-            err = "模板包内包含非法路径：" + name + "。";
-            return false;
-        }
         out.emplace_back(name, data);
     }
     if (out.empty()) {

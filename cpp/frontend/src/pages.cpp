@@ -1,5 +1,4 @@
-// AIMS Qt frontend — pages implementation, part 1: helpers, PageBase,
-// Dashboard, Devices, Communication.
+// AIMS Qt frontend — pages implementation: helpers, PageBase, and all 14 pages.
 #include "pages.h"
 
 #include <QChart>
@@ -61,6 +60,8 @@ bool runForm(QWidget *parent, const QString &title,
     QDialog dlg(parent);
     dlg.setWindowTitle(title);
     auto *layout = new QFormLayout(&dlg);
+    layout->setSpacing(10);
+    layout->setContentsMargins(16, 16, 16, 16);
     struct Ctl { QString key, kind; QWidget *w; };
     QList<Ctl> ctls;
     for (const FormField &f : fields) {
@@ -101,6 +102,7 @@ bool runForm(QWidget *parent, const QString &title,
         ctls.push_back({f.key, f.kind, w});
     }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    if (auto *okBtn = buttons->button(QDialogButtonBox::Ok)) ui::markPrimary(okBtn);
     layout->addWidget(buttons);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
@@ -118,16 +120,16 @@ bool runForm(QWidget *parent, const QString &title,
 
 // ---- PageBase ---------------------------------------------------------------
 PageBase::PageBase(ApiClient *api, QWidget *parent) : QWidget(parent), api_(api) {
-    new QVBoxLayout(this);
+    auto *lay = new QVBoxLayout(this);
+    lay->setContentsMargins(16, 14, 16, 14);
+    lay->setSpacing(10);
 }
 
 QTableWidget *PageBase::makeTable(const QStringList &headers) {
     auto *t = new QTableWidget(this);
     t->setColumnCount(headers.size());
     t->setHorizontalHeaderLabels(headers);
-    t->horizontalHeader()->setStretchLastSection(true);
-    t->setSelectionBehavior(QAbstractItemView::SelectRows);
-    t->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    ui::styleTable(t);
     layout()->addWidget(t);
     return t;
 }
@@ -136,6 +138,7 @@ void PageBase::fillTable(QTableWidget *t, const QJsonArray &rows,
                          const QStringList &keys) {
     t->setRowCount(rows.size());
     for (int i = 0; i < rows.size(); ++i) {
+        t->setRowHeight(i, 36);
         const QJsonObject o = rows[i].toObject();
         for (int j = 0; j < keys.size(); ++j) {
             const QByteArray key = keys[j].toLatin1();
@@ -198,6 +201,7 @@ void PageBase::loadDevicesInto(QComboBox *box) {
 
 static QHBoxLayout *toolbar(PageBase *page, const QList<QPushButton*> &buttons) {
     auto *h = new QHBoxLayout();
+    h->setSpacing(8);
     for (QPushButton *b : buttons) h->addWidget(b);
     h->addStretch();
     page->layout()->addItem(h);
@@ -213,50 +217,97 @@ static int selectedId(QTableWidget *t, int idCol = 0) {
 // ---- Dashboard ---------------------------------------------------------------
 DashboardPage::DashboardPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     title_ = QStringLiteral("仪表盘");
-    auto *h = new QHBoxLayout();
-    kpiTotal_ = new QLabel(this); kpiOnline_ = new QLabel(this);
-    kpiFault_ = new QLabel(this); kpiAlarms_ = new QLabel(this); kpiWo_ = new QLabel(this);
-    for (QLabel *l : {kpiTotal_, kpiOnline_, kpiFault_, kpiAlarms_, kpiWo_}) {
-        l->setFrameStyle(QFrame::Panel | QFrame::Raised);
-        l->setMinimumWidth(140);
-        h->addWidget(l);
-    }
-    layout()->addItem(h);
-    pieView_ = new QChartView(this);
-    pieView_->setMinimumHeight(240);
-    layout()->addWidget(pieView_);
-    table_ = makeTable({"ID", "设备编码", "名称", "协议", "状态", "健康分", "位置"});
+
+    // Top action bar: title + quick 2-step calibration & alarm jump
+    auto *topBar = new QHBoxLayout();
+    topBar->setSpacing(8);
+    auto *titleLbl = new QLabel(title_, this);
+    titleLbl->setProperty("role", QStringLiteral("pageTitle"));
+    auto *bQuickCal = btn(QStringLiteral("新建标定"));
+    ui::markPrimary(bQuickCal);
+    auto *bGoAlarms = btn(QStringLiteral("报警中心"));
     auto *bRefresh = btn(QStringLiteral("刷新"));
     auto *bExport = btn(QStringLiteral("导出 CSV"));
+    topBar->addWidget(titleLbl);
+    topBar->addStretch();
+    topBar->addWidget(bQuickCal);
+    topBar->addWidget(bGoAlarms);
+    topBar->addWidget(bRefresh);
+    topBar->addWidget(bExport);
+    layout()->addLayout(topBar);
+
+    connect(bQuickCal, &QPushButton::clicked, this, &DashboardPage::quickCalibrate);
+    connect(bGoAlarms, &QPushButton::clicked, this, &DashboardPage::navigateToAlarms);
     connect(bRefresh, &QPushButton::clicked, this, &DashboardPage::refresh);
     connect(bExport, &QPushButton::clicked, this, &DashboardPage::exportCsv);
-    toolbar(this, {bRefresh, bExport});
+
+    auto *h = new QHBoxLayout();
+    h->setSpacing(10);
+    kpiTotal_ = new ui::KpiCard(QStringLiteral("设备总数"), this);
+    kpiOnline_ = new ui::KpiCard(QStringLiteral("在线设备"), this);
+    kpiFault_ = new ui::KpiCard(QStringLiteral("故障设备"), this);
+    kpiAlarms_ = new ui::KpiCard(QStringLiteral("今日报警"), this);
+    kpiWo_ = new ui::KpiCard(QStringLiteral("待处理工单"), this);
+    for (ui::KpiCard *c : {kpiTotal_, kpiOnline_, kpiFault_, kpiAlarms_, kpiWo_}) {
+        h->addWidget(c, 1);
+    }
+    layout()->addLayout(h);
+
+    pieView_ = new QChartView(this);
+    pieView_->setMinimumHeight(210);
+    pieView_->setStyleSheet(QStringLiteral("QChartView { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; }"));
+    layout()->addWidget(pieView_);
+
+    table_ = makeTable({"ID", "设备编码", "名称", "协议", "状态", "健康分", "位置"});
+
     timer_ = new QTimer(this);
-    timer_->setInterval(30000);  // dashboard: 30 s poll (web page: manual only)
+    timer_->setInterval(30000);
     connect(timer_, &QTimer::timeout, this, &DashboardPage::refresh);
 }
 
 void DashboardPage::onEnter() { refresh(); timer_->start(); }
 void DashboardPage::onLeave() { timer_->stop(); }
 
+void DashboardPage::quickCalibrate() {
+    QJsonObject out;
+    if (!runForm(this, QStringLiteral("快速新建标定"),
+                 {{"device_id", "设备 ID", "int", "1"},
+                  {"component_name", "组分", "line"},
+                  {"result", "结果", "line", "pass"},
+                  {"notes", "备注", "line"}},
+                 out)) return;
+    const ApiResult r = api_->post("/calibration/", out);
+    if (!r.ok) { showError(r); return; }
+    showInfo(QStringLiteral("标定记录已保存"));
+    refresh();
+}
+
 void DashboardPage::refresh() {
     const ApiResult s = api_->get("/dashboard/stats");
     if (s.ok) {
         const QJsonObject o = s.json;
-        kpiTotal_->setText(QStringLiteral("设备总数：%1").arg(jnum(o, "total_devices")));
-        kpiOnline_->setText(QStringLiteral("在线：%1").arg(jnum(o, "online_devices")));
-        kpiFault_->setText(QStringLiteral("故障：%1").arg(jnum(o, "fault_devices")));
-        kpiAlarms_->setText(QStringLiteral("今日报警：%1").arg(jnum(o, "alarms_today")));
-        kpiWo_->setText(QStringLiteral("待处理工单：%1").arg(jnum(o, "open_work_orders")));
+        const QString totalStr = jnum(o, "total_devices");
+        const QString onlineStr = jnum(o, "online_devices");
+        const QString faultStr = jnum(o, "fault_devices");
+        const QString alarmsStr = jnum(o, "alarms_today");
+        const QString woStr = jnum(o, "open_work_orders");
+
+        kpiTotal_->setValue(totalStr, false);
+        kpiOnline_->setValue(onlineStr, false);
+        kpiFault_->setValue(faultStr, faultStr.toDouble() > 0.0);
+        kpiAlarms_->setValue(alarmsStr, alarmsStr.toDouble() > 0.0);
+        kpiWo_->setValue(woStr, false);
+
         auto *series = new QPieSeries();
-        series->append(QStringLiteral("在线"), jnum(o, "online_devices").toDouble());
+        series->append(QStringLiteral("在线"), onlineStr.toDouble());
         series->append(QStringLiteral("告警"), jnum(o, "warning_devices").toDouble());
-        series->append(QStringLiteral("故障"), jnum(o, "fault_devices").toDouble());
-        const double total = jnum(o, "total_devices").toDouble();
-        const double offline = total - jnum(o, "online_devices").toDouble()
-            - jnum(o, "warning_devices").toDouble() - jnum(o, "fault_devices").toDouble();
+        series->append(QStringLiteral("故障"), faultStr.toDouble());
+        const double total = totalStr.toDouble();
+        const double offline = total - onlineStr.toDouble()
+            - jnum(o, "warning_devices").toDouble() - faultStr.toDouble();
         if (offline > 0) series->append(QStringLiteral("离线"), offline);
         auto *chart = new QChart();
+        chart->setBackgroundBrush(QBrush(QColor("#FFFFFF")));
         chart->addSeries(series);
         chart->setTitle(QStringLiteral("设备状态分布"));
         pieView_->setChart(chart);
@@ -287,6 +338,19 @@ void DashboardPage::exportCsv() {
 // ---- Devices -----------------------------------------------------------------
 DevicePage::DevicePage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     title_ = QStringLiteral("设备管理");
+    auto *bAdd = btn(QStringLiteral("新增设备"));
+    ui::markPrimary(bAdd);
+    auto *bEdit = btn(QStringLiteral("编辑"));
+    auto *bDel = btn(QStringLiteral("删除"));
+    ui::markDanger(bDel);
+    auto *bTest = btn(QStringLiteral("测试连接"));
+    auto *bImp = btn(QStringLiteral("批量导入"));
+    auto *bTag = btn(QStringLiteral("导入 TAG"));
+    auto *bTpl = btn(QStringLiteral("下载导入模板"));
+    auto *bTagTpl = btn(QStringLiteral("下载 TAG 模板"));
+    auto *bRef = btn(QStringLiteral("刷新"));
+    toolbar(this, {bAdd, bEdit, bDel, bTest, bImp, bTag, bTpl, bTagTpl, bRef});
+
     filter_ = new QLineEdit(this);
     filter_->setPlaceholderText(QStringLiteral("搜索设备…"));
     layout()->addWidget(filter_);
@@ -300,16 +364,8 @@ DevicePage::DevicePage(ApiClient *api, QWidget *parent) : PageBase(api, parent) 
             table_->setRowHidden(i, !show);
         }
     });
+
     table_ = makeTable({"ID", "设备编码", "名称", "协议", "位置", "状态", "健康分", "IP"});
-    auto *bAdd = btn(QStringLiteral("新增设备"));
-    auto *bEdit = btn(QStringLiteral("编辑"));
-    auto *bDel = btn(QStringLiteral("删除"));
-    auto *bTest = btn(QStringLiteral("测试连接"));
-    auto *bImp = btn(QStringLiteral("批量导入"));
-    auto *bTag = btn(QStringLiteral("导入 TAG"));
-    auto *bTpl = btn(QStringLiteral("下载导入模板"));
-    auto *bTagTpl = btn(QStringLiteral("下载 TAG 模板"));
-    auto *bRef = btn(QStringLiteral("刷新"));
     connect(bAdd, &QPushButton::clicked, this, &DevicePage::addDevice);
     connect(bEdit, &QPushButton::clicked, this, &DevicePage::editDevice);
     connect(bDel, &QPushButton::clicked, this, &DevicePage::deleteDevice);
@@ -321,7 +377,6 @@ DevicePage::DevicePage(ApiClient *api, QWidget *parent) : PageBase(api, parent) 
     connect(bTagTpl, &QPushButton::clicked, this, [this] {
         downloadTemplate("/devices/tags/import/template", "tags_import_template.xlsx"); });
     connect(bRef, &QPushButton::clicked, this, &DevicePage::refresh);
-    toolbar(this, {bAdd, bEdit, bDel, bTest, bImp, bTag, bTpl, bTagTpl, bRef});
 }
 
 void DevicePage::onEnter() { refresh(); }
@@ -406,15 +461,19 @@ void DevicePage::downloadTemplate(const QString &path, const QString &name) {
 // ---- Communication ------------------------------------------------------------
 CommPage::CommPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     title_ = QStringLiteral("通信管理");
-    syncLabel_ = new QLabel(this);
-    layout()->addWidget(syncLabel_);
-    table_ = makeTable({"ID", "网关编码", "名称", "类型", "地址", "状态"});
     auto *bAdd = btn(QStringLiteral("新增网关"));
+    ui::markPrimary(bAdd);
     auto *bDel = btn(QStringLiteral("删除网关"));
+    ui::markDanger(bDel);
     auto *bTest = btn(QStringLiteral("测试连通"));
     auto *bImp = btn(QStringLiteral("批量导入"));
     auto *bTpl = btn(QStringLiteral("下载模板"));
     auto *bRef = btn(QStringLiteral("刷新"));
+    toolbar(this, {bAdd, bDel, bTest, bImp, bTpl, bRef});
+
+    syncLabel_ = new QLabel(this);
+    layout()->addWidget(syncLabel_);
+    table_ = makeTable({"ID", "网关编码", "名称", "类型", "地址", "状态"});
     connect(bAdd, &QPushButton::clicked, this, &CommPage::addGateway);
     connect(bDel, &QPushButton::clicked, this, &CommPage::deleteGateway);
     connect(bTest, &QPushButton::clicked, this, &CommPage::testGateway);
@@ -422,7 +481,6 @@ CommPage::CommPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     connect(bTpl, &QPushButton::clicked, this, [this] {
         saveDownload(api_->download("/gateways/import/template"), "gateways_import_template.xlsx"); });
     connect(bRef, &QPushButton::clicked, this, &CommPage::refresh);
-    toolbar(this, {bAdd, bDel, bTest, bImp, bTpl, bRef});
 }
 
 void CommPage::onEnter() { refresh(); }
@@ -477,55 +535,63 @@ void CommPage::importGateways() {
     refresh();
 }
 
-
 // ---- Alarms -------------------------------------------------------------------
 AlarmPage::AlarmPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     title_ = QStringLiteral("报警管理");
     auto *tabs = new QTabWidget(this);
     layout()->addWidget(tabs);
+
     auto *listPage = new QWidget(this);
     auto *listLayout = new QVBoxLayout(listPage);
-    alarmTable_ = new QTableWidget(listPage);
-    alarmTable_->setColumnCount(7);
-    alarmTable_->setHorizontalHeaderLabels(
-        {"ID", "设备", "组分", "级别", "状态", "消息", "触发时间"});
-    alarmTable_->horizontalHeader()->setStretchLastSection(true);
-    alarmTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    alarmTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    listLayout->addWidget(alarmTable_);
+    listLayout->setContentsMargins(12, 12, 12, 12);
+    listLayout->setSpacing(10);
     auto *h = new QHBoxLayout();
-    auto *bAck = new QPushButton(QStringLiteral("确认"), listPage);
+    h->setSpacing(8);
+    auto *bAck = new QPushButton(QStringLiteral("确认报警"), listPage);
+    ui::markPrimary(bAck);
     auto *bResolve = new QPushButton(QStringLiteral("解决"), listPage);
     auto *bRef = new QPushButton(QStringLiteral("刷新"), listPage);
     h->addWidget(bAck); h->addWidget(bResolve); h->addWidget(bRef); h->addStretch();
     listLayout->addLayout(h);
+
+    alarmTable_ = new QTableWidget(listPage);
+    alarmTable_->setColumnCount(7);
+    alarmTable_->setHorizontalHeaderLabels(
+        {"ID", "设备", "组分", "级别", "状态", "消息", "触发时间"});
+    ui::styleTable(alarmTable_);
+    listLayout->addWidget(alarmTable_);
+
     connect(bAck, &QPushButton::clicked, this, &AlarmPage::ackAlarm);
     connect(bResolve, &QPushButton::clicked, this, &AlarmPage::resolveAlarm);
     connect(bRef, &QPushButton::clicked, this, &AlarmPage::refreshAlarms);
     tabs->addTab(listPage, QStringLiteral("报警列表"));
+
     auto *rulePage = new QWidget(this);
     auto *ruleLayout = new QVBoxLayout(rulePage);
+    ruleLayout->setContentsMargins(12, 12, 12, 12);
+    ruleLayout->setSpacing(10);
+    auto *rh = new QHBoxLayout();
+    rh->setSpacing(8);
+    auto *bAddRule = new QPushButton(QStringLiteral("新建规则"), rulePage);
+    ui::markPrimary(bAddRule);
+    auto *bDelRule = new QPushButton(QStringLiteral("删除规则"), rulePage);
+    ui::markDanger(bDelRule);
+    auto *bRefRule = new QPushButton(QStringLiteral("刷新规则"), rulePage);
+    rh->addWidget(bAddRule); rh->addWidget(bDelRule); rh->addWidget(bRefRule); rh->addStretch();
+    ruleLayout->addLayout(rh);
+
     ruleTable_ = new QTableWidget(rulePage);
     ruleTable_->setColumnCount(6);
     ruleTable_->setHorizontalHeaderLabels(
         {"ID", "名称", "设备", "组分", "条件", "启用"});
-    ruleTable_->horizontalHeader()->setStretchLastSection(true);
-    ruleTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    ruleTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    ui::styleTable(ruleTable_);
     ruleLayout->addWidget(ruleTable_);
-    auto *rh = new QHBoxLayout();
-    auto *bAddRule = new QPushButton(QStringLiteral("新建规则"), rulePage);
-    auto *bDelRule = new QPushButton(QStringLiteral("删除规则"), rulePage);
-    auto *bRefRule = new QPushButton(QStringLiteral("刷新规则"), rulePage);
-    rh->addWidget(bAddRule); rh->addWidget(bDelRule); rh->addWidget(bRefRule); rh->addStretch();
-    ruleLayout->addLayout(rh);
+
     connect(bAddRule, &QPushButton::clicked, this, &AlarmPage::addRule);
     connect(bDelRule, &QPushButton::clicked, this, &AlarmPage::deleteRule);
     connect(bRefRule, &QPushButton::clicked, this, &AlarmPage::refreshRules);
     tabs->addTab(rulePage, QStringLiteral("报警规则"));
-    // 3 s poll: the web page refreshes only manually (no auto-poll value to
-    // copy); 3 s is chosen so worst-case visibility (one interval + RTT)
-    // stays under the stage 5 criterion "alarm visible within 5 s".
+
     timer_ = new QTimer(this);
     timer_->setInterval(3000);
     connect(timer_, &QTimer::timeout, this, &AlarmPage::refreshAlarms);
@@ -538,7 +604,7 @@ void AlarmPage::refreshAlarms() {
     const qint64 t0 = QDateTime::currentMSecsSinceEpoch();
     const ApiResult r = api_->get("/alarms");
     lastPollMs_ = QDateTime::currentMSecsSinceEpoch() - t0;
-    if (!r.ok) return;  // poll failures stay silent; manual refresh reports
+    if (!r.ok) return;
     fillTable(alarmTable_, jarr(r),
               {"id", "device_id", "component_name", "level", "status", "message", "triggered_at"});
 }
@@ -595,31 +661,38 @@ DataPage::DataPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     title_ = QStringLiteral("数据管理");
     auto *tabs = new QTabWidget(this);
     layout()->addWidget(tabs);
+
     // Import tab
     auto *imp = new QWidget(this);
     auto *impL = new QVBoxLayout(imp);
-    importTable_ = new QTableWidget(imp);
-    importTable_->setColumnCount(5);
-    importTable_->setHorizontalHeaderLabels({"ID", "文件名", "来源", "行数", "创建时间"});
-    importTable_->horizontalHeader()->setStretchLastSection(true);
-    importTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    importTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    impL->addWidget(importTable_);
+    impL->setContentsMargins(12, 12, 12, 12);
+    impL->setSpacing(10);
     auto *ih = new QHBoxLayout();
+    ih->setSpacing(8);
     auto *bImp = new QPushButton(QStringLiteral("导入测量数据"), imp);
+    ui::markPrimary(bImp);
     auto *bImpRef = new QPushButton(QStringLiteral("刷新"), imp);
     auto *bTpl = new QPushButton(QStringLiteral("下载模板"), imp);
     ih->addWidget(bImp); ih->addWidget(bImpRef); ih->addWidget(bTpl); ih->addStretch();
     impL->addLayout(ih);
+    importTable_ = new QTableWidget(imp);
+    importTable_->setColumnCount(5);
+    importTable_->setHorizontalHeaderLabels({"ID", "文件名", "来源", "行数", "创建时间"});
+    ui::styleTable(importTable_);
+    impL->addWidget(importTable_);
     connect(bImp, &QPushButton::clicked, this, &DataPage::importMeasurements);
     connect(bImpRef, &QPushButton::clicked, this, &DataPage::refreshImports);
     connect(bTpl, &QPushButton::clicked, this, [this] {
         saveDownload(api_->download("/analysis/import/template"), "analysis_import_template.xlsx"); });
     tabs->addTab(imp, QStringLiteral("导入"));
+
     // Trend tab
     auto *tr = new QWidget(this);
     auto *trL = new QVBoxLayout(tr);
+    trL->setContentsMargins(12, 12, 12, 12);
+    trL->setSpacing(10);
     auto *trH = new QHBoxLayout();
+    trH->setSpacing(8);
     trendDevice_ = new QComboBox(tr);
     trendComponent_ = new QComboBox(tr);
     trendComponent_->setEditable(true);
@@ -628,6 +701,7 @@ DataPage::DataPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     trendHours_->setValue(168);
     trendHours_->setSuffix(QStringLiteral(" 小时"));
     auto *bTrend = new QPushButton(QStringLiteral("生成图表"), tr);
+    ui::markPrimary(bTrend);
     trH->addWidget(new QLabel(QStringLiteral("设备"), tr));
     trH->addWidget(trendDevice_);
     trH->addWidget(new QLabel(QStringLiteral("组分"), tr));
@@ -637,7 +711,7 @@ DataPage::DataPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     trH->addStretch();
     trL->addLayout(trH);
     chart_ = new TrendChart(tr);
-    chart_->setMinimumHeight(300);
+    chart_->setMinimumHeight(280);
     trL->addWidget(chart_);
     connect(bTrend, &QPushButton::clicked, this, &DataPage::renderTrend);
     connect(trendDevice_, &QComboBox::currentIndexChanged, this, [this] {
@@ -648,15 +722,20 @@ DataPage::DataPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
         if (r.ok) for (const QJsonValue &v : jarr(r)) trendComponent_->addItem(jstr(v.toObject(), "component_name"));
     });
     tabs->addTab(tr, QStringLiteral("趋势图"));
+
     // History tab
     auto *hi = new QWidget(this);
     auto *hiL = new QVBoxLayout(hi);
+    hiL->setContentsMargins(12, 12, 12, 12);
+    hiL->setSpacing(10);
     auto *hiH = new QHBoxLayout();
+    hiH->setSpacing(8);
     histDevice_ = new QComboBox(hi);
     histLimit_ = new QSpinBox(hi);
     histLimit_->setRange(10, 1000);
     histLimit_->setValue(100);
     auto *bHist = new QPushButton(QStringLiteral("查询"), hi);
+    ui::markPrimary(bHist);
     auto *bHistCsv = new QPushButton(QStringLiteral("导出本页 CSV"), hi);
     auto *bPrev = new QPushButton(QStringLiteral("上一页"), hi);
     auto *bNext = new QPushButton(QStringLiteral("下一页"), hi);
@@ -670,27 +749,28 @@ DataPage::DataPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     historyTable_ = new QTableWidget(hi);
     historyTable_->setColumnCount(5);
     historyTable_->setHorizontalHeaderLabels({"ID", "设备", "组分", "值", "时间"});
-    historyTable_->horizontalHeader()->setStretchLastSection(true);
-    historyTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    historyTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    ui::styleTable(historyTable_);
     hiL->addWidget(historyTable_);
     connect(bHist, &QPushButton::clicked, this, [this] { loadHistory(0); });
     connect(bHistCsv, &QPushButton::clicked, this, &DataPage::exportHistoryCsv);
     connect(bPrev, &QPushButton::clicked, this, [this] { loadHistory(histOffset_ - histLimit_->value()); });
     connect(bNext, &QPushButton::clicked, this, [this] { loadHistory(histOffset_ + histLimit_->value()); });
     tabs->addTab(hi, QStringLiteral("历史数据"));
+
     // Cloud tab
     auto *cl = new QWidget(this);
     auto *clL = new QVBoxLayout(cl);
+    clL->setContentsMargins(12, 12, 12, 12);
+    clL->setSpacing(10);
+    auto *clH = new QHBoxLayout();
+    auto *bCloud = new QPushButton(QStringLiteral("刷新"), cl);
+    clH->addWidget(bCloud); clH->addStretch();
+    clL->addLayout(clH);
     cloudTable_ = new QTableWidget(cl);
     cloudTable_->setColumnCount(5);
     cloudTable_->setHorizontalHeaderLabels({"ID", "文件名", "来源", "行数", "创建时间"});
-    cloudTable_->horizontalHeader()->setStretchLastSection(true);
-    cloudTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    cloudTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    ui::styleTable(cloudTable_);
     clL->addWidget(cloudTable_);
-    auto *bCloud = new QPushButton(QStringLiteral("刷新"), cl);
-    clL->addWidget(bCloud);
     connect(bCloud, &QPushButton::clicked, this, &DataPage::refreshCloud);
     tabs->addTab(cl, QStringLiteral("云同步"));
 }
@@ -773,19 +853,23 @@ void DataPage::refreshCloud() {
 // ---- Data analysis -------------------------------------------------------------
 AnalysisPage::AnalysisPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     title_ = QStringLiteral("数据分析");
-    statusLabel_ = new QLabel(this);
-    layout()->addWidget(statusLabel_);
-    chart_ = new TrendChart(this);
-    chart_->setMinimumHeight(260);
-    layout()->addWidget(chart_);
-    statsTable_ = makeTable({"列", "均值", "最小值", "最大值", "标准差", "样本数"});
-    previewTable_ = makeTable({"行", "数值"});
     auto *bOpen = btn(QStringLiteral("选择文件并导入"));
+    ui::markPrimary(bOpen);
     auto *bRender = btn(QStringLiteral("生成曲线"));
     auto *bCsv = btn(QStringLiteral("导出 CSV"));
     auto *bPng = btn(QStringLiteral("下载图表"));
     auto *bAi = btn(QStringLiteral("AI 解读"));
     auto *bTpl = btn(QStringLiteral("下载模板"));
+    toolbar(this, {bOpen, bRender, bCsv, bPng, bAi, bTpl});
+
+    statusLabel_ = new QLabel(this);
+    layout()->addWidget(statusLabel_);
+    chart_ = new TrendChart(this);
+    chart_->setMinimumHeight(240);
+    layout()->addWidget(chart_);
+    statsTable_ = makeTable({"列", "均值", "最小值", "最大值", "标准差", "样本数"});
+    previewTable_ = makeTable({"行", "数值"});
+
     connect(bOpen, &QPushButton::clicked, this, &AnalysisPage::openFile);
     connect(bRender, &QPushButton::clicked, this, &AnalysisPage::renderCurves);
     connect(bCsv, &QPushButton::clicked, this, &AnalysisPage::exportCsv);
@@ -793,7 +877,6 @@ AnalysisPage::AnalysisPage(ApiClient *api, QWidget *parent) : PageBase(api, pare
     connect(bAi, &QPushButton::clicked, this, &AnalysisPage::aiRead);
     connect(bTpl, &QPushButton::clicked, this, [this] {
         saveDownload(api_->download("/analysis/import/template"), "analysis_import_template.xlsx"); });
-    toolbar(this, {bOpen, bRender, bCsv, bPng, bAi, bTpl});
 }
 
 void AnalysisPage::onEnter() {}
@@ -820,11 +903,11 @@ void AnalysisPage::openFile() {
         }
         ++rows;
         if (rows <= 50) {
-            previewTable_->insertRow(previewTable_->rowCount());
-            previewTable_->setItem(previewTable_->rowCount() - 1, 0,
-                                   new QTableWidgetItem(QString::number(rows)));
-            previewTable_->setItem(previewTable_->rowCount() - 1, 1,
-                                   new QTableWidgetItem(cells.join(",")));
+            const int rIdx = previewTable_->rowCount();
+            previewTable_->insertRow(rIdx);
+            previewTable_->setRowHeight(rIdx, 36);
+            previewTable_->setItem(rIdx, 0, new QTableWidgetItem(QString::number(rows)));
+            previewTable_->setItem(rIdx, 1, new QTableWidgetItem(cells.join(",")));
         }
     }
     statusLabel_->setText(QStringLiteral("已读入 %1 行，%2 列：%3")
@@ -833,7 +916,6 @@ void AnalysisPage::openFile() {
 
 void AnalysisPage::renderCurves() {
     if (series_.isEmpty()) { showInfo(QStringLiteral("请先选择文件")); return; }
-    // First numeric column with data becomes the curve (web: "Select All Numeric").
     int col = -1;
     for (int i = 0; i < series_.size(); ++i)
         if (!series_[i].isEmpty()) { col = i; break; }
@@ -853,6 +935,7 @@ void AnalysisPage::renderCurves() {
         const double sd = qSqrt(var / series_[i].size());
         const int row = statsTable_->rowCount();
         statsTable_->insertRow(row);
+        statsTable_->setRowHeight(row, 36);
         const QStringList vals = {columns_.value(i), QString::number(mean, 'g', 6),
                                   QString::number(mn, 'g', 6), QString::number(mx, 'g', 6),
                                   QString::number(sd, 'g', 6), QString::number(series_[i].size())};
@@ -892,8 +975,6 @@ void AnalysisPage::aiRead() {
 // ---- AI Center -------------------------------------------------------------------
 AiCenterPage::AiCenterPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     title_ = QStringLiteral("AI 中心");
-    auto *tabs = new QTabWidget(this);
-    layout()->addWidget(tabs);
     deviceBox_ = new QComboBox(this);
     componentEdit_ = new QLineEdit(this);
     componentEdit_->setPlaceholderText(QStringLiteral("组分，如 O2"));
@@ -901,18 +982,29 @@ AiCenterPage::AiCenterPage(ApiClient *api, QWidget *parent) : PageBase(api, pare
     questionEdit_->setPlaceholderText(QStringLiteral("向模型提问…"));
     output_ = new QTextEdit(this);
     output_->setReadOnly(true);
-    output_->setMinimumHeight(200);
+    output_->setMinimumHeight(180);
+
     auto *top = new QHBoxLayout();
+    top->setSpacing(8);
     top->addWidget(new QLabel(QStringLiteral("设备"), this));
     top->addWidget(deviceBox_);
     top->addWidget(new QLabel(QStringLiteral("组分"), this));
     top->addWidget(componentEdit_);
-    layout()->addItem(top);
+    top->addStretch();
+    layout()->addLayout(top);
+
+    auto *tabs = new QTabWidget(this);
+    layout()->addWidget(tabs);
+
     auto mkTab = [&](const QString &name, const QString &btnText, void (AiCenterPage::*slot)()) {
         auto *w = new QWidget(this);
         auto *l = new QVBoxLayout(w);
+        l->setContentsMargins(12, 12, 12, 12);
+        auto *h = new QHBoxLayout();
         auto *b = new QPushButton(btnText, w);
-        l->addWidget(b);
+        ui::markPrimary(b);
+        h->addWidget(b); h->addStretch();
+        l->addLayout(h);
         l->addStretch();
         connect(b, &QPushButton::clicked, this, slot);
         tabs->addTab(w, name);
@@ -922,47 +1014,50 @@ AiCenterPage::AiCenterPage(ApiClient *api, QWidget *parent) : PageBase(api, pare
     mkTab(QStringLiteral("预测"), QStringLiteral("开始预测"), &AiCenterPage::runPrediction);
     mkTab(QStringLiteral("健康评分"), QStringLiteral("评分"), &AiCenterPage::runHealth);
     mkTab(QStringLiteral("选型推荐"), QStringLiteral("推荐"), &AiCenterPage::runSelection);
-    // Chat tab (own input row)
+
     auto *chat = new QWidget(this);
     auto *chatL = new QVBoxLayout(chat);
+    chatL->setContentsMargins(12, 12, 12, 12);
     auto *chatH = new QHBoxLayout();
+    chatH->setSpacing(8);
     chatH->addWidget(questionEdit_);
     auto *bSend = new QPushButton(QStringLiteral("发送"), chat);
+    ui::markPrimary(bSend);
     chatH->addWidget(bSend);
     chatL->addLayout(chatH);
     chatL->addStretch();
     connect(bSend, &QPushButton::clicked, this, &AiCenterPage::sendChat);
     tabs->addTab(chat, QStringLiteral("模型对话"));
-    // Models tab
+
     auto *mdl = new QWidget(this);
     auto *mdlL = new QVBoxLayout(mdl);
-    modelTable_ = new QTableWidget(mdl);
-    modelTable_->setColumnCount(4);
-    modelTable_->setHorizontalHeaderLabels({"ID", "名称", "状态", "大小"});
-    modelTable_->horizontalHeader()->setStretchLastSection(true);
-    modelTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    modelTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    mdlL->addWidget(modelTable_);
+    mdlL->setContentsMargins(12, 12, 12, 12);
+    mdlL->setSpacing(10);
     auto *mh = new QHBoxLayout();
+    mh->setSpacing(8);
     auto *bRefM = new QPushButton(QStringLiteral("刷新状态"), mdl);
     auto *bScan = new QPushButton(QStringLiteral("扫描本地模型"), mdl);
     mh->addWidget(bRefM); mh->addWidget(bScan); mh->addStretch();
     mdlL->addLayout(mh);
+    modelTable_ = new QTableWidget(mdl);
+    modelTable_->setColumnCount(4);
+    modelTable_->setHorizontalHeaderLabels({"ID", "名称", "状态", "大小"});
+    ui::styleTable(modelTable_);
+    mdlL->addWidget(modelTable_);
     connect(bRefM, &QPushButton::clicked, this, &AiCenterPage::refreshModels);
     connect(bScan, &QPushButton::clicked, this, &AiCenterPage::scanModels);
     tabs->addTab(mdl, QStringLiteral("模型下载"));
-    // Engines tab
+
     auto *eng = new QWidget(this);
     auto *engL = new QVBoxLayout(eng);
+    engL->setContentsMargins(12, 12, 12, 12);
     engineTable_ = new QTableWidget(eng);
     engineTable_->setColumnCount(3);
     engineTable_->setHorizontalHeaderLabels({"ID", "名称", "版本"});
-    engineTable_->horizontalHeader()->setStretchLastSection(true);
-    engineTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    engineTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    ui::styleTable(engineTable_);
     engL->addWidget(engineTable_);
     tabs->addTab(eng, QStringLiteral("模型引擎"));
-    // Shared output area below the tabs (one widget, one parent).
+
     layout()->addWidget(new QLabel(QStringLiteral("结果"), this));
     layout()->addWidget(output_);
 }
@@ -1048,50 +1143,61 @@ KnowledgePage::KnowledgePage(ApiClient *api, QWidget *parent) : PageBase(api, pa
     title_ = QStringLiteral("知识库");
     auto *tabs = new QTabWidget(this);
     layout()->addWidget(tabs);
+
     auto *search = new QWidget(this);
     auto *sL = new QVBoxLayout(search);
+    sL->setContentsMargins(12, 12, 12, 12);
+    sL->setSpacing(10);
     auto *sH = new QHBoxLayout();
+    sH->setSpacing(8);
     queryEdit_ = new QLineEdit(search);
     queryEdit_->setPlaceholderText(QStringLiteral("搜索知识库…"));
     auto *bSearch = new QPushButton(QStringLiteral("搜索"), search);
+    ui::markPrimary(bSearch);
     sH->addWidget(queryEdit_); sH->addWidget(bSearch);
     sL->addLayout(sH);
     resultTable_ = new QTableWidget(search);
     resultTable_->setColumnCount(3);
     resultTable_->setHorizontalHeaderLabels({"标题", "来源", "分数"});
-    resultTable_->horizontalHeader()->setStretchLastSection(true);
-    resultTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    resultTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    ui::styleTable(resultTable_);
     sL->addWidget(resultTable_);
     connect(bSearch, &QPushButton::clicked, this, &KnowledgePage::search);
     tabs->addTab(search, QStringLiteral("搜索"));
+
     auto *up = new QWidget(this);
     auto *uL = new QVBoxLayout(up);
-    docTable_ = new QTableWidget(up);
-    docTable_->setColumnCount(4);
-    docTable_->setHorizontalHeaderLabels({"ID", "标题", "来源", "创建时间"});
-    docTable_->horizontalHeader()->setStretchLastSection(true);
-    docTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    docTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    uL->addWidget(docTable_);
+    uL->setContentsMargins(12, 12, 12, 12);
+    uL->setSpacing(10);
     auto *uH = new QHBoxLayout();
+    uH->setSpacing(8);
     auto *bUp = new QPushButton(QStringLiteral("上传文档"), up);
+    ui::markPrimary(bUp);
     auto *bTpl = new QPushButton(QStringLiteral("下载导入模板"), up);
     auto *bRef = new QPushButton(QStringLiteral("刷新"), up);
     uH->addWidget(bUp); uH->addWidget(bTpl); uH->addWidget(bRef); uH->addStretch();
     uL->addLayout(uH);
+    docTable_ = new QTableWidget(up);
+    docTable_->setColumnCount(4);
+    docTable_->setHorizontalHeaderLabels({"ID", "标题", "来源", "创建时间"});
+    ui::styleTable(docTable_);
+    uL->addWidget(docTable_);
     connect(bUp, &QPushButton::clicked, this, &KnowledgePage::uploadDocs);
     connect(bTpl, &QPushButton::clicked, this, [this] {
         saveDownload(api_->download("/knowledge/documents/import/template"),
                      "knowledge_import_template.xlsx"); });
     connect(bRef, &QPushButton::clicked, this, &KnowledgePage::refreshDocs);
     tabs->addTab(up, QStringLiteral("上传"));
+
     auto *rag = new QWidget(this);
     auto *rL = new QVBoxLayout(rag);
+    rL->setContentsMargins(12, 12, 12, 12);
+    rL->setSpacing(10);
     auto *rH = new QHBoxLayout();
+    rH->setSpacing(8);
     ragEdit_ = new QLineEdit(rag);
     ragEdit_->setPlaceholderText(QStringLiteral("向知识库提问…"));
     auto *bAsk = new QPushButton(QStringLiteral("提问"), rag);
+    ui::markPrimary(bAsk);
     rH->addWidget(ragEdit_); rH->addWidget(bAsk);
     rL->addLayout(rH);
     ragAnswer_ = new QTextEdit(rag);
@@ -1140,18 +1246,20 @@ void KnowledgePage::askRag() {
 // ---- Templates -----------------------------------------------------------------------
 TemplatePage::TemplatePage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     title_ = QStringLiteral("模板下载");
-    table_ = makeTable({"ID", "名称", "分类", "版本", "公开", "创建时间"});
     auto *bAdd = btn(QStringLiteral("新建模板"));
+    ui::markPrimary(bAdd);
     auto *bDup = btn(QStringLiteral("复制"));
     auto *bExp = btn(QStringLiteral("导出"));
     auto *bImp = btn(QStringLiteral("导入"));
     auto *bRef = btn(QStringLiteral("刷新"));
+    toolbar(this, {bAdd, bDup, bExp, bImp, bRef});
+
+    table_ = makeTable({"ID", "名称", "分类", "版本", "公开", "创建时间"});
     connect(bAdd, &QPushButton::clicked, this, &TemplatePage::createTemplate);
     connect(bDup, &QPushButton::clicked, this, &TemplatePage::duplicateTemplate);
     connect(bExp, &QPushButton::clicked, this, &TemplatePage::exportTemplate);
     connect(bImp, &QPushButton::clicked, this, &TemplatePage::importTemplate);
     connect(bRef, &QPushButton::clicked, this, &TemplatePage::refresh);
-    toolbar(this, {bAdd, bDup, bExp, bImp, bRef});
     logTable_ = makeTable({"ID", "文件名", "状态", "消息", "时间"});
 }
 
@@ -1210,47 +1318,118 @@ void TemplatePage::refreshLogs() {
     fillTable(logTable_, jarr(r), {"id", "filename", "status", "message", "created_at"});
 }
 
-// ---- Maintenance (incl. Calibration as 6th tab) ---------------------------------------
+// ---- Maintenance (Calibration first, SOP/ROI/WorkOrders/Import/Windows) -------------
 MaintenancePage::MaintenancePage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
-    title_ = QStringLiteral("维护管理");
+    title_ = QStringLiteral("维护与标定");
     auto *tabs = new QTabWidget(this);
     layout()->addWidget(tabs);
-    // SOP tab
-    auto *sop = new QWidget(this);
-    auto *sopL = new QVBoxLayout(sop);
-    sopOut_ = new QTextEdit(sop); sopOut_->setReadOnly(true);
-    auto *bSop = new QPushButton(QStringLiteral("AI 生成 SOP"), sop);
-    sopL->addWidget(bSop); sopL->addWidget(sopOut_);
-    connect(bSop, &QPushButton::clicked, this, &MaintenancePage::generateSop);
-    tabs->addTab(sop, QStringLiteral("SOP"));
-    // ROI tab
-    auto *roi = new QWidget(this);
-    auto *roiL = new QVBoxLayout(roi);
-    roiOut_ = new QTextEdit(roi); roiOut_->setReadOnly(true);
-    auto *bRoi = new QPushButton(QStringLiteral("AI 计算 ROI"), roi);
-    roiL->addWidget(bRoi); roiL->addWidget(roiOut_);
-    connect(bRoi, &QPushButton::clicked, this, &MaintenancePage::calcRoi);
-    tabs->addTab(roi, QStringLiteral("ROI 计算"));
-    // Work orders tab
+
+    // 1. Calibration tab (first tab for rapid field calibration access)
+    auto *cal = new QWidget(this);
+    auto *calL = new QVBoxLayout(cal);
+    calL->setContentsMargins(12, 12, 12, 12);
+    calL->setSpacing(10);
+    auto *calH = new QHBoxLayout();
+    calH->setSpacing(8);
+    calibDevice_ = new QComboBox(cal);
+    auto *bCal = new QPushButton(QStringLiteral("新建标定"), cal);
+    ui::markPrimary(bCal);
+    auto *bDue = new QPushButton(QStringLiteral("即将到期"), cal);
+    auto *bCalRef = new QPushButton(QStringLiteral("刷新"), cal);
+    calH->addWidget(new QLabel(QStringLiteral("设备"), cal));
+    calH->addWidget(calibDevice_);
+    calH->addWidget(bCal); calH->addWidget(bDue); calH->addWidget(bCalRef); calH->addStretch();
+    calL->addLayout(calH);
+    calibTable_ = new QTableWidget(cal);
+    calibTable_->setColumnCount(5);
+    calibTable_->setHorizontalHeaderLabels({"ID", "设备", "组分", "标定日期", "结果"});
+    ui::styleTable(calibTable_);
+    calL->addWidget(calibTable_);
+    connect(bCal, &QPushButton::clicked, this, &MaintenancePage::submitCalibration);
+    connect(bDue, &QPushButton::clicked, this, &MaintenancePage::refreshCalibrationDue);
+    connect(bCalRef, &QPushButton::clicked, this, &MaintenancePage::refreshCalibration);
+    tabs->addTab(cal, QStringLiteral("标定"));
+
+    // 2. Work orders tab
     auto *wo = new QWidget(this);
     auto *woL = new QVBoxLayout(wo);
+    woL->setContentsMargins(12, 12, 12, 12);
+    woL->setSpacing(10);
+    auto *woH = new QHBoxLayout();
+    auto *bWo = new QPushButton(QStringLiteral("刷新工单"), wo);
+    woH->addWidget(bWo); woH->addStretch();
+    woL->addLayout(woH);
     woTable_ = new QTableWidget(wo);
     woTable_->setColumnCount(5);
     woTable_->setHorizontalHeaderLabels({"ID", "标题", "设备", "状态", "创建时间"});
-    woTable_->horizontalHeader()->setStretchLastSection(true);
-    woTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    woTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    ui::styleTable(woTable_);
     woL->addWidget(woTable_);
-    auto *bWo = new QPushButton(QStringLiteral("刷新工单"), wo);
-    woL->addWidget(bWo);
     connect(bWo, &QPushButton::clicked, this, &MaintenancePage::refreshWorkOrders);
     tabs->addTab(wo, QStringLiteral("工单"));
-    // Import tab
+
+    // 3. Maintenance windows tab
+    auto *win = new QWidget(this);
+    auto *winL = new QVBoxLayout(win);
+    winL->setContentsMargins(12, 12, 12, 12);
+    winL->setSpacing(10);
+    auto *winH = new QHBoxLayout();
+    winH->setSpacing(8);
+    auto *bWin = new QPushButton(QStringLiteral("新建检修窗口"), win);
+    ui::markPrimary(bWin);
+    auto *bWinRef = new QPushButton(QStringLiteral("刷新"), win);
+    winH->addWidget(bWin); winH->addWidget(bWinRef); winH->addStretch();
+    winL->addLayout(winH);
+    windowTable_ = new QTableWidget(win);
+    windowTable_->setColumnCount(5);
+    windowTable_->setHorizontalHeaderLabels({"ID", "标题", "开始", "结束", "状态"});
+    ui::styleTable(windowTable_);
+    winL->addWidget(windowTable_);
+    connect(bWin, &QPushButton::clicked, this, &MaintenancePage::createWindow);
+    connect(bWinRef, &QPushButton::clicked, this, &MaintenancePage::refreshWindows);
+    tabs->addTab(win, QStringLiteral("检修窗口"));
+
+    // 4. SOP tab
+    auto *sop = new QWidget(this);
+    auto *sopL = new QVBoxLayout(sop);
+    sopL->setContentsMargins(12, 12, 12, 12);
+    sopL->setSpacing(10);
+    auto *sopH = new QHBoxLayout();
+    auto *bSop = new QPushButton(QStringLiteral("AI 生成 SOP"), sop);
+    ui::markPrimary(bSop);
+    sopH->addWidget(bSop); sopH->addStretch();
+    sopL->addLayout(sopH);
+    sopOut_ = new QTextEdit(sop); sopOut_->setReadOnly(true);
+    sopL->addWidget(sopOut_);
+    connect(bSop, &QPushButton::clicked, this, &MaintenancePage::generateSop);
+    tabs->addTab(sop, QStringLiteral("SOP"));
+
+    // 5. ROI tab
+    auto *roi = new QWidget(this);
+    auto *roiL = new QVBoxLayout(roi);
+    roiL->setContentsMargins(12, 12, 12, 12);
+    roiL->setSpacing(10);
+    auto *roiH = new QHBoxLayout();
+    auto *bRoi = new QPushButton(QStringLiteral("AI 计算 ROI"), roi);
+    ui::markPrimary(bRoi);
+    roiH->addWidget(bRoi); roiH->addStretch();
+    roiL->addLayout(roiH);
+    roiOut_ = new QTextEdit(roi); roiOut_->setReadOnly(true);
+    roiL->addWidget(roiOut_);
+    connect(bRoi, &QPushButton::clicked, this, &MaintenancePage::calcRoi);
+    tabs->addTab(roi, QStringLiteral("ROI 计算"));
+
+    // 6. Import tab
     auto *imp = new QWidget(this);
     auto *impL = new QVBoxLayout(imp);
+    impL->setContentsMargins(12, 12, 12, 12);
+    auto *impH = new QHBoxLayout();
+    impH->setSpacing(8);
     auto *bImp = new QPushButton(QStringLiteral("批量导入工单"), imp);
+    ui::markPrimary(bImp);
     auto *bTpl = new QPushButton(QStringLiteral("下载导入模板"), imp);
-    impL->addWidget(bImp); impL->addWidget(bTpl); impL->addStretch();
+    impH->addWidget(bImp); impH->addWidget(bTpl); impH->addStretch();
+    impL->addLayout(impH);
+    impL->addStretch();
     connect(bImp, &QPushButton::clicked, this, [this] {
         const QString f = pickOpenFile(QStringLiteral("表格 (*.xlsx *.csv)"));
         if (f.isEmpty()) return;
@@ -1261,51 +1440,12 @@ MaintenancePage::MaintenancePage(ApiClient *api, QWidget *parent) : PageBase(api
         saveDownload(api_->download("/maintenance/work-orders/import/template"),
                      "work_orders_import_template.xlsx"); });
     tabs->addTab(imp, QStringLiteral("批量导入"));
-    // Maintenance windows tab
-    auto *win = new QWidget(this);
-    auto *winL = new QVBoxLayout(win);
-    windowTable_ = new QTableWidget(win);
-    windowTable_->setColumnCount(5);
-    windowTable_->setHorizontalHeaderLabels({"ID", "标题", "开始", "结束", "状态"});
-    windowTable_->horizontalHeader()->setStretchLastSection(true);
-    windowTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    windowTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    winL->addWidget(windowTable_);
-    auto *winH = new QHBoxLayout();
-    auto *bWin = new QPushButton(QStringLiteral("新建检修窗口"), win);
-    auto *bWinRef = new QPushButton(QStringLiteral("刷新"), win);
-    winH->addWidget(bWin); winH->addWidget(bWinRef); winH->addStretch();
-    winL->addLayout(winH);
-    connect(bWin, &QPushButton::clicked, this, &MaintenancePage::createWindow);
-    connect(bWinRef, &QPushButton::clicked, this, &MaintenancePage::refreshWindows);
-    tabs->addTab(win, QStringLiteral("检修窗口"));
-    // Calibration tab (6th tab, per plan §5)
-    auto *cal = new QWidget(this);
-    auto *calL = new QVBoxLayout(cal);
-    calibDevice_ = new QComboBox(cal);
-    calibTable_ = new QTableWidget(cal);
-    calibTable_->setColumnCount(5);
-    calibTable_->setHorizontalHeaderLabels({"ID", "设备", "组分", "标定日期", "结果"});
-    calibTable_->horizontalHeader()->setStretchLastSection(true);
-    calibTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    calibTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    calL->addWidget(calibTable_);
-    auto *calH = new QHBoxLayout();
-    auto *bCal = new QPushButton(QStringLiteral("保存标定记录"), cal);
-    auto *bDue = new QPushButton(QStringLiteral("即将到期"), cal);
-    auto *bCalRef = new QPushButton(QStringLiteral("刷新"), cal);
-    calH->addWidget(bCal); calH->addWidget(bDue); calH->addWidget(bCalRef); calH->addStretch();
-    calL->addLayout(calH);
-    connect(bCal, &QPushButton::clicked, this, &MaintenancePage::submitCalibration);
-    connect(bDue, &QPushButton::clicked, this, &MaintenancePage::refreshCalibrationDue);
-    connect(bCalRef, &QPushButton::clicked, this, &MaintenancePage::refreshCalibration);
-    tabs->addTab(cal, QStringLiteral("标定"));
 }
 
 void MaintenancePage::onEnter() {
+    refreshCalibration();
     refreshWorkOrders();
     refreshWindows();
-    refreshCalibration();
     loadDevicesInto(calibDevice_);
 }
 
@@ -1375,19 +1515,22 @@ void MaintenancePage::submitCalibration() {
 // ---- Assets -------------------------------------------------------------------------
 AssetPage::AssetPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     title_ = QStringLiteral("资产管理");
-    table_ = makeTable({"ID", "资产编码", "名称", "类型", "位置", "状态"});
     auto *bAdd = btn(QStringLiteral("新增资产"));
+    ui::markPrimary(bAdd);
     auto *bDel = btn(QStringLiteral("删除"));
+    ui::markDanger(bDel);
     auto *bImp = btn(QStringLiteral("批量导入"));
     auto *bTpl = btn(QStringLiteral("下载导入模板"));
     auto *bRef = btn(QStringLiteral("刷新"));
+    toolbar(this, {bAdd, bDel, bImp, bTpl, bRef});
+
+    table_ = makeTable({"ID", "资产编码", "名称", "类型", "位置", "状态"});
     connect(bAdd, &QPushButton::clicked, this, &AssetPage::addAsset);
     connect(bDel, &QPushButton::clicked, this, &AssetPage::deleteAsset);
     connect(bImp, &QPushButton::clicked, this, &AssetPage::importAssets);
     connect(bTpl, &QPushButton::clicked, this, [this] {
         saveDownload(api_->download("/assets/import/template"), "assets_import_template.xlsx"); });
     connect(bRef, &QPushButton::clicked, this, &AssetPage::refresh);
-    toolbar(this, {bAdd, bDel, bImp, bTpl, bRef});
 }
 
 void AssetPage::onEnter() { refresh(); }
@@ -1435,46 +1578,60 @@ LabPage::LabPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) {
     title_ = QStringLiteral("实验室");
     auto *tabs = new QTabWidget(this);
     layout()->addWidget(tabs);
+
     auto *corr = new QWidget(this);
     auto *corrL = new QVBoxLayout(corr);
-    compareOut_ = new QTextEdit(corr); compareOut_->setReadOnly(true);
+    corrL->setContentsMargins(12, 12, 12, 12);
+    corrL->setSpacing(10);
+    auto *corrH = new QHBoxLayout();
+    corrH->setSpacing(8);
     auto *bCmp = new QPushButton(QStringLiteral("对比（分析数据）"), corr);
+    ui::markPrimary(bCmp);
     auto *bCert = new QPushButton(QStringLiteral("AI 认证"), corr);
-    corrL->addWidget(bCmp); corrL->addWidget(bCert); corrL->addWidget(compareOut_);
+    corrH->addWidget(bCmp); corrH->addWidget(bCert); corrH->addStretch();
+    corrL->addLayout(corrH);
+    compareOut_ = new QTextEdit(corr); compareOut_->setReadOnly(true);
+    corrL->addWidget(compareOut_);
     connect(bCmp, &QPushButton::clicked, this, &LabPage::runCompare);
     connect(bCert, &QPushButton::clicked, this, &LabPage::runCertify);
     tabs->addTab(corr, QStringLiteral("相关性/对比"));
+
     auto *imp = new QWidget(this);
     auto *impL = new QVBoxLayout(imp);
-    sampleTable_ = new QTableWidget(imp);
-    sampleTable_->setColumnCount(4);
-    sampleTable_->setHorizontalHeaderLabels({"ID", "样品编号", "设备", "采样时间"});
-    sampleTable_->horizontalHeader()->setStretchLastSection(true);
-    sampleTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    sampleTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    impL->addWidget(sampleTable_);
+    impL->setContentsMargins(12, 12, 12, 12);
+    impL->setSpacing(10);
     auto *impH = new QHBoxLayout();
+    impH->setSpacing(8);
     auto *bImp = new QPushButton(QStringLiteral("批量导入样品"), imp);
+    ui::markPrimary(bImp);
     auto *bTpl = new QPushButton(QStringLiteral("下载导入模板"), imp);
     auto *bRef = new QPushButton(QStringLiteral("刷新"), imp);
     impH->addWidget(bImp); impH->addWidget(bTpl); impH->addWidget(bRef); impH->addStretch();
     impL->addLayout(impH);
+    sampleTable_ = new QTableWidget(imp);
+    sampleTable_->setColumnCount(4);
+    sampleTable_->setHorizontalHeaderLabels({"ID", "样品编号", "设备", "采样时间"});
+    ui::styleTable(sampleTable_);
+    impL->addWidget(sampleTable_);
     connect(bImp, &QPushButton::clicked, this, &LabPage::importSamples);
     connect(bTpl, &QPushButton::clicked, this, [this] {
         saveDownload(api_->download("/lab/samples/import/template"), "lab_samples_import_template.xlsx"); });
     connect(bRef, &QPushButton::clicked, this, &LabPage::refreshSamples);
     tabs->addTab(imp, QStringLiteral("批量导入"));
+
     auto *cert = new QWidget(this);
     auto *certL = new QVBoxLayout(cert);
+    certL->setContentsMargins(12, 12, 12, 12);
+    certL->setSpacing(10);
+    auto *certH = new QHBoxLayout();
+    auto *bCertRef = new QPushButton(QStringLiteral("刷新认证记录"), cert);
+    certH->addWidget(bCertRef); certH->addStretch();
+    certL->addLayout(certH);
     certTable_ = new QTableWidget(cert);
     certTable_->setColumnCount(4);
     certTable_->setHorizontalHeaderLabels({"ID", "设备", "结果", "时间"});
-    certTable_->horizontalHeader()->setStretchLastSection(true);
-    certTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    certTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    ui::styleTable(certTable_);
     certL->addWidget(certTable_);
-    auto *bCertRef = new QPushButton(QStringLiteral("刷新认证记录"), cert);
-    certL->addWidget(bCertRef);
     connect(bCertRef, &QPushButton::clicked, this, &LabPage::refreshCerts);
     tabs->addTab(cert, QStringLiteral("认证记录"));
 }
@@ -1520,45 +1677,55 @@ CloudDataPage::CloudDataPage(ApiClient *api, QWidget *parent) : PageBase(api, pa
     title_ = QStringLiteral("云数据");
     auto *tabs = new QTabWidget(this);
     layout()->addWidget(tabs);
+
     auto *src = new QWidget(this);
     auto *srcL = new QVBoxLayout(src);
-    srcTable_ = new QTableWidget(src);
-    srcTable_->setColumnCount(4);
-    srcTable_->setHorizontalHeaderLabels({"ID", "名称", "类型", "地址"});
-    srcTable_->horizontalHeader()->setStretchLastSection(true);
-    srcTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    srcTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    srcL->addWidget(srcTable_);
+    srcL->setContentsMargins(12, 12, 12, 12);
+    srcL->setSpacing(10);
     auto *srcH = new QHBoxLayout();
+    srcH->setSpacing(8);
     auto *bSrcAdd = new QPushButton(QStringLiteral("保存数据源"), src);
+    ui::markPrimary(bSrcAdd);
     auto *bSrcRef = new QPushButton(QStringLiteral("刷新列表"), src);
     srcH->addWidget(bSrcAdd); srcH->addWidget(bSrcRef); srcH->addStretch();
     srcL->addLayout(srcH);
+    srcTable_ = new QTableWidget(src);
+    srcTable_->setColumnCount(4);
+    srcTable_->setHorizontalHeaderLabels({"ID", "名称", "类型", "地址"});
+    ui::styleTable(srcTable_);
+    srcL->addWidget(srcTable_);
     connect(bSrcAdd, &QPushButton::clicked, this, &CloudDataPage::createSource);
     connect(bSrcRef, &QPushButton::clicked, this, &CloudDataPage::refreshSources);
     tabs->addTab(src, QStringLiteral("数据源"));
+
     auto *db = new QWidget(this);
     auto *dbL = new QVBoxLayout(db);
-    dbTable_ = new QTableWidget(db);
-    dbTable_->setColumnCount(4);
-    dbTable_->setHorizontalHeaderLabels({"ID", "名称", "类型", "状态"});
-    dbTable_->horizontalHeader()->setStretchLastSection(true);
-    dbTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    dbTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    dbL->addWidget(dbTable_);
+    dbL->setContentsMargins(12, 12, 12, 12);
+    dbL->setSpacing(10);
     auto *dbH = new QHBoxLayout();
+    dbH->setSpacing(8);
     auto *bDbAdd = new QPushButton(QStringLiteral("保存数据库"), db);
+    ui::markPrimary(bDbAdd);
     auto *bDbRef = new QPushButton(QStringLiteral("刷新数据库"), db);
     auto *bDbList = new QPushButton(QStringLiteral("刷新列表"), db);
     dbH->addWidget(bDbAdd); dbH->addWidget(bDbRef); dbH->addWidget(bDbList); dbH->addStretch();
     dbL->addLayout(dbH);
+    dbTable_ = new QTableWidget(db);
+    dbTable_->setColumnCount(4);
+    dbTable_->setHorizontalHeaderLabels({"ID", "名称", "类型", "状态"});
+    ui::styleTable(dbTable_);
+    dbL->addWidget(dbTable_);
     connect(bDbAdd, &QPushButton::clicked, this, &CloudDataPage::createDatabase);
     connect(bDbRef, &QPushButton::clicked, this, &CloudDataPage::refreshDatabase);
     connect(bDbList, &QPushButton::clicked, this, &CloudDataPage::refreshDatabases);
     tabs->addTab(db, QStringLiteral("数据库"));
+
     auto *gap = new QWidget(this);
     auto *gapL = new QVBoxLayout(gap);
+    gapL->setContentsMargins(12, 12, 12, 12);
+    gapL->setSpacing(10);
     auto *gapH = new QHBoxLayout();
+    gapH->setSpacing(8);
     coverageDevice_ = new QComboBox(gap);
     coverageComponent_ = new QLineEdit(gap);
     coverageComponent_->setPlaceholderText(QStringLiteral("组分，如 O2"));
@@ -1571,6 +1738,7 @@ CloudDataPage::CloudDataPage(ApiClient *api, QWidget *parent) : PageBase(api, pa
     coverageInterval_->setValue(60);
     coverageInterval_->setSuffix(QStringLiteral(" 分钟/点"));
     auto *bCov = new QPushButton(QStringLiteral("查询覆盖率 + 化验挂钩"), gap);
+    ui::markPrimary(bCov);
     auto *bGap = new QPushButton(QStringLiteral("刷新断点列表"), gap);
     auto *bResolve = new QPushButton(QStringLiteral("标记已处理"), gap);
     gapH->addWidget(new QLabel(QStringLiteral("设备"), gap));
@@ -1585,9 +1753,7 @@ CloudDataPage::CloudDataPage(ApiClient *api, QWidget *parent) : PageBase(api, pa
     gapTable_ = new QTableWidget(gap);
     gapTable_->setColumnCount(7);
     gapTable_->setHorizontalHeaderLabels({"ID", "设备", "组分", "开始", "结束", "断点分钟", "严重度"});
-    gapTable_->horizontalHeader()->setStretchLastSection(true);
-    gapTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    gapTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    ui::styleTable(gapTable_);
     gapL->addWidget(gapTable_);
     connect(bCov, &QPushButton::clicked, this, &CloudDataPage::loadCoverage);
     connect(bGap, &QPushButton::clicked, this, &CloudDataPage::refreshGaps);
@@ -1655,15 +1821,12 @@ void CloudDataPage::refreshDatabase() {
 }
 
 void CloudDataPage::refreshGaps() {
-    // Web: GET /external/gaps?limit=200 (no trailing slash — the slash 404s).
     const ApiResult r = api_->get("/external/gaps?limit=200");
     if (!r.ok) { showError(r); return; }
     fillTable(gapTable_, jarr(r), {"id", "device_id", "component_name", "gap_start", "gap_end", "gap_minutes", "severity"});
 }
 
 void CloudDataPage::loadCoverage() {
-    // Web: coverage needs device_id + component_name (+ hours=168,
-    // expected_interval_minutes=60 defaults), plus /lab/data-coverage.
     const QString dev = coverageDevice_->currentData().toString();
     const QString comp = coverageComponent_->text().trimmed();
     if (dev.isEmpty() || comp.isEmpty()) { showInfo(QStringLiteral("请选择设备并填写组分名")); return; }
@@ -1683,121 +1846,168 @@ SystemPage::SystemPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) 
     title_ = QStringLiteral("系统设置");
     auto *tabs = new QTabWidget(this);
     layout()->addWidget(tabs);
-    // Login tab: session info + logout
+
+    // Login tab
     auto *login = new QWidget(this);
     auto *loginL = new QVBoxLayout(login);
+    loginL->setContentsMargins(12, 12, 12, 12);
+    loginL->setSpacing(10);
     loginL->addWidget(new QLabel(QStringLiteral("当前用户：%1").arg(api_->currentUser()), login));
     loginL->addWidget(new QLabel(QStringLiteral("后端：%1").arg(api_->baseUrl()), login));
     auto *bLogout = new QPushButton(QStringLiteral("退出登录"), login);
+    ui::markDanger(bLogout);
     loginL->addWidget(bLogout);
     loginL->addStretch();
     connect(bLogout, &QPushButton::clicked, this, &SystemPage::logout);
     tabs->addTab(login, QStringLiteral("登录"));
+
     // Users tab
     auto *users = new QWidget(this);
     auto *uL = new QVBoxLayout(users);
-    userTable_ = new QTableWidget(users);
-    userTable_->setColumnCount(4);
-    userTable_->setHorizontalHeaderLabels({"ID", "用户名", "邮箱", "超管"});
-    userTable_->horizontalHeader()->setStretchLastSection(true);
-    userTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    userTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    uL->addWidget(userTable_);
+    uL->setContentsMargins(12, 12, 12, 12);
+    uL->setSpacing(10);
     auto *uH = new QHBoxLayout();
+    uH->setSpacing(8);
     auto *bUAdd = new QPushButton(QStringLiteral("新增用户"), users);
+    ui::markPrimary(bUAdd);
     auto *bUDel = new QPushButton(QStringLiteral("删除用户"), users);
+    ui::markDanger(bUDel);
     auto *bURef = new QPushButton(QStringLiteral("刷新"), users);
     uH->addWidget(bUAdd); uH->addWidget(bUDel); uH->addWidget(bURef); uH->addStretch();
     uL->addLayout(uH);
+    userTable_ = new QTableWidget(users);
+    userTable_->setColumnCount(4);
+    userTable_->setHorizontalHeaderLabels({"ID", "用户名", "邮箱", "超管"});
+    ui::styleTable(userTable_);
+    uL->addWidget(userTable_);
     connect(bUAdd, &QPushButton::clicked, this, &SystemPage::addUser);
     connect(bUDel, &QPushButton::clicked, this, &SystemPage::deleteUser);
     connect(bURef, &QPushButton::clicked, this, &SystemPage::refreshUsers);
     tabs->addTab(users, QStringLiteral("用户"));
+
     // Roles tab
     auto *roles = new QWidget(this);
     auto *rL = new QVBoxLayout(roles);
+    rL->setContentsMargins(12, 12, 12, 12);
+    rL->setSpacing(10);
+    auto *rH = new QHBoxLayout();
+    auto *bRRef = new QPushButton(QStringLiteral("刷新"), roles);
+    rH->addWidget(bRRef); rH->addStretch();
+    rL->addLayout(rH);
     roleTable_ = new QTableWidget(roles);
     roleTable_->setColumnCount(3);
     roleTable_->setHorizontalHeaderLabels({"ID", "角色", "描述"});
-    roleTable_->horizontalHeader()->setStretchLastSection(true);
-    roleTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    roleTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    ui::styleTable(roleTable_);
     rL->addWidget(roleTable_);
-    auto *bRRef = new QPushButton(QStringLiteral("刷新"), roles);
-    rL->addWidget(bRRef);
     connect(bRRef, &QPushButton::clicked, this, &SystemPage::refreshRoles);
     tabs->addTab(roles, QStringLiteral("角色"));
+
     // Settings tab
     auto *settings = new QWidget(this);
     auto *sL = new QVBoxLayout(settings);
+    sL->setContentsMargins(12, 12, 12, 12);
+    sL->setSpacing(10);
+    auto *sH = new QHBoxLayout();
+    auto *bSave = new QPushButton(QStringLiteral("保存设置"), settings);
+    ui::markPrimary(bSave);
+    sH->addWidget(bSave); sH->addStretch();
+    sL->addLayout(sH);
     settingsEdit_ = new QTextEdit(settings);
     sL->addWidget(settingsEdit_);
-    auto *bSave = new QPushButton(QStringLiteral("保存设置"), settings);
-    sL->addWidget(bSave);
     connect(bSave, &QPushButton::clicked, this, &SystemPage::saveSettings);
     tabs->addTab(settings, QStringLiteral("设置"));
+
     // Audit tab
     auto *audit = new QWidget(this);
     auto *aL = new QVBoxLayout(audit);
-    auditTable_ = new QTableWidget(audit);
-    auditTable_->setColumnCount(4);
-    auditTable_->setHorizontalHeaderLabels({"ID", "用户", "操作", "时间"});
-    auditTable_->horizontalHeader()->setStretchLastSection(true);
-    auditTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    auditTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    aL->addWidget(auditTable_);
+    aL->setContentsMargins(12, 12, 12, 12);
+    aL->setSpacing(10);
     auto *aH = new QHBoxLayout();
+    aH->setSpacing(8);
     auto *bARef = new QPushButton(QStringLiteral("刷新"), audit);
     auto *bAExp = new QPushButton(QStringLiteral("导出"), audit);
     aH->addWidget(bARef); aH->addWidget(bAExp); aH->addStretch();
     aL->addLayout(aH);
+    auditTable_ = new QTableWidget(audit);
+    auditTable_->setColumnCount(4);
+    auditTable_->setHorizontalHeaderLabels({"ID", "用户", "操作", "时间"});
+    ui::styleTable(auditTable_);
+    aL->addWidget(auditTable_);
     connect(bARef, &QPushButton::clicked, this, &SystemPage::refreshAudit);
     connect(bAExp, &QPushButton::clicked, this, &SystemPage::exportAudit);
     tabs->addTab(audit, QStringLiteral("审计日志"));
+
     // Components tab
     auto *comp = new QWidget(this);
     auto *cL = new QVBoxLayout(comp);
+    cL->setContentsMargins(12, 12, 12, 12);
+    cL->setSpacing(10);
+    auto *cH = new QHBoxLayout();
+    auto *bCRef = new QPushButton(QStringLiteral("刷新"), comp);
+    cH->addWidget(bCRef); cH->addStretch();
+    cL->addLayout(cH);
     compTable_ = new QTableWidget(comp);
     compTable_->setColumnCount(3);
     compTable_->setHorizontalHeaderLabels({"名称", "版本", "状态"});
-    compTable_->horizontalHeader()->setStretchLastSection(true);
-    compTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    compTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    ui::styleTable(compTable_);
     cL->addWidget(compTable_);
-    auto *bCRef = new QPushButton(QStringLiteral("刷新"), comp);
-    cL->addWidget(bCRef);
     connect(bCRef, &QPushButton::clicked, this, &SystemPage::refreshComponents);
     tabs->addTab(comp, QStringLiteral("组件"));
+
     // Advanced tab
     auto *adv = new QWidget(this);
     auto *advL = new QVBoxLayout(adv);
+    advL->setContentsMargins(12, 12, 12, 12);
+    auto *advH = new QHBoxLayout();
+    advH->setSpacing(8);
     auto *bAdvExp = new QPushButton(QStringLiteral("导出高级配置"), adv);
     auto *bAdvReset = new QPushButton(QStringLiteral("重置高级配置"), adv);
-    advL->addWidget(bAdvExp); advL->addWidget(bAdvReset); advL->addStretch();
+    ui::markDanger(bAdvReset);
+    advH->addWidget(bAdvExp); advH->addWidget(bAdvReset); advH->addStretch();
+    advL->addLayout(advH);
+    advL->addStretch();
     connect(bAdvExp, &QPushButton::clicked, this, &SystemPage::exportAdvanced);
     connect(bAdvReset, &QPushButton::clicked, this, &SystemPage::resetAdvanced);
     tabs->addTab(adv, QStringLiteral("高级"));
+
     // Network tab
     auto *net = new QWidget(this);
     auto *netL = new QVBoxLayout(net);
-    networkOut_ = new QTextEdit(net); networkOut_->setReadOnly(true);
+    netL->setContentsMargins(12, 12, 12, 12);
+    netL->setSpacing(10);
+    auto *netH = new QHBoxLayout();
+    netH->setSpacing(8);
     auto *bNet = new QPushButton(QStringLiteral("刷新网络配置"), net);
     auto *bNetTest = new QPushButton(QStringLiteral("网络测试"), net);
-    netL->addWidget(bNet); netL->addWidget(bNetTest); netL->addWidget(networkOut_);
+    ui::markPrimary(bNetTest);
+    netH->addWidget(bNet); netH->addWidget(bNetTest); netH->addStretch();
+    netL->addLayout(netH);
+    networkOut_ = new QTextEdit(net); networkOut_->setReadOnly(true);
+    netL->addWidget(networkOut_);
     connect(bNet, &QPushButton::clicked, this, &SystemPage::refreshNetwork);
     connect(bNetTest, &QPushButton::clicked, this, &SystemPage::testNetwork);
     tabs->addTab(net, QStringLiteral("网络"));
+
     // Security tab
     auto *sec = new QWidget(this);
     auto *secL = new QVBoxLayout(sec);
-    securityOut_ = new QTextEdit(sec); securityOut_->setReadOnly(true);
+    secL->setContentsMargins(12, 12, 12, 12);
+    secL->setSpacing(10);
+    auto *secH = new QHBoxLayout();
     auto *bSec = new QPushButton(QStringLiteral("运行安全检查"), sec);
-    secL->addWidget(bSec); secL->addWidget(securityOut_);
+    ui::markPrimary(bSec);
+    secH->addWidget(bSec); secH->addStretch();
+    secL->addLayout(secH);
+    securityOut_ = new QTextEdit(sec); securityOut_->setReadOnly(true);
+    secL->addWidget(securityOut_);
     connect(bSec, &QPushButton::clicked, this, &SystemPage::runSecurityCheck);
     tabs->addTab(sec, QStringLiteral("安全检查"));
+
     // Password tab
     auto *pw = new QWidget(this);
     auto *pwL = new QFormLayout(pw);
+    pwL->setContentsMargins(16, 16, 16, 16);
+    pwL->setSpacing(10);
     curPw_ = new QLineEdit(pw); curPw_->setEchoMode(QLineEdit::Password);
     newPw_ = new QLineEdit(pw); newPw_->setEchoMode(QLineEdit::Password);
     newPw2_ = new QLineEdit(pw); newPw2_->setEchoMode(QLineEdit::Password);
@@ -1805,15 +2015,22 @@ SystemPage::SystemPage(ApiClient *api, QWidget *parent) : PageBase(api, parent) 
     pwL->addRow(QStringLiteral("新密码"), newPw_);
     pwL->addRow(QStringLiteral("确认新密码"), newPw2_);
     auto *bPw = new QPushButton(QStringLiteral("修改密码"), pw);
+    ui::markPrimary(bPw);
     pwL->addWidget(bPw);
     connect(bPw, &QPushButton::clicked, this, &SystemPage::changePassword);
     tabs->addTab(pw, QStringLiteral("修改密码"));
-    // Self-test tab (web "Function Test")
+
+    // Self-test tab
     auto *self = new QWidget(this);
     auto *selfL = new QVBoxLayout(self);
+    selfL->setContentsMargins(12, 12, 12, 12);
+    selfL->setSpacing(10);
     selfL->addWidget(new QLabel(QStringLiteral("功能自测：依次调用 /health 与 /auth/me，检查后端连通与会话。"), self));
+    auto *selfH = new QHBoxLayout();
     auto *bSelf = new QPushButton(QStringLiteral("运行自测"), self);
-    selfL->addWidget(bSelf);
+    ui::markPrimary(bSelf);
+    selfH->addWidget(bSelf); selfH->addStretch();
+    selfL->addLayout(selfH);
     selfL->addStretch();
     connect(bSelf, &QPushButton::clicked, this, [this] {
         const ApiResult h = api_->get("/health");
@@ -1897,7 +2114,6 @@ void SystemPage::refreshComponents() {
 }
 
 void SystemPage::runSecurityCheck() {
-    // Web: POST /system/security-check with '{}' (GET is 405).
     const ApiResult r = api_->post("/system/security-check", {});
     if (!r.ok) { showError(r); return; }
     securityOut_->setPlainText(dumpJson(r.json));

@@ -90,6 +90,28 @@ QualityReport assess_rows(db::Db &db, int64_t device_id, const std::string &devi
 int prior_bad_run(db::Db &db, int64_t device_id, const std::string &component,
                   std::optional<util::TimePoint> before, int cap = 10);
 
+// Batch pre-validation intercept statistics (P0 unified batch entry).
+struct BatchQualityStats {
+    int received = 0;
+    int accepted = 0;
+    int abnormal = 0;  // accepted rows later graded worse than good
+    int blocked = 0;
+    int duplicates = 0;
+    std::map<std::string, int> block_reasons;
+};
+
+struct BatchValidationResult {
+    BatchQualityStats stats;
+    std::vector<RowInput> accepted_rows;
+};
+
+// Unified batch pre-intercept: rejects empty component names, non-finite
+// values and future timestamps, dedups within the batch and against the DB
+// (single batched lookup, chunked by 400). Returns accepted rows + stats;
+// must run BEFORE assess_rows / bulk upsert.
+BatchValidationResult validate_batch_readings(db::Db &db, int64_t device_id,
+                                              const std::vector<RowInput> &rows);
+
 // Acquisition-event rule check (POST /industrial/acquisition-events helper).
 // Returns issue dicts; empty = clean.
 std::vector<std::map<std::string, std::string>> validate_measurement(

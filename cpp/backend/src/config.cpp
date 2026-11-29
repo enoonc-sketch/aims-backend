@@ -1,6 +1,8 @@
 // Configuration — see config.h.
 #include "config.h"
 
+#include <openssl/rand.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -10,6 +12,14 @@
 #include <sstream>
 #include <stdexcept>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <sddl.h>
+#include <windows.h>
+#endif
 
 namespace aims {
 namespace {
@@ -71,25 +81,77 @@ bool file_exists(const std::string &p) {
 std::string random_token_urlsafe(size_t nbytes) {
     static const char kAlphabet[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    std::string out;
-    // OS randomness via /dev/urandom (Linux) — config runs before any crypto
-    // init; fall back to rand() seeded from time/pid only if unreadable.
-    std::ifstream ur("/dev/urandom", std::ios::binary);
-    std::string raw;
-    if (ur) {
-        raw.resize(nbytes);
-        ur.read(raw.data(), static_cast<std::streamsize>(nbytes));
-        if (static_cast<size_t>(ur.gcount()) == nbytes) {
-            for (unsigned char c : raw) out += kAlphabet[c & 0x3f];
-            return out;
-        }
+    std::vector<unsigned char> raw(nbytes);
+    if (RAND_bytes(raw.data(), static_cast<int>(nbytes)) != 1) {
+        throw std::runtime_error("CSPRNG (RAND_bytes) failed to generate secret key");
     }
-    std::srand(static_cast<unsigned>(std::time(nullptr)) ^ 0x5f3759df);
-    for (size_t i = 0; i < nbytes; ++i) out += kAlphabet[std::rand() % 64];
+    std::string out;
+    out.reserve(nbytes);
+    for (unsigned char c : raw) out += kAlphabet[c & 0x3f];
     return out;
 }
 
+#ifdef _WIN32
+std::wstring utf8_to_wide(const std::string &s) {
+    if (s.empty()) return L"";
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return L"";
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+
+std::wstring current_user_sid_w() {
+    HANDLE tok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return L"";
+    DWORD needed = 0;
+    GetTokenInformation(tok, TokenUser, nullptr, 0, &needed);
+    std::vector<BYTE> buf(needed);
+    std::wstring sid_str;
+    if (needed > 0 && GetTokenInformation(tok, TokenUser, buf.data(), needed, &needed)) {
+        auto *tu = reinterpret_cast<TOKEN_USER *>(buf.data());
+        LPWSTR raw = nullptr;
+        if (ConvertSidToStringSidW(tu->User.Sid, &raw) && raw) {
+            sid_str = raw;
+            LocalFree(raw);
+        }
+    }
+    CloseHandle(tok);
+    return sid_str;
+}
+#endif
+
 }  // namespace
+
+void harden_credential_acl(const std::string &path) {
+    if (path.empty()) return;
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return;
+#ifdef _WIN32
+    std::wstring wpath = utf8_to_wide(path);
+    std::wstring user_sid = current_user_sid_w();
+    std::wstring cmd = L"icacls.exe \"" + wpath +
+                       L"\" /inheritance:r /grant:r \"*S-1-5-18:F\" \"*S-1-5-32-544:F\"";
+    if (!user_sid.empty()) {
+        cmd += L" \"*" + user_sid + L":F\"";
+    }
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> cmd_buf(cmd.begin(), cmd.end());
+    cmd_buf.push_back(L'\0');
+    if (CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                       nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 10000);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+#else
+    std::filesystem::permissions(
+        path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+        std::filesystem::perm_options::replace, ec);
+#endif
+}
 
 std::map<std::string, std::string> parse_env_file(const std::string &path) {
     std::map<std::string, std::string> out;
@@ -150,6 +212,9 @@ Settings load_settings(const std::string &exe_dir) {
             }
         }
     }
+    if (!env_file.empty()) {
+        harden_credential_acl(env_file);
+    }
     std::map<std::string, std::string> file =
         env_file.empty() ? std::map<std::string, std::string>{} : parse_env_file(env_file);
 
@@ -175,7 +240,7 @@ Settings load_settings(const std::string &exe_dir) {
         }
     }
     s.dev_admin_username = env_or(file, "DEV_ADMIN_USERNAME", "admin");
-    s.dev_admin_password = env_or(file, "DEV_ADMIN_PASSWORD", "admin123");
+    s.dev_admin_password = env_or(file, "DEV_ADMIN_PASSWORD", "");
     s.test_admin_default = env_bool(file, "TEST_ADMIN_DEFAULT", false);
     s.bootstrap_admin_username = env_or(file, "BOOTSTRAP_ADMIN_USERNAME", "");
     s.bootstrap_admin_password = env_or(file, "BOOTSTRAP_ADMIN_PASSWORD", "");
@@ -238,7 +303,6 @@ Settings load_settings(const std::string &exe_dir) {
             throw std::runtime_error("SECRET_KEY must be a random value of at least 32 characters");
         }
     } else if (s.secret_key.empty()) {
-        // Dev: persist a random key next to the database (like _load_or_create_dev_secret).
         std::string path;
         std::string db = s.sqlite_path();
         if (!db.empty()) {
@@ -253,6 +317,7 @@ Settings load_settings(const std::string &exe_dir) {
         if (existing) std::getline(existing, val);
         if (val.size() >= 32) {
             s.secret_key = trim(val);
+            harden_credential_acl(path);
         } else {
             s.secret_key = random_token_urlsafe(64);
             std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
@@ -260,10 +325,7 @@ Settings load_settings(const std::string &exe_dir) {
             if (out) {
                 out << s.secret_key;
                 out.close();
-                std::filesystem::permissions(path,
-                                             std::filesystem::perms::owner_read |
-                                                 std::filesystem::perms::owner_write,
-                                             std::filesystem::perm_options::replace, ec);
+                harden_credential_acl(path);
             }
         }
     }

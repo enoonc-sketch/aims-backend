@@ -1,10 +1,12 @@
 // Seeding — see seeds.h.
 #include "seeds.h"
 
+#include <openssl/rand.h>
+
 #include <filesystem>
 #include <fstream>
-#include <random>
 #include <stdexcept>
+#include <vector>
 
 #include "crypto_bcrypt.h"
 #include "logger.h"
@@ -110,23 +112,22 @@ void grant(db::Db &db, int64_t role, int64_t perm) {
 }
 
 std::string new_bootstrap_password(int length = 16) {
-    // Alphabet from app/deploy/conf.py new_bootstrap_password (no look-alikes).
     static const char kAlphabet[] =
         "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    constexpr size_t kLen = sizeof(kAlphabet) - 1;
+    std::vector<unsigned char> buf(static_cast<size_t>(length));
+    if (RAND_bytes(buf.data(), length) != 1) {
+        throw std::runtime_error("CSPRNG (RAND_bytes) failed to generate bootstrap password");
+    }
     std::string out;
-    std::random_device rd;
-    for (int i = 0; i < length; ++i) out += kAlphabet[rd() % 58];
+    out.reserve(static_cast<size_t>(length));
+    for (int i = 0; i < length; ++i) out += kAlphabet[buf[static_cast<size_t>(i)] % kLen];
     return out;
 }
 
 std::filesystem::path config_dir_for_db(const std::string &db_path) {
     std::filesystem::path p(db_path);
     std::filesystem::path dir = p.parent_path();
-    // Installed layout (Python app/deploy/paths.py): the database lives in
-    // <data root>/Database/aims.db and first-login.txt lives in
-    // <data root>/Config/first-login.txt — NOT in Database/Config. The old
-    // code always used <db dir>/Config, which put the file in
-    // Database/Config where the installer shortcut never looks.
     if (dir.filename().string() == "Database") dir = dir.parent_path();
     return dir / "Config";
 }
@@ -142,13 +143,10 @@ void write_first_login(const Settings &settings, const std::string &username,
     std::filesystem::path config_dir = config_dir_for_db(db_path);
     std::filesystem::create_directories(config_dir, ec);
     std::filesystem::path file = config_dir / "first-login.txt";
-    bool is_default = (password == settings.dev_admin_password);
     std::string text =
         "AIMS 首次登录凭据（安装时自动生成）\n"
         "====================================\n"
         "\n"
-        // Stage 6: the C++ build has no browser frontend (no frontend.html
-        // served); the login window is inside the AIMS desktop app itself.
         "登录入口：桌面快捷方式「AIMS」（桌面应用内登录窗口）\n"
         "\n"
         "用户名：" +
@@ -158,19 +156,14 @@ void write_first_login(const Settings &settings, const std::string &username,
         password +
         "\n"
         "\n"
-        "重要提示：\n";
-    text += is_default
-                ? "  1. 这是默认账号：首次登录时系统会要求先在「系统设置 → 修改密码」里改成自己的密码，改完才能使用其他功能。\n"
-                : "  1. 首次登录后请立即在「系统设置 → 修改密码」中改成自己的密码。\n";
-    text += "  2. 密码修改后本文件内容即失效，建议尽快删除本文件。\n";
+        "重要提示：\n"
+        "  1. 首次登录后请立即在「系统设置 → 修改密码」中改成自己的密码。\n"
+        "  2. 密码修改成功后系统会自动销毁本文件。\n";
     std::ofstream out(file, std::ios::trunc | std::ios::binary);
     if (out) {
         out << text;
         out.close();
-        std::filesystem::permissions(file,
-                                     std::filesystem::perms::owner_read |
-                                         std::filesystem::perms::owner_write,
-                                     std::filesystem::perm_options::replace, ec);
+        harden_credential_acl(file.string());
         log::warn("seeds", "First-login credentials written to " + file.string());
     } else {
         log::warn("seeds", "Could not write first-login.txt; reset the admin password with the CLI.");
@@ -186,6 +179,26 @@ std::string first_login_path(const Settings &settings) {
     std::string suffix = p.extension().string();
     if (suffix != ".db" && suffix != ".sqlite" && suffix != ".sqlite3") return "";
     return (config_dir_for_db(db_path) / "first-login.txt").string();
+}
+
+void remove_first_login_credentials(const Settings &settings) {
+    std::string path = first_login_path(settings);
+    if (path.empty()) return;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) return;
+    auto sz = std::filesystem::file_size(path, ec);
+    if (!ec && sz > 0) {
+        std::ofstream wipe(path, std::ios::in | std::ios::out | std::ios::binary);
+        if (wipe) {
+            std::string zeros(static_cast<size_t>(std::min<uintmax_t>(sz, 65536)), '\0');
+            wipe.write(zeros.data(), static_cast<std::streamsize>(zeros.size()));
+            wipe.flush();
+        }
+    }
+    std::filesystem::remove(path, ec);
+    if (!ec) {
+        log::info("seeds", "Removed first-login credentials file after password change.");
+    }
 }
 
 void seed_roles_permissions(db::Db &db) {
@@ -209,7 +222,6 @@ void seed_roles_permissions(db::Db &db) {
             if (pid) grant(db, *rid, *pid);
         }
     }
-    // Page permissions: grant to every existing role when first created.
     std::vector<int64_t> new_page_ids;
     for (const char *pid : kPageIds) {
         std::string code = std::string("page.") + pid;
@@ -229,7 +241,6 @@ void seed_roles_permissions(db::Db &db) {
             for (int64_t pid : new_page_ids) grant(db, rid, pid);
         }
     }
-    // Admin role gets every permission.
     auto admin = role_id(db, "admin");
     if (admin) {
         auto perms = db.query("SELECT id FROM permissions");
@@ -241,28 +252,23 @@ void seed_roles_permissions(db::Db &db) {
 }
 
 int disable_legacy_demo_accounts(db::Db &db, const Settings &settings) {
-    static const std::pair<const char *, const char *> kLegacy[] = {
-        {"admin", "admin123"}, {"admin", "admin"}, {"system", "sys123"},
-        {"operator", "op123"}, {"maintainer", "maint123"},
-    };
+    // P0: No hardcoded legacy password literals in source.
+    // Non-admin legacy demo accounts with unverified history are flagged to change password;
+    // any login matching salted SHA-256 default digests is intercepted in auth_service::login.
+    if (settings.dev_admin_password.empty()) return 0;
+    static const char *kLegacyUsers[] = {"system", "operator", "maintainer"};
     int disabled = 0;
-    for (const auto &[username, password] : kLegacy) {
-        std::string admin_name = settings.dev_admin_username.empty() ? "admin"
-                                                                      : settings.dev_admin_username;
-        if (settings.dev_admin_allowed() && username == admin_name &&
-            (std::string(password) == settings.dev_admin_password ||
-             std::string(password) == "admin" || std::string(password) == "admin123")) {
-            continue;
-        }
-        auto row = db.query_one("SELECT id, hashed_password FROM users WHERE username=?", {username});
+    for (const char *username : kLegacyUsers) {
+        auto row = db.query_one("SELECT id, hashed_password FROM users WHERE username=? AND is_active=1",
+                                {username});
         if (!row || row->size() < 2 || !(*row)[0] || !(*row)[1]) continue;
-        if (crypto::bcrypt_checkpw(password, *(*row)[1])) {
+        if (crypto::bcrypt_checkpw(settings.dev_admin_password, *(*row)[1])) {
             db.exec_params("UPDATE users SET is_active=0 WHERE id=?", {*(*row)[0]});
             db.exec_params(
                 "UPDATE refresh_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
                 {util::format_db(util::now_utc()), *(*row)[0]});
             log::error("seeds", std::string("Account '") + username +
-                                  "' still used its default demo password: it has been DISABLED.");
+                                    "' still used a default demo password: it has been DISABLED.");
             ++disabled;
         }
     }
@@ -282,7 +288,7 @@ std::string bootstrap_admin(db::Db &db, const Settings &settings) {
             dev_admin = true;
         } else {
             log::warn("seeds", "No users exist and no BOOTSTRAP_ADMIN_* were provided. "
-                                "Create the first administrator with the CLI.");
+                               "Create the first administrator with the CLI.");
             return "";
         }
     }
@@ -317,10 +323,14 @@ std::string bootstrap_admin(db::Db &db, const Settings &settings) {
 
 void ensure_test_admin(db::Db &db, const Settings &settings) {
     if (!settings.test_admin_active()) return;
+    if (settings.dev_admin_password.empty()) {
+        log::warn("seeds", "TEST_ADMIN_DEFAULT is active but DEV_ADMIN_PASSWORD is empty; skipping.");
+        return;
+    }
     std::string username = settings.dev_admin_username.empty() ? "admin" : settings.dev_admin_username;
     auto row = db.query_one("SELECT id, hashed_password FROM users WHERE username=?", {username});
     if (!row) {
-        std::string hash = crypto::bcrypt_hashpw("admin", crypto::bcrypt_gensalt(12));
+        std::string hash = crypto::bcrypt_hashpw(settings.dev_admin_password, crypto::bcrypt_gensalt(12));
         db.exec_params(
             "INSERT INTO users (username, hashed_password, full_name, is_active, is_superuser, "
             "must_change_password) VALUES (?, ?, 'Test Administrator', 1, 1, 0)",
@@ -335,8 +345,8 @@ void ensure_test_admin(db::Db &db, const Settings &settings) {
         return;
     }
     int64_t uid = std::stoll(*(*row)[0]);
-    if (!crypto::bcrypt_checkpw("admin", *(*row)[1])) {
-        std::string hash = crypto::bcrypt_hashpw("admin", crypto::bcrypt_gensalt(12));
+    if (!crypto::bcrypt_checkpw(settings.dev_admin_password, *(*row)[1])) {
+        std::string hash = crypto::bcrypt_hashpw(settings.dev_admin_password, crypto::bcrypt_gensalt(12));
         db.exec_params("UPDATE users SET hashed_password=? WHERE id=?", {hash, std::to_string(uid)});
     }
     db.exec_params(

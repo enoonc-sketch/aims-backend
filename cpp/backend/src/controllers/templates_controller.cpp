@@ -102,7 +102,6 @@ json tpl_json(const Tpl &t) {
     j["is_favorite"] = t.is_favorite;
     j["scripts_enabled"] = false;
     j["current_version"] = t.current_version;
-    // TemplateOut (app/schemas/template.py) has no created_by.
     j["created_at"] = sql::iso_from_db(t.created_at);
     j["updated_at"] = sql::iso_from_db(t.updated_at);
     j["last_used_at"] = t.last_used_at ? json(sql::iso_from_db(*t.last_used_at))
@@ -133,7 +132,6 @@ void log_usage(db::Db &db, int64_t tpl_id, std::optional<int64_t> version,
          now});
 }
 
-// Load one version's content. Returns false + msg on missing version.
 bool version_content(db::Db &db, const Tpl &t, int64_t version, json &content,
                      std::string &msg) {
     auto r = db.query_one(
@@ -183,8 +181,6 @@ int64_t add_version(db::Db &db, const Tpl &t, const json &content,
     return nv;
 }
 
-// Python _content_summary (app/services/template_center.py): every key
-// always present; knowledge is 1 iff truthy; other keys listed sorted.
 json content_summary(const json &content) {
     json s;
     static const char *kKeys[] = {"devices", "tags", "gateways", "alarm_rules",
@@ -233,8 +229,6 @@ std::string py_list(const std::vector<std::string> &items) {
     return out + "]";
 }
 
-// Python-style repr of an ordered {"key": value, ...} mapping (insertion order
-// preserved, like str(dict) in Python).
 std::string py_dict_str(const std::vector<std::pair<std::string, json>> &pairs) {
     std::string out = "{";
     bool first = true;
@@ -281,11 +275,22 @@ void diff_json(const json &a, const json &b, const std::string &prefix,
     }
 }
 
+bool can_view(const Tpl &t, const auth::UserRow &user) {
+    if (user.is_superuser) return true;
+    if (t.is_public || t.source == "system") return true;
+    return t.created_by.has_value() && *t.created_by == user.id;
+}
+
+void ensure_can_view(const Tpl &t, const auth::UserRow &user) {
+    if (!can_view(t, user))
+        throw std::runtime_error("该模板为私有模板，只有创建者或管理员可以查看或使用。");
+}
+
 void ensure_can_modify(const Tpl &t, const auth::UserRow &user) {
     if (user.is_superuser) return;
     if (t.source == "system")
         throw std::runtime_error("系统内置模板只有管理员可以修改。");
-    if (t.created_by && *t.created_by != user.id)
+    if (!t.created_by || *t.created_by != user.id)
         throw std::runtime_error(
             "只有模板创建者或管理员可以修改/删除该模板。如需使用，可先「复制」出自己的副本。");
 }
@@ -338,14 +343,11 @@ void record_import_success(db::Db &db, const std::string &filename,
     }
 }
 
-// Preview a parsed package against the registry (no write).
 void preview_import(db::Db &db, const tpl::ParsedPackage &pkg, const std::string &sha,
                     int64_t size, json &preview) {
     const json &man = pkg.manifest;
     std::string uid = man.value("uid", "");
     std::string name = man.value("name", "");
-    // Python preview_import (template_center.py): conflict types are
-    // uid_exists / name_exists; name_exists only when no uid conflict.
     json conflicts = json::array();
     auto by_uid = db.query_one("SELECT id, name, current_version FROM template_registry "
                                "WHERE template_uid = ?",
@@ -365,8 +367,6 @@ void preview_import(db::Db &db, const tpl::ParsedPackage &pkg, const std::string
             conflicts.push_back(json{{"type", "name_exists"},
                                     {"detail", "已存在同名导入模板「" + name + "」，导入后两者并存。"}});
     }
-    // Python missing_dependencies is a list of dependency KEY strings,
-    // checked against template_registry only; empty keys are skipped.
     json missing = json::array();
     auto deps = man.contains("dependencies") && man["dependencies"].is_array()
                     ? man["dependencies"]
@@ -395,7 +395,6 @@ void preview_import(db::Db &db, const tpl::ParsedPackage &pkg, const std::string
     preview["size"] = size;
 }
 
-// Confirm-import one parsed package. Returns false + err on error.
 bool confirm_import(db::Db &db, const tpl::ParsedPackage &pkg, const auth::UserRow &user,
                     int64_t &out_id, int64_t &out_version, std::string &err) {
     const json &man = pkg.manifest;
@@ -404,8 +403,6 @@ bool confirm_import(db::Db &db, const tpl::ParsedPackage &pkg, const auth::UserR
     std::string category = sql::truncate_chars(man.value("category", ""), 50);
     std::string version = man.value("version", "");
     auto now = util::format_db(util::now_utc());
-    // Python confirm_import: new template takes manifest description/author
-    // as-is (None -> NULL); an existing template only takes truthy values.
     std::optional<std::string> desc, author;
     if (man.contains("description") && man["description"].is_string())
         desc = man["description"].get<std::string>();
@@ -419,9 +416,9 @@ bool confirm_import(db::Db &db, const tpl::ParsedPackage &pkg, const auth::UserR
     try {
         if (existing) {
             Tpl t = row_to_tpl(*existing);
+            ensure_can_modify(t, user);
             int64_t nv = add_version(db, t, pkg.templ, std::optional<json>(man),
                                      std::string("导入覆盖：包版本 ") + version, user.id);
-            // Python: tpl.description = manifest.get("description") or tpl.description
             if (desc && !desc->empty())
                 db.exec_params("UPDATE template_registry SET description = ? WHERE id = ?",
                                {*desc, std::to_string(t.id)});
@@ -460,7 +457,7 @@ bool confirm_import(db::Db &db, const tpl::ParsedPackage &pkg, const auth::UserR
                 dtype = dep.value("type", "template");
                 dkey = dep.value("key", "");
             }
-            if (dkey.empty()) continue;  // Python: only deps with a key
+            if (dkey.empty()) continue;
             std::optional<std::string> dver;
             if (dep.is_object() && dep.contains("version") && !dep["version"].is_null())
                 dver = dep["version"].is_string() ? dep["version"].get<std::string>()
@@ -485,7 +482,6 @@ bool confirm_import(db::Db &db, const tpl::ParsedPackage &pkg, const auth::UserR
     return true;
 }
 
-// Failed ImportPreviewOut: all fields present, the rest null.
 json import_fail_result(const std::string &filename, const std::string &err) {
     return json{{"ok", false},
                 {"filename", filename},
@@ -499,7 +495,6 @@ json import_fail_result(const std::string &filename, const std::string &err) {
                 {"error", err}};
 }
 
-// One parsed package through the import flow (confirm or preview).
 ImportOutcome import_one(db::Db &db, const tpl::ParsedPackage &pkg,
                          const std::string &filename, const std::string &sha, int64_t size,
                          bool confirm, const auth::UserRow &user) {
@@ -507,7 +502,6 @@ ImportOutcome import_one(db::Db &db, const tpl::ParsedPackage &pkg,
     json result;
     result["filename"] = filename;
     auto null_keys = [&](json &r) {
-        // ImportPreviewOut.model_dump() always emits every field.
         for (const char *k : {"manifest", "summary", "conflicts",
                               "missing_dependencies", "scripts", "sha256", "size", "error"})
             if (!r.contains(k)) r[k] = nullptr;
@@ -552,8 +546,6 @@ ImportOutcome import_one(db::Db &db, const tpl::ParsedPackage &pkg,
 }
 
 // ---- apply helpers ----
-// Ordered (key, value) pairs, mirroring Python's summary["created"] insertion
-// order. Returns nullopt + err on TemplateError.
 
 using Created = std::vector<std::pair<std::string, json>>;
 
@@ -926,7 +918,6 @@ std::vector<std::string> split_paras(const std::string &body) {
                    (body[j] == ' ' || body[j] == '\t' || body[j] == '\r'))
                 ++j;
             if (j < body.size() && body[j] == '\n') {
-                // Blank-line separator (\n\s*\n): flush the paragraph.
                 if (!sql::trim_ascii(cur).empty()) paras.push_back(cur);
                 cur.clear();
                 i = j + 1;
@@ -977,7 +968,6 @@ std::optional<Created> apply_knowledge(db::Db &db, const json &content, const Tp
 
 // ---- export helpers ----
 
-// Decode one UTF-8 code point; returns bytes consumed (0 on invalid).
 size_t utf8_decode(const std::string &s, size_t i, uint32_t &cp) {
     unsigned char c = static_cast<unsigned char>(s[i]);
     if (c < 0x80) { cp = c; return 1; }
@@ -992,40 +982,34 @@ size_t utf8_decode(const std::string &s, size_t i, uint32_t &cp) {
     return (size_t)n;
 }
 
-// Python re \w on str: letters/digits/underscore in any script.
-// Punctuation/symbol/separator code points are NOT word chars, so they
-// are replaced — including fullwidth （） U+FF08/U+FF09 and CJK punctuation.
-// Approximation: keep a code point unless it falls in a punctuation /
-// symbol / separator block (ASCII punct handled by the caller rule).
 bool utf8_is_word_char(uint32_t cp) {
-    if (cp < 0x80) return false;  // ASCII handled separately
+    if (cp < 0x80) return false;
     if (cp == 0x00B5 || cp == 0x00AA || cp == 0x00BA) return true;
     if (cp == 0x00A1 || cp == 0x00AB || cp == 0x00BB || cp == 0x00BF ||
         cp == 0x00D7 || cp == 0x00F7) return false;
-    if (cp >= 0x00A2 && cp <= 0x00A5) return false;  // currency signs
-    if (cp >= 0x2000 && cp <= 0x206F) return false;  // general punctuation
-    if (cp >= 0x20A0 && cp <= 0x20CF) return false;  // currency symbols
-    if (cp >= 0x3000 && cp <= 0x303F) return false;  // CJK symbols/punct
-    if (cp >= 0xFE00 && cp <= 0xFE0F) return false;  // variation selectors
-    if (cp >= 0xFE10 && cp <= 0xFE1F) return false;  // vertical forms
-    if (cp >= 0xFE20 && cp <= 0xFE2F) return false;  // combining marks
-    if (cp >= 0xFE30 && cp <= 0xFE6F) return false;  // CJK compat forms
-    if (cp >= 0xFF00 && cp <= 0xFF0F) return false;  // fullwidth punct !-/
-    if (cp >= 0xFF1A && cp <= 0xFF20) return false;  // fullwidth punct :-@
-    if (cp >= 0xFF3B && cp <= 0xFF40) return false;  // fullwidth punct [-`
-    if (cp >= 0xFF5B && cp <= 0xFF65) return false;  // fullwidth punct {-~
-    if (cp >= 0xFFF0) return false;                  // specials
-    return true;  // letters/digits (incl. CJK, kana, hangul) and the rest
+    if (cp >= 0x00A2 && cp <= 0x00A5) return false;
+    if (cp >= 0x2000 && cp <= 0x206F) return false;
+    if (cp >= 0x20A0 && cp <= 0x20CF) return false;
+    if (cp >= 0x3000 && cp <= 0x303F) return false;
+    if (cp >= 0xFE00 && cp <= 0xFE0F) return false;
+    if (cp >= 0xFE10 && cp <= 0xFE1F) return false;
+    if (cp >= 0xFE20 && cp <= 0xFE2F) return false;
+    if (cp >= 0xFE30 && cp <= 0xFE6F) return false;
+    if (cp >= 0xFF00 && cp <= 0xFF0F) return false;
+    if (cp >= 0xFF1A && cp <= 0xFF20) return false;
+    if (cp >= 0xFF3B && cp <= 0xFF40) return false;
+    if (cp >= 0xFF5B && cp <= 0xFF65) return false;
+    if (cp >= 0xFFF0) return false;
+    return true;
 }
 
 std::string safe_export_name(const std::string &name) {
-    // Python: re.sub(r"[^\w.-]+", "_", name)[:60] or "template"
     std::string out;
     size_t i = 0;
     while (i < name.size()) {
         uint32_t cp = 0;
         size_t n = utf8_decode(name, i, cp);
-        if (n == 0) {  // invalid byte: treat as punctuation
+        if (n == 0) {
             if (out.empty() || out.back() != '_') out += '_';
             ++i;
             continue;
@@ -1179,7 +1163,8 @@ void TemplatesController::listTemplates(
     std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    auto authed = require_user(req, err);
+    if (!authed) return callback(err);
     AppContext &ctx = app_context();
     db::Db &db = *ctx.db;
     try {
@@ -1200,6 +1185,10 @@ void TemplatesController::listTemplates(
             return callback(problems_response(problems));
         std::string where = "1=1";
         db::Params params;
+        if (!authed->user.is_superuser) {
+            where += " AND (is_public = 1 OR source = 'system' OR created_by = ?)";
+            params.push_back(std::to_string(authed->user.id));
+        }
         std::string cat = req->getParameter("category");
         if (!cat.empty()) {
             where += " AND category = ?";
@@ -1337,7 +1326,6 @@ void TemplatesController::createTemplate(
         tpl_audit(db, authed->user.id, "TEMPLATE_CREATE", id, "创建模板「" + name + "」");
         db.commit();
         auto t = load_tpl(db, id);
-        // create returns TemplateOut (summary), like Python.
         auto resp = json_response(201, t ? tpl_json(*t) : json::object());
         return resp;
     });
@@ -1349,13 +1337,19 @@ void TemplatesController::getTemplate(
     const std::string &template_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    auto authed = require_user(req, err);
+    if (!authed) return callback(err);
     json problems = json::array();
     int64_t id = 0;
     if (!path_id(template_id, id, problems)) return callback(problems_response(problems));
     AppContext &ctx = app_context();
     auto t = load_tpl(*ctx.db, id);
     if (!t) return callback(error_response(404, "模板不存在。"));
+    try {
+        ensure_can_view(*t, authed->user);
+    } catch (const std::runtime_error &e) {
+        return callback(error_response(403, e.what()));
+    }
     callback(json_response(200, detail_json(*ctx.db, *t)));
 }
 
@@ -1383,8 +1377,6 @@ void TemplatesController::updateTemplate(
         ok = patch_opt_string(*body, "author", author, problems) && ok;
         ok = patch_opt_string(*body, "changelog", changelog, problems) && ok;
         if (body->contains("tags") && !(*body)["tags"].is_null()) tags = (*body)["tags"];
-        // TemplateUpdate uses exclude_unset: absent fields keep their value
-        // (val::opt_bool defaults absent to false, which clobbered is_public).
         if (body->contains("is_public") && !(*body)["is_public"].is_null()) {
             bool v = false;
             ok = val::req_bool(*body, "is_public", v, problems) && ok;
@@ -1462,8 +1454,6 @@ void TemplatesController::updateTemplate(
         if (name && name->has_value()) nt.name = **name;
         if (category && category->has_value()) nt.category = **category;
         if (content) {
-            // Python records TEMPLATE_UPDATE only when content changed:
-            // "修改模板「{name}」→ v{new_version}".
             int64_t nv = add_version(db, nt, *content, std::nullopt,
                                      changelog && changelog->has_value()
                                          ? **changelog
@@ -1475,7 +1465,6 @@ void TemplatesController::updateTemplate(
         }
         db.commit();
         auto nt2 = load_tpl(db, t->id);
-        // update returns TemplateOut (summary), like Python.
         return json_response(200, nt2 ? tpl_json(*nt2) : json::object());
     });
 }
@@ -1531,6 +1520,11 @@ void TemplatesController::duplicateTemplate(
         db::Db &db = *ctx.db;
         auto t = load_tpl(db, id);
         if (!t) return error_response(404, "模板不存在。");
+        try {
+            ensure_can_view(*t, authed->user);
+        } catch (const std::runtime_error &e) {
+            return error_response(403, e.what());
+        }
         json content;
         std::string cerr;
         if (!version_content(db, *t, t->current_version, content, cerr))
@@ -1586,6 +1580,11 @@ void TemplatesController::favoriteTemplate(
         db::Db &db = *ctx.db;
         auto t = load_tpl(db, id);
         if (!t) return error_response(404, "模板不存在。");
+        try {
+            ensure_can_view(*t, authed->user);
+        } catch (const std::runtime_error &e) {
+            return error_response(403, e.what());
+        }
         bool nv = !t->is_favorite;
         db.exec_params("UPDATE template_registry SET is_favorite = ?, updated_at = ? "
                        "WHERE id = ?",
@@ -1604,7 +1603,7 @@ void TemplatesController::defaultTemplate(
     if (auto limited = rate_limit_check(req)) return callback(limited);
     mutating(req, std::move(callback), [&](std::optional<int64_t> &uid) {
         drogon::HttpResponsePtr err;
-        auto authed = require_user(req, err);
+        auto authed = require_permission(req, "template.write", err);
         if (!authed) return err;
         uid = authed->user.id;
         json problems = json::array();
@@ -1614,6 +1613,11 @@ void TemplatesController::defaultTemplate(
         db::Db &db = *ctx.db;
         auto t = load_tpl(db, id);
         if (!t) return error_response(404, "模板不存在。");
+        try {
+            ensure_can_view(*t, authed->user);
+        } catch (const std::runtime_error &e) {
+            return error_response(403, e.what());
+        }
         db.exec_params(
             "UPDATE template_registry SET is_default = 0 WHERE category = ? AND id != ?",
             {t->category, std::to_string(t->id)});
@@ -1755,6 +1759,11 @@ void TemplatesController::exportTemplate(
     try {
         auto t = load_tpl(db, id);
         if (!t) return callback(error_response(404, "模板不存在。"));
+        try {
+            ensure_can_view(*t, authed->user);
+        } catch (const std::runtime_error &e) {
+            return callback(error_response(403, e.what()));
+        }
         std::string filename;
         std::string bytes = export_package_bytes(db, *t, filename);
         log_usage(db, t->id, t->current_version, "export", filename, authed->user.id);
@@ -1795,18 +1804,30 @@ void TemplatesController::exportBatch(
         if (!ids.empty()) {
             for (int64_t tid : ids) {
                 auto t = load_tpl(db, tid);
-                if (t) targets.push_back(*t);
+                if (!t) continue;
+                try {
+                    ensure_can_view(*t, authed->user);
+                } catch (const std::runtime_error &e) {
+                    return error_response(403, e.what());
+                }
+                targets.push_back(*t);
             }
         } else if (category) {
             auto rows = db.query("SELECT " + std::string(kTplCols) +
                                      " FROM template_registry WHERE category = ?",
                                  {*category});
-            for (const auto &r : rows) targets.push_back(row_to_tpl(r));
+            for (const auto &r : rows) {
+                Tpl t = row_to_tpl(r);
+                if (can_view(t, authed->user)) targets.push_back(std::move(t));
+            }
         } else {
             auto rows = db.query("SELECT " + std::string(kTplCols) +
                                      " FROM template_registry WHERE source = 'custom'",
                                  {});
-            for (const auto &r : rows) targets.push_back(row_to_tpl(r));
+            for (const auto &r : rows) {
+                Tpl t = row_to_tpl(r);
+                if (can_view(t, authed->user)) targets.push_back(std::move(t));
+            }
         }
         if (targets.empty()) return error_response(404, "没有匹配的模板可导出。");
         std::vector<std::pair<std::string, std::string>> entries;
@@ -1829,13 +1850,19 @@ void TemplatesController::listVersions(
     const std::string &template_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    auto authed = require_user(req, err);
+    if (!authed) return callback(err);
     json problems = json::array();
     int64_t id = 0;
     if (!path_id(template_id, id, problems)) return callback(problems_response(problems));
     AppContext &ctx = app_context();
     auto t = load_tpl(*ctx.db, id);
     if (!t) return callback(error_response(404, "模板不存在。"));
+    try {
+        ensure_can_view(*t, authed->user);
+    } catch (const std::runtime_error &e) {
+        return callback(error_response(403, e.what()));
+    }
     auto rows = ctx.db->query(
         "SELECT version, changelog, created_at, created_by, content FROM "
         "template_versions WHERE template_id = ? ORDER BY version",
@@ -1865,7 +1892,8 @@ void TemplatesController::diffVersions(
     const std::string &template_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    auto authed = require_user(req, err);
+    if (!authed) return callback(err);
     json problems = json::array();
     int64_t from = 0, to = 0;
     bool ok = val::query_int(req, "from", std::nullopt, std::nullopt, std::nullopt, from,
@@ -1879,6 +1907,11 @@ void TemplatesController::diffVersions(
     AppContext &ctx = app_context();
     auto t = load_tpl(*ctx.db, id);
     if (!t) return callback(error_response(404, "模板不存在。"));
+    try {
+        ensure_can_view(*t, authed->user);
+    } catch (const std::runtime_error &e) {
+        return callback(error_response(403, e.what()));
+    }
     json a, b;
     std::string verr;
     if (!version_content(*ctx.db, *t, from, a, verr))
@@ -1930,7 +1963,6 @@ void TemplatesController::restoreVersion(
                       std::to_string(nv));
         db.commit();
         auto nt = load_tpl(db, t->id);
-        // restore returns TemplateOut (summary), like Python.
         return json_response(200, nt ? tpl_json(*nt) : json::object());
     });
 }
@@ -1961,6 +1993,11 @@ void TemplatesController::applyTemplate(
         db::Db &db = *ctx.db;
         auto t = load_tpl(db, id);
         if (!t) return error_response(404, "模板不存在。");
+        try {
+            ensure_can_view(*t, authed->user);
+        } catch (const std::runtime_error &e) {
+            return error_response(403, e.what());
+        }
         json content;
         std::string cerr;
         if (!version_content(db, *t, t->current_version, content, cerr))
@@ -2027,13 +2064,19 @@ void TemplatesController::usageLogs(
     const std::string &template_id) {
     if (auto limited = rate_limit_check(req)) return callback(limited);
     drogon::HttpResponsePtr err;
-    if (!require_user(req, err)) return callback(err);
+    auto authed = require_user(req, err);
+    if (!authed) return callback(err);
     json problems = json::array();
     int64_t id = 0;
     if (!path_id(template_id, id, problems)) return callback(problems_response(problems));
     AppContext &ctx = app_context();
     auto t = load_tpl(*ctx.db, id);
     if (!t) return callback(error_response(404, "模板不存在。"));
+    try {
+        ensure_can_view(*t, authed->user);
+    } catch (const std::runtime_error &e) {
+        return callback(error_response(403, e.what()));
+    }
     int64_t skip = 0, limit = 50;
     if (!query_page(req, 50, skip, limit, problems))
         return callback(problems_response(problems));

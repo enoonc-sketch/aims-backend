@@ -1,10 +1,4 @@
 // AIMS Qt frontend — the 14 pages.
-// Each page mirrors one web page under frontend_src/html/pages/*.html,
-// calling the same /api/v1/* endpoints the web JS calls (see the per-file
-// endpoint map in the stage 5 report §3). Pages load on entry (showPage
-// parity) and refresh on demand; the alarm list additionally polls every
-// 5 s (the web page only refreshes manually — the 5 s poll is new, added
-// to meet the stage 5 acceptance criterion "alarm visible within 5 s").
 #pragma once
 #include <QChartView>
 #include <QComboBox>
@@ -21,17 +15,15 @@
 
 #include "api_client.h"
 #include "trend_chart.h"
+#include "ui_theme.h"
 
 namespace aims {
 
-// ---- shared helpers -------------------------------------------------------
 QString jstr(const QJsonObject &o, const char *key, const QString &fallback = {});
-QString jnum(const QJsonObject &o, const char *key);  // numbers without trailing .0
+QString jnum(const QJsonObject &o, const char *key);
 bool jbool(const QJsonObject &o, const char *key);
-QJsonArray jarr(const ApiResult &r);  // top-level array, or "items"/"data" member
+QJsonArray jarr(const ApiResult &r);
 
-// Small modal form: fields are {key,label,kind,options,default}.
-// kind: "line" | "int" | "double" | "combo" | "bool" | "password" | "text".
 struct FormField {
     QString key, label, kind = "line", value;
     QStringList options;
@@ -39,12 +31,11 @@ struct FormField {
 bool runForm(QWidget *parent, const QString &title,
              const QList<FormField> &fields, QJsonObject &out);
 
-// Base class: holds the ApiClient, a vertical layout, table helpers.
 class PageBase : public QWidget {
     Q_OBJECT
 public:
     explicit PageBase(ApiClient *api, QWidget *parent = nullptr);
-    virtual void onEnter() {}   // called when the page becomes visible
+    virtual void onEnter() {}
     virtual void onLeave() {}
     QString pageTitle() const { return title_; }
 
@@ -60,7 +51,7 @@ protected:
     QString pickOpenFile(const QString &filter);
     bool saveDownload(const ApiResult &r, const QString &suggestedName);
     QPushButton *btn(const QString &text, const char *slot = nullptr);
-    void loadDevicesInto(QComboBox *box);  // value = device id, text = name
+    void loadDevicesInto(QComboBox *box);
 };
 
 class DashboardPage : public PageBase {
@@ -69,11 +60,14 @@ public:
     explicit DashboardPage(ApiClient *api, QWidget *parent = nullptr);
     void onEnter() override;
     void onLeave() override;
+signals:
+    void navigateToAlarms();
 private slots:
     void refresh();
     void exportCsv();
+    void quickCalibrate();
 private:
-    QLabel *kpiTotal_, *kpiOnline_, *kpiFault_, *kpiAlarms_, *kpiWo_;
+    ui::KpiCard *kpiTotal_, *kpiOnline_, *kpiFault_, *kpiAlarms_, *kpiWo_;
     QTableWidget *table_;
     QChartView *pieView_ = nullptr;
     QTimer *timer_ = nullptr;
@@ -120,7 +114,6 @@ public:
     explicit AlarmPage(ApiClient *api, QWidget *parent = nullptr);
     void onEnter() override;
     void onLeave() override;
-    // Test hook: last poll latency (ms) from request start to table filled.
     qint64 lastPollMs() const { return lastPollMs_; }
     int pollIntervalMs() const { return 3000; }
 private slots:
@@ -174,7 +167,7 @@ private:
     QTableWidget *statsTable_, *previewTable_;
     QVector<QPointF> points_;
     QStringList columns_;
-    QVector<QVector<double>> series_;  // per selected numeric column
+    QVector<QVector<double>> series_;
     QLabel *statusLabel_;
 };
 

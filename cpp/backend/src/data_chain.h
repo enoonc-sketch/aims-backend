@@ -71,6 +71,7 @@ struct Reading {
 
 struct ChainOutcome {
     std::map<std::string, int> quality;              // six keys, zero-filled
+    dq::BatchQualityStats batch_stats;               // batch pre-validation stats (P0)
     std::map<int64_t, int> suppressed_breaches;      // window id -> count
     std::vector<diag::AlarmInfo> alarms;             // process threshold alarms
     std::vector<diag::AlarmInfo> dq_alarms;          // data-quality alarms

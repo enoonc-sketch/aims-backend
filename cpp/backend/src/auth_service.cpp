@@ -1,16 +1,20 @@
 // Auth service — see auth_service.h.
 #include "auth_service.h"
 
+#include <openssl/rand.h>
+
 #include <algorithm>
 #include <cctype>
 #include <mutex>
 #include <set>
+#include <stdexcept>
 
 #include "audit.h"
 #include "crypto_bcrypt.h"
 #include "crypto_jwt.h"
 #include "logger.h"
 #include "password_policy.h"
+#include "seeds.h"
 
 namespace aims::auth {
 namespace {
@@ -23,7 +27,6 @@ std::string trim_ws(const std::string &s) {
 }
 
 std::string username_key(const std::string &username) {
-    // Python: username.strip().lower()[:100] — strip only the ends.
     std::string k = trim_ws(username);
     for (char &c : k) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (k.size() > 100) k.resize(100);
@@ -32,26 +35,15 @@ std::string username_key(const std::string &username) {
 
 std::string uuid_hex() {
     static const char kHex[] = "0123456789abcdef";
-    uint8_t raw[16];
-    // Reuse bcrypt's RNG via gensalt-independent path: /dev/urandom.
-    std::string out;
-    FILE *f = fopen("/dev/urandom", "rb");
-    if (f) {
-        if (fread(raw, 1, sizeof(raw), f) == sizeof(raw)) {
-            for (uint8_t b : raw) {
-                out += kHex[b >> 4];
-                out += kHex[b & 0x0f];
-            }
-        }
-        fclose(f);
+    unsigned char raw[16];
+    if (RAND_bytes(raw, sizeof(raw)) != 1) {
+        throw std::runtime_error("CSPRNG (RAND_bytes) failed to generate token family id");
     }
-    if (out.size() != 32) {
-        // Fallback: deterministic-ish from time+pid (only if urandom unreadable).
-        uint64_t v = static_cast<uint64_t>(util::to_epoch_seconds(util::now_utc())) * 2654435761u;
-        for (int i = 0; i < 32; ++i) {
-            v = v * 6364136223846793005ULL + 1442695040888963407ULL;
-            out += kHex[(v >> 60) & 0x0f];
-        }
+    std::string out;
+    out.reserve(32);
+    for (unsigned char b : raw) {
+        out += kHex[b >> 4];
+        out += kHex[b & 0x0f];
     }
     return out;
 }
@@ -81,7 +73,6 @@ const char *kUserCols =
     "id, username, hashed_password, full_name, email, is_active, is_superuser, "
     "must_change_password, last_login_at, created_at";
 
-// Seconds until the next attempt is allowed, or nullopt when not locked.
 std::optional<int> lock_status(db::Db &db, const Settings &settings, const std::string &key,
                                const std::string &ip, util::TimePoint now) {
     util::TimePoint window_start = util::add_minutes(now, -settings.login_lockout_minutes);
@@ -101,7 +92,6 @@ std::optional<int> lock_status(db::Db &db, const Settings &settings, const std::
             }
         }
     };
-    // (ip, username) pair.
     if (ip.empty()) {
         check("SELECT created_at FROM login_failures WHERE username=? AND ip_address IS NULL "
               "AND created_at >= ? ORDER BY created_at ASC",
@@ -110,7 +100,6 @@ std::optional<int> lock_status(db::Db &db, const Settings &settings, const std::
         check("SELECT created_at FROM login_failures WHERE username=? AND ip_address=? "
               "AND created_at >= ? ORDER BY created_at ASC",
               {key, ip, since}, settings.login_max_failures);
-        // Per-IP ceiling.
         check("SELECT created_at FROM login_failures WHERE ip_address=? "
               "AND created_at >= ? ORDER BY created_at ASC",
               {ip, since}, settings.login_max_failures_per_ip);
@@ -144,10 +133,10 @@ Outcome unauthorized(const std::string &detail) {
     return o;
 }
 
-// Issue a fresh token pair and store the refresh token (mirrors _issue_tokens).
 Outcome issue_tokens(db::Db &db, const Settings &settings, const UserRow &user,
                      const std::string &family_id, const std::string &ip,
-                     const std::string &user_agent, util::TimePoint now) {
+                     const std::string &user_agent, util::TimePoint now,
+                     bool force_pwd_default = false) {
     std::string refresh_plain = crypto::generate_refresh_token();
     db.exec_params(
         "INSERT INTO refresh_tokens (user_id, token_hash, family_id, expires_at, ip_address, "
@@ -157,9 +146,10 @@ Outcome issue_tokens(db::Db &db, const Settings &settings, const UserRow &user,
          util::format_db(util::add_days(now, settings.refresh_token_expire_days)),
          ip.empty() ? std::optional<std::string>(std::nullopt) : std::optional<std::string>(ip),
          user_agent.substr(0, 255), util::format_db(now)});
-    bool pwd_default = uses_default_password(user.username, user.hashed_password, settings);
+    bool pwd_default = force_pwd_default ||
+                       uses_default_password(user.username, user.hashed_password, settings);
     bool must_change = user_must_change_password(user.username, user.must_change_password,
-                                                  user.hashed_password, settings) ||
+                                                 user.hashed_password, settings) ||
                        pwd_default;
     std::string access = crypto::create_access_token(
         settings.secret_key, user.id, settings.access_token_expire_minutes, settings.jwt_issuer,
@@ -181,8 +171,6 @@ bool revoked_within_grace(const std::optional<std::string> &revoked_at, util::Ti
     auto t = util::parse_datetime(*revoked_at);
     if (!t) return false;
     int64_t age = std::llabs(util::to_epoch_seconds(now) - util::to_epoch_seconds(*t));
-    // Python uses sub-second precision; our stored strings keep microseconds,
-    // so second-granularity abs() is a safe approximation of the same window.
     return age <= grace_seconds;
 }
 
@@ -274,7 +262,18 @@ Outcome login(db::Db &db, const Settings &settings, const std::string &username,
     }
     db.exec_params("UPDATE users SET last_login_at=? WHERE id=?",
                    {util::format_db(now), std::to_string(user->id)});
-    Outcome tokens = issue_tokens(db, settings, *user, uuid_hex(), ip, user_agent, now);
+
+    std::string admin_name = settings.dev_admin_username.empty() ? "admin" : settings.dev_admin_username;
+    bool exempt_test_admin = settings.test_admin_active() && user->username == admin_name;
+    bool hit_legacy_default = !exempt_test_admin && is_default_admin_password(password);
+    if (hit_legacy_default && !user->must_change_password) {
+        user->must_change_password = true;
+        db.exec_params("UPDATE users SET must_change_password=1 WHERE id=?",
+                       {std::to_string(user->id)});
+    }
+
+    Outcome tokens = issue_tokens(db, settings, *user, uuid_hex(), ip, user_agent, now,
+                                  hit_legacy_default);
     audit::record(db, user->id, "AUTH_LOGIN_SUCCESS", "auth", "",
                   audit::detail({{"username", user->username}}), ip);
     return tokens;
@@ -319,7 +318,6 @@ Outcome refresh(db::Db &db, const Settings &settings, const std::string &refresh
         "UPDATE refresh_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL",
         {util::format_db(now), std::to_string(token_id)});
     if (db.changes() == 0) {
-        // Lost the race: re-read the row and apply the grace window.
         auto fresh = db.query_one(
             "SELECT revoked_at FROM refresh_tokens WHERE id=?", {std::to_string(token_id)});
         std::optional<std::string> fresh_revoked;
@@ -406,6 +404,8 @@ Outcome change_password(db::Db &db, const Settings &settings, const UserRow &use
     db.exec_params("UPDATE users SET hashed_password=?, must_change_password=0 WHERE id=?",
                    {hash, std::to_string(user.id)});
     revoke_all_for_user(db, user.id, now);
+    // P0: wipe and remove first-login.txt once password is changed.
+    seeds::remove_first_login_credentials(settings);
     UserRow updated = user;
     updated.hashed_password = hash;
     updated.must_change_password = false;
@@ -535,7 +535,7 @@ nlohmann::json user_out(db::Db &db, const Settings &settings, const UserRow &use
         j["created_at"] = t ? util::format_iso(*t) : nullptr;
     }
     bool must_change = user_must_change_password(user.username, user.must_change_password,
-                                                  user.hashed_password, settings) ||
+                                                 user.hashed_password, settings) ||
                        pwd_default_from_token;
     j["must_change_password"] = must_change;
     j["roles"] = role_codes_for(db, user.id);
@@ -552,12 +552,10 @@ bool password_change_required(const Settings &settings, const UserRow &user,
                                           user.hashed_password, settings) ||
                 pwd_default_from_token;
     if (!must) return false;
-    // _PWCHANGE_ALLOWED (after stripping the /api/v1 prefix). Non-API paths
-    // are always allowed (Python _is_pwchange_allowed returns True there).
     if (path.rfind("/api/", 0) != 0) return false;
     static const char *kAllowed[] = {"/auth/me", "/auth/change-password", "/auth/logout",
                                      "/auth/refresh", "/auth/login", "/auth/ui-state"};
-    std::string tail = path.substr(5);  // after "/api/"
+    std::string tail = path.substr(5);
     size_t slash = tail.find('/');
     tail = (slash == std::string::npos) ? "/" : "/" + tail.substr(slash + 1);
     while (!tail.empty() && tail.back() == '/' && tail.size() > 1) tail.pop_back();
