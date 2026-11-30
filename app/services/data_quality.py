@@ -343,3 +343,114 @@ def validate_measurement(*, value: Any, quality: str, low: float | None = None, 
         if delay > 300:
             issues.append({"rule_code":"STALE_SOURCE","severity":"warning","details":{"delay_seconds":delay}})
     return issues
+
+
+# ---------------------------------------------------------------------------
+# 单一批次质量校验入口（导入管线收口）
+# ---------------------------------------------------------------------------
+@dataclass
+class BatchQualityResult:
+    """单一批量质量校验入口的返回结构。"""
+    accepted: list[Any] = field(default_factory=list)
+    received: int = 0
+    abnormal: int = 0
+    blocked: int = 0
+    duplicates: int = 0
+    report: QualityReport = field(default_factory=QualityReport)
+    blocked_reasons: Counter = field(default_factory=Counter)
+
+    def stats(self) -> dict[str, Any]:
+        return {
+            "received": self.received,
+            "accepted": len(self.accepted),
+            "abnormal": self.abnormal,
+            "blocked": self.blocked,
+            "duplicates": self.duplicates,
+            "quality": self.report.summary(),
+            "blocked_reasons": dict(self.blocked_reasons),
+        }
+
+
+def validate_batch_readings(
+    db: Session,
+    device: Device,
+    rows: list[Any],
+    *,
+    realtime: bool,
+    deduplicate: bool = True,
+) -> BatchQualityResult:
+    """单一批量质量校验入口：缺失值/非法数值、时间戳合法性、重复幂等拦截 + 量程/统计定级。
+
+    必须在写库（及 data_chain.process_readings）之前调用。
+    - 拦截（blocked）：缺组分名、缺时间戳、时间戳超前未来容忍度、数值为 None/NaN/Inf、重复数据；
+    - 异常（abnormal）：通过拦截但定级非 good（uncertain/bad/calibrating/maintenance/comm_lost）。
+    """
+    res = BatchQualityResult(received=len(rows))
+    if not rows:
+        return res
+
+    now = datetime.now(timezone.utc)
+    seen_keys: set[tuple[int, str, datetime]] = set()
+    candidates: list[Any] = []
+
+    for r in rows:
+        comp = (getattr(r, "component_name", None) or "").strip()
+        if not comp:
+            res.blocked += 1
+            res.blocked_reasons["missing_component"] += 1
+            continue
+
+        val = getattr(r, "value", None)
+        if val is None or not isinstance(val, (int, float)) or not math.isfinite(val):
+            res.blocked += 1
+            res.blocked_reasons["not_finite"] += 1
+            continue
+
+        ts = _aware(getattr(r, "time", None))
+        if ts is None:
+            res.blocked += 1
+            res.blocked_reasons["missing_timestamp"] += 1
+            continue
+        if ts > now + FUTURE_TOLERANCE:
+            res.blocked += 1
+            res.blocked_reasons["future_timestamp"] += 1
+            continue
+
+        key = (device.id, comp, ts)
+        if deduplicate and key in seen_keys:
+            res.blocked += 1
+            res.duplicates += 1
+            res.blocked_reasons["duplicate_in_batch"] += 1
+            continue
+        seen_keys.add(key)
+        candidates.append(r)
+
+    if deduplicate and candidates:
+        times = [_aware(r.time) for r in candidates]
+        comps = {r.component_name for r in candidates}
+        existing = set(
+            db.execute(
+                select(Measurement.device_id, Measurement.component_name, Measurement.time).where(
+                    Measurement.device_id == device.id,
+                    Measurement.component_name.in_(comps),
+                    Measurement.time >= min(times),
+                    Measurement.time <= max(times),
+                )
+            ).all()
+        )
+        existing_norm = {(d_id, c_name, _aware(t)) for d_id, c_name, t in existing}
+        deduped: list[Any] = []
+        for r in candidates:
+            if (device.id, r.component_name, _aware(r.time)) in existing_norm:
+                res.blocked += 1
+                res.duplicates += 1
+                res.blocked_reasons["duplicate_in_db"] += 1
+                continue
+            deduped.append(r)
+        candidates = deduped
+
+    res.accepted = candidates
+    if candidates:
+        res.report = assess_rows(db, device, candidates, realtime=realtime)
+        res.abnormal = sum(cnt for q, cnt in res.report.counts.items() if q != GOOD)
+    return res

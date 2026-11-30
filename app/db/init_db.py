@@ -159,23 +159,46 @@ _SQLITE_CHAIN_COLUMNS: dict[str, dict[str, str]] = {
 }
 
 
-_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,62}")
-_DDL_RE = re.compile(r"[A-Za-z0-9_ (),']{1,120}")
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+_DDL_RE = re.compile(r"^[A-Za-z0-9_ (),']{1,120}$")
+
+
+def _safe_ident(name: str) -> str:
+    if not _IDENT_RE.fullmatch(name):
+        raise ValueError(f"Illegal SQL identifier: {name!r}")
+    return name
+
+
+def _safe_ddl(ddl: str) -> str:
+    if not _DDL_RE.fullmatch(ddl):
+        raise ValueError(f"Illegal SQL column DDL: {ddl!r}")
+    return ddl
 
 
 def _ensure_sqlite_chain_columns(engine) -> None:
     for table, cols in _SQLITE_CHAIN_COLUMNS.items():
         try:
+            safe_table = _safe_ident(table)
             with engine.begin() as conn:
-                # 表名/列名/DDL 都来自本模块常量；断言防止以后被改成拼接外部输入
-                assert _IDENT_RE.fullmatch(table), table
-                have = {r[1] for r in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
+                have = {r[1] for r in conn.execute(text(f"PRAGMA table_info({safe_table})")).fetchall()}
                 if not have:
                     continue
                 for name, ddl in cols.items():
                     if name not in have:
-                        assert _IDENT_RE.fullmatch(name) and _DDL_RE.fullmatch(ddl), (name, ddl)
-                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+                        safe_col = _safe_ident(name)
+                        safe_ddl = _safe_ddl(ddl)
+                        conn.execute(text(f"ALTER TABLE {safe_table} ADD COLUMN {safe_col} {safe_ddl}"))
+                        if table == "users" and name == "must_change_password":
+                            # 旧库升级：补列的同时把开发管理员先行置位，覆盖“持有旧刷新
+                            # 令牌、升级后一直没用口令登录过”的窗口（登录栓住见
+                            # security.uses_default_password）。该账号本来就必须
+                            # 改密（默认口令或随机一次性口令），置位后首次登录即被要求改密；
+                            # 极少数用 BOOTSTRAP 自定义口令的老库开发管理员会被要求多改一次密码。
+                            dev_admin = (settings.DEV_ADMIN_USERNAME or "").strip() or "admin"
+                            conn.execute(
+                                text("UPDATE users SET must_change_password = 1 WHERE username = :u"),
+                                {"u": dev_admin},
+                            )
         except Exception:
             logger.warning("Could not add chain columns to %s.", table, exc_info=True)
 
@@ -601,37 +624,52 @@ def _ensure_indexes(engine) -> None:
         logger.warning("Could not create audit_logs indexes.", exc_info=True)
 
 
-_LEGACY_DEMO_CREDENTIALS = (
-    ("admin", "admin123"), ("admin", "admin"),   # 开发管理员（admin/admin123，旧版 admin/admin）只在 ALLOW_DEV_ADMIN 放行时才保留（见下）
-    ("system", "sys123"), ("operator", "op123"), ("maintainer", "maint123"),
-)
+_LEGACY_NON_ADMIN_DEMO_USERS = ("system", "operator", "maintainer")
 
 
 def _disable_legacy_demo_accounts(db: Session) -> int:
     """Databases created by older builds still contain the seeded demo accounts.
-    Any account that still authenticates with its well-known demo password is
-    deactivated, its sessions are revoked and the event is audited. The operator
-    must set a real password (`python -m app.cli reset-password`) and re-enable it."""
+    Any account that still requires its initial password change, or still
+    authenticates with a well-known common password, is deactivated, its
+    sessions are revoked and the event is audited. The operator must set a
+    real password (`python -m app.cli reset-password`) and re-enable it.
+
+    判定不写任何默认口令明文：开发管理员靠 user.must_change_password 列
+    （登录时栓住，旧库升级补列时先行置位）；其余遗留演示账号靠存储哈希与
+    弱口令表比对（见 app.core.security.is_common_password_hash，五个旧演示
+    口令都在该表里）。明确放行的开发管理员（非生产环境）不受影响。
+    """
     from datetime import datetime, timezone
 
-    from app.core.security import verify_password
+    from app.core.security import is_common_password_hash
     from app.models.system import User
     from app.services.audit import record_audit
     from app.services.auth_sessions import revoke_all_for_user
 
     disabled = 0
-    for username, password in _LEGACY_DEMO_CREDENTIALS:
-        if (settings.dev_admin_allowed and username == (settings.DEV_ADMIN_USERNAME.strip() or "admin")
-                and password in (settings.DEV_ADMIN_PASSWORD, "admin", "admin123")):
-            continue  # the explicitly allowed development admin keeps working (old admin/admin included)
-        user = db.scalar(select(User).where(User.username == username))
-        if user is not None and verify_password(password, user.hashed_password):
+    dev_admin_name = settings.DEV_ADMIN_USERNAME.strip() or "admin"
+    candidates = db.scalars(
+        select(User).where(
+            User.is_active.is_(True),
+            User.username.in_((dev_admin_name, "admin", *_LEGACY_NON_ADMIN_DEMO_USERS)),
+        )
+    ).all()
+
+    for user in candidates:
+        if settings.dev_admin_allowed and user.username in (dev_admin_name, "admin"):
+            continue
+        if user.must_change_password or is_common_password_hash(user.hashed_password):
             user.is_active = False
             revoke_all_for_user(db, user.id, datetime.now(timezone.utc))
-            record_audit(db, user_id=None, action="SECURITY_DEFAULT_ACCOUNT_DISABLED", entity="users",
-                         entity_id=user.id, detail={"username": username})
-            logger.error("Account %r still used its default demo password: it has been DISABLED. "
-                         "Run `python -m app.cli reset-password --username %s` to recover it.", username, username)
+            record_audit(
+                db, user_id=None, action="SECURITY_DEFAULT_ACCOUNT_DISABLED",
+                entity="users", entity_id=user.id, detail={"username": user.username},
+            )
+            logger.error(
+                "Account %r still requires initial password change or uses a default password: "
+                "it has been DISABLED. Run `python -m app.cli reset-password --username %s` to recover it.",
+                user.username, user.username,
+            )
             disabled += 1
     if disabled:
         db.commit()

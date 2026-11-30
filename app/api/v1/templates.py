@@ -56,19 +56,23 @@ def _get_template(db: Session, template_id: int) -> TemplateRegistry:
 
 
 def _ensure_can_modify(tpl: TemplateRegistry, user: User) -> None:
-    """内容级修改（编辑/删除/版本回退）的统一权限闸门。
-
-    * 系统内置模板：只允许管理员做受控修改（改名/改分类在任何情况下都被拒绝）；
-    * 自定义 / 导入模板：只有创建者本人或管理员可以修改、删除——其他用户
-      只能查看、收藏、复制出自己独立副本或导出，保证模板之间相互隔离。
-    """
+    """内容级修改（编辑/删除/版本回退/设默认/收藏）的统一权限闸门。"""
     if user.is_superuser:
         return
     if tpl.source == "system":
         raise HTTPException(status_code=403, detail="系统内置模板只有管理员可以修改。")
-    if tpl.created_by is not None and tpl.created_by != user.id:
-        raise HTTPException(status_code=403,
-                            detail="只有模板创建者或管理员可以修改/删除该模板。如需使用，可先「复制」出自己的副本。")
+    if tpl.created_by != user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="只有模板创建者或管理员可以修改/删除该模板。如需使用，可先「复制」出自己的副本。",
+        )
+
+
+def _ensure_can_view(tpl: TemplateRegistry, user: User) -> None:
+    """读取/导出/复制私有模板时的可见性校验。"""
+    if user.is_superuser or tpl.source == "system" or tpl.is_public or tpl.created_by == user.id:
+        return
+    raise HTTPException(status_code=403, detail="无权访问其他用户的私有模板。")
 
 
 # ============================================================== 分类与列表 ===
@@ -140,6 +144,7 @@ def create_template(payload: TemplateCreate, db: Session = Depends(get_db),
 def get_template(template_id: int, db: Session = Depends(get_db),
                  user: User = Depends(get_current_user)):
     tpl = _get_template(db, template_id)
+    _ensure_can_view(tpl, user)
     versions = list(db.scalars(select(TemplateVersion.version)
                                .where(TemplateVersion.template_id == tpl.id)
                                .order_by(TemplateVersion.version)))
@@ -193,6 +198,7 @@ def delete_template(template_id: int, db: Session = Depends(get_db),
 def duplicate_template(template_id: int, db: Session = Depends(get_db),
                        user: User = Depends(get_current_user)):
     tpl = _get_template(db, template_id)
+    _ensure_can_view(tpl, user)
     copy = TemplateRegistry(
         template_uid=tc.new_uid(), name=f"{tpl.name}（副本）"[:150], category=tpl.category,
         source="custom", description=tpl.description, author=user.username,
@@ -214,6 +220,11 @@ def duplicate_template(template_id: int, db: Session = Depends(get_db),
 @router.post("/{template_id}/favorite", response_model=TemplateOut)
 def toggle_favorite(template_id: int, db: Session = Depends(get_db),
                     user: User = Depends(get_current_user)):
+    # 注意：这里刻意不加 _ensure_can_modify——收藏是使用者个人操作（见
+    # test_favorite_and_default_remain_user_level：任何登录用户都可以收藏，
+    # 不要求所有权）。is_favorite 目前是模板上的全局标记而非按用户存储，
+    # 所有权门禁会把“个人收藏”变成“只有创建者能收藏”，与产品定义冲突；
+    # 真正的修法是把收藏改成按用户的独立记录（需加表），属后续改造，不在本轮做。
     tpl = _get_template(db, template_id)
     tpl.is_favorite = not tpl.is_favorite
     db.commit()
@@ -315,6 +326,7 @@ def list_import_logs(db: Session = Depends(get_db), user: User = Depends(get_cur
 def export_template(template_id: int, db: Session = Depends(get_db),
                     user: User = Depends(get_current_user)):
     tpl = _get_template(db, template_id)
+    _ensure_can_view(tpl, user)
     filename, data = tc.export_template_package(db, tpl)
     db.add(TemplateUsageLog(template_id=tpl.id, version=tpl.current_version, action="export",
                             target_summary=filename, created_by=user.id))
@@ -336,12 +348,20 @@ def export_templates_batch(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """批量导出：body 可给 {"ids":[...]} / {"category":"..."} / {"all_custom":true}。"""
+    """批量导出：自动过滤无权访问的私有模板。"""
+    from sqlalchemy import or_
+
     body = body or {}
     ids = body.get("ids")
     category = body.get("category")
     all_custom = bool(body.get("all_custom"))
     stmt = select(TemplateRegistry)
+    if not user.is_superuser:
+        stmt = stmt.where(or_(
+            TemplateRegistry.source == "system",
+            TemplateRegistry.is_public.is_(True),
+            TemplateRegistry.created_by == user.id,
+        ))
     if ids:
         stmt = stmt.where(TemplateRegistry.id.in_([int(i) for i in ids]))
     elif category:
@@ -373,6 +393,7 @@ def export_templates_batch(
 def list_versions(template_id: int, db: Session = Depends(get_db),
                   user: User = Depends(get_current_user)):
     tpl = _get_template(db, template_id)
+    _ensure_can_view(tpl, user)
     rows = list(db.scalars(select(TemplateVersion).where(TemplateVersion.template_id == tpl.id)
                            .order_by(TemplateVersion.version)))
     return [{"version": r.version, "changelog": r.changelog, "created_at": r.created_at,
@@ -384,6 +405,7 @@ def list_versions(template_id: int, db: Session = Depends(get_db),
 def diff_versions(template_id: int, frm: int = Query(alias="from"), to: int = Query(),
                   db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     tpl = _get_template(db, template_id)
+    _ensure_can_view(tpl, user)
     try:
         a = tc.get_version_content(db, tpl, frm)
         b = tc.get_version_content(db, tpl, to)
@@ -417,6 +439,7 @@ def restore_version(template_id: int, version: int, db: Session = Depends(get_db
 def apply_template(template_id: int, payload: TemplateApply | None = None,
                    db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     tpl = _get_template(db, template_id)
+    _ensure_can_view(tpl, user)
     try:
         summary = tc.apply_template(db, tpl, payload.model_dump() if payload else {}, user=user)
     except tc.TemplateError as exc:
@@ -430,7 +453,8 @@ def apply_template(template_id: int, payload: TemplateApply | None = None,
 def template_usage(template_id: int, db: Session = Depends(get_db),
                    user: User = Depends(get_current_user),
                    limit: int = LimitQuery(50)):
-    _get_template(db, template_id)
+    tpl = _get_template(db, template_id)
+    _ensure_can_view(tpl, user)
     rows = list(db.scalars(select(TemplateUsageLog)
                            .where(TemplateUsageLog.template_id == template_id)
                            .order_by(TemplateUsageLog.id.desc()).limit(limit)))

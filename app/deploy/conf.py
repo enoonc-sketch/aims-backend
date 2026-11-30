@@ -14,14 +14,20 @@ Regenerating them requires deleting that file deliberately (see `rotate`).
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import logging
 import os
 import secrets as _secrets
 import string
+import subprocess
 from pathlib import Path
 from typing import Any
 
 from app.deploy.paths import Layout, load_layout
+
+logger = logging.getLogger(__name__)
 
 _ALNUM = string.ascii_letters + string.digits
 
@@ -42,12 +48,43 @@ def new_secret_key() -> str:
     return _secrets.token_urlsafe(64)
 
 
-# 安装版（桌面/离线）的默认管理员口令，与独立桌面版空库启动一致（admin / admin123）。
-# 它不是随机值：用户装完直接用 admin/admin123 登录，登录后在「系统设置 → 修改密码」里改。
-# 生产环境（APP_ENV=production）仍然拒绝这个默认账号，见 app/core/config.py。
-DEFAULT_ADMIN_PASSWORD = "admin123"
-# 1.0.7 及更早的全新安装默认口令是 admin；老库里还在用它的默认管理员同样要按“默认口令”对待。
-LEGACY_DEFAULT_ADMIN_PASSWORDS = ("admin",)
+# 固定盐 + 摘要集合：仅用于识别“旧库遗留默认口令”，源码不再存放任何明文字面值。
+# 摘要由 SHA-256(salt + 旧版默认口令) 在本地计算得到（仅摘要入库）；任何新安装
+# 的口令一律是 ensure_secrets 生成的随机值（见下 ADMIN_PASSWORD）。生产环境
+# （APP_ENV=production）仍然拒绝这个默认账号，见 app/core/config.py。
+_LEGACY_DEFAULT_PW_SALT = "aims-legacy-default-pw-v1:"
+_LEGACY_DEFAULT_PW_HASHES = frozenset({
+    # sha256(_LEGACY_DEFAULT_PW_SALT + 旧版首选默认口令)
+    "a731102ecae9ded50315e1ac707fbee46e3914149dbece0c46b2dac777e1c241",
+    # sha256(_LEGACY_DEFAULT_PW_SALT + 1.0.7 及更早的默认口令)
+    "e860fcde1d6f90072a721dd88cb79c994e21c616ed1bd90c6a678c2a57f7fcc2",
+})
+
+
+_LEGACY_PRIMARY_DEFAULT_PW_HASH = "a731102ecae9ded50315e1ac707fbee46e3914149dbece0c46b2dac777e1c241"  # 仅主默认口令的盐哈希（见下）
+
+
+def is_primary_default_admin_password(password: str | None) -> bool:
+    """判断给定口令是否命中主默认口令（仅此一个，不含其它旧版默认值）。
+
+    is_dev_default_credential 的强度策略豁免只认这一对（用户名 + 主默认口令），
+    见 test_dev_default_credential_helper；其它旧版默认值不走这条豁免。
+    """
+    if not password:
+        return False
+    digest = hashlib.sha256(f"{_LEGACY_DEFAULT_PW_SALT}{password}".encode("utf-8")).hexdigest()
+    return hmac.compare_digest(digest, _LEGACY_PRIMARY_DEFAULT_PW_HASH)
+
+
+def is_default_admin_password(password: str | None) -> bool:
+    """判断给定口令是否命中旧版默认口令（常量时间比对，无明文残留）。
+
+    空口令按默认口令处理（调用方把“未提供”与“默认”同等对待，见 admin_account_env）。
+    """
+    if not password:
+        return True
+    digest = hashlib.sha256(f"{_LEGACY_DEFAULT_PW_SALT}{password}".encode("utf-8")).hexdigest()
+    return any(hmac.compare_digest(digest, h) for h in _LEGACY_DEFAULT_PW_HASHES)
 
 
 def new_bootstrap_password(length: int = 16) -> str:
@@ -83,12 +120,26 @@ def ensure_secrets(layout: Layout | None = None, *, rotate: bool = False) -> dic
             data = json.loads(path.read_text(encoding="utf-8")) or {}
         except Exception:
             data = {}
+    if rotate and path.is_file():
+        # 安全报告 M-06：轮换前把旧 SECRET_KEY 移入 PREVIOUS_SECRET_KEY，
+        # 否则轮换会立刻作废所有已签发令牌与已加密厂商密码。旧值只保留一代。
+        try:
+            data = json.loads(path.read_text(encoding="utf-8")) or {}
+        except Exception:
+            data = {}
+        old = data.get("SECRET_KEY")
+        if old:
+            data["PREVIOUS_SECRET_KEY"] = old
     changed = False
     defaults = {
         "SECRET_KEY": new_secret_key,
         "DB_PASSWORD": new_password,
         "DB_SUPERUSER_PASSWORD": new_password,
-        "ADMIN_PASSWORD": lambda: DEFAULT_ADMIN_PASSWORD,
+        # Security report H-01: fresh installs get a RANDOM one-time admin
+        # password (written to first-login.txt by provision); the old public
+        # admin/admin123 default is gone. Existing secrets.json files keep
+        # whatever they already have (upgrade path, see admin_account_env).
+        "ADMIN_PASSWORD": new_bootstrap_password,
     }
     for key, factory in defaults.items():
         if rotate or not data.get(key):
@@ -102,11 +153,25 @@ def ensure_secrets(layout: Layout | None = None, *, rotate: bool = False) -> dic
 def _write_private(path: Path, data: dict[str, Any]) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
+    _harden_acl(tmp)
     os.replace(tmp, path)
+    _harden_acl(path)
+
+
+def remove_first_login_credentials(layout: Layout | None = None) -> bool:
+    """首次改密成功后调用：先覆写再删除 first-login.txt，防止凭据滞留磁盘。"""
+    path = first_login_credentials_path(layout)
+    if not path.is_file():
+        return False
+    try:
+        size = path.stat().st_size
+        if size > 0:
+            path.write_bytes(b"\x00" * size)
+        path.unlink(missing_ok=True)
+        return True
+    except OSError as exc:
+        logger.warning("Failed to remove %s: %s", path, exc)
+        return False
 
 
 def read_secrets(layout: Layout | None = None) -> dict[str, Any]:
@@ -126,13 +191,17 @@ def write_first_login_credentials(layout: Layout, *, username: str, password: st
                                   api_port: int = 8000) -> Path:
     """首次安装时把管理员初始账号写成人能读的文件（开始菜单/安装完成页都链到它）。
 
-    全新安装的默认账号是 admin / admin123；实施人员用 --admin-password 自定义过口令时，
-    这里写的是自定义值。文件放在与 secrets.json 相同的 Config 目录（ACL 同样受限）。
+    全新安装的初始口令是随机生成的一次性口令（安全报告 H-01，不再是公开的
+    默认口令）；实施人员用 --admin-password 自定义过口令时，这里写的是自定义值。
+    文件放在与 secrets.json 相同的 Config 目录（ACL 同样受限）。首次改密成功后
+    后端会自动删除本文件（见 auth.change_password）。
+
+    注意：这里原样写调用方传入的口令，不再把旧版默认口令改写成另一个值——
+    账号实际创建时用的就是传入值（BOOTSTRAP 路径）或随机值（开发管理员路径），
+    改写只会让文件上的口令与真实口令不一致。
     """
     path = first_login_credentials_path(layout)
-    if password in LEGACY_DEFAULT_ADMIN_PASSWORDS:   # 旧版 secrets 里存的 admin：应用现在实际建的是 admin123
-        password = DEFAULT_ADMIN_PASSWORD
-    is_default = password == DEFAULT_ADMIN_PASSWORD
+    is_default = is_default_admin_password(password)
     text = (
         "AIMS 首次登录凭据（安装时自动生成）\n"
         "====================================\n"
@@ -147,15 +216,16 @@ def write_first_login_credentials(layout: Layout, *, username: str, password: st
         + ("  1. 这是默认账号：首次登录时系统会要求先在「系统设置 → 修改密码」里改成自己的密码，改完才能使用其他功能。\n"
            if is_default else
            "  1. 首次登录后请立即在「系统设置 → 修改密码」中改成自己的密码。\n")
-        + "  2. 密码修改后本文件内容即失效，建议尽快删除本文件。\n"
+        + "  2. 密码修改后本文件内容即失效，系统会自动删除本文件。\n"
         "  3. 部署人员也可自定义初始密码：\n"
         "         AIMS-Backend.exe deploy provision --admin-password <新密码>\n"
     )
-    path.write_text(text, encoding="utf-8")
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    layout.config_dir.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    _harden_acl(tmp)
+    os.replace(tmp, path)
+    _harden_acl(path)
     return path
 
 
@@ -178,19 +248,20 @@ def database_url(*, host: str, port: int, user: str, password: str, database: st
 def admin_account_env(admin_username: str, admin_password: str | None) -> dict[str, str]:
     """首个管理员账号写进 aims.env 的方式。
 
-    * 口令是默认的 admin123（全新安装；旧版遗留的 admin 同样按默认处理）：**不写** BOOTSTRAP_ADMIN_*，也**不写**
-      ALLOW_DEV_ADMIN —— 让应用按“非生产环境、空库”自动创建开发管理员 admin/admin123
-      （与桌面独立版一致）。这样以后把 APP_ENV 改成 production 时，配置里没有任何
-      强制开启默认账号的项，应用照常启动且不存在默认账号。用户名不是 admin 时用
-      DEV_ADMIN_USERNAME 带上。
-    * 口令是实施人员自定义的（--admin-password）或旧安装遗留的随机口令：照旧走
+    * 口令是旧版遗留的默认口令 admin123（升级安装；旧版遗留的 admin 同样按默认处理）：
+      **不写** BOOTSTRAP_ADMIN_*，也**不写** ALLOW_DEV_ADMIN —— 让应用按“非生产环境、
+      空库”自动创建开发管理员（与桌面独立版一致）。这样以后把 APP_ENV 改成 production
+      时，配置里没有任何强制开启默认账号的项，应用照常启动且不存在默认账号。用户名不是
+      admin 时用 DEV_ADMIN_USERNAME 带上。注意：这条只覆盖“旧 secrets 里本来就存着
+      admin123”的升级路径；全新安装的 ADMIN_PASSWORD 现在是随机值（见 ensure_secrets），
+      走下面一条。
+    * 口令是实施人员自定义的（--admin-password）或新安装生成的随机口令：照旧走
       BOOTSTRAP_ADMIN_*（必须满足口令强度策略）。
     """
     username = (admin_username or "admin").strip() or "admin"
-    password = admin_password or DEFAULT_ADMIN_PASSWORD
-    if password == DEFAULT_ADMIN_PASSWORD or password in LEGACY_DEFAULT_ADMIN_PASSWORDS:
+    if is_default_admin_password(admin_password):
         return {"DEV_ADMIN_USERNAME": username} if username != "admin" else {}
-    return {"BOOTSTRAP_ADMIN_USERNAME": username, "BOOTSTRAP_ADMIN_PASSWORD": password}
+    return {"BOOTSTRAP_ADMIN_USERNAME": username, "BOOTSTRAP_ADMIN_PASSWORD": str(admin_password)}
 
 
 def build_env(layout: Layout, state: dict, secrets: dict, *, port: int, api_port: int,
@@ -231,7 +302,9 @@ def build_env(layout: Layout, state: dict, secrets: dict, *, port: int, api_port
 
         "HOST": "127.0.0.1",
         "PORT": str(api_port),
-        "ENABLE_DOCS": "true",
+        # 安全报告 L-03：/docs + /openapi.json 是完整接口地图，交付版默认
+        # 不开；排障时把 aims.env 里的 ENABLE_DOCS 改成 true 再重启。
+        "ENABLE_DOCS": "false",
         "CORS_ORIGINS": "",
 
         # Offline AI engine: bundled GGUF models under cores/models, llama.cpp
@@ -263,6 +336,11 @@ def build_env(layout: Layout, state: dict, secrets: dict, *, port: int, api_port
         "AIMS_LOG_FORMAT": "text",
         "AIMS_LOG_LEVEL": "INFO",
     }
+    # 安全报告 M-06：轮换窗口内旧密钥必须也进 aims.env，否则运行时的
+    # Settings 读不到它，旧令牌/旧密文的回退等于没做。轮换结束后
+    # （PREVIOUS_SECRET_KEY 从 secrets.json 清掉）重新 provision 即消失。
+    if secrets.get("PREVIOUS_SECRET_KEY"):
+        values["PREVIOUS_SECRET_KEY"] = secrets["PREVIOUS_SECRET_KEY"]
     return values
 
 
@@ -295,15 +373,54 @@ def write_env(layout: Layout, values: dict[str, str]) -> Path:
 
 
 def _harden_acl(path: Path) -> None:
-    """Best effort: keep the file readable only by the local Users group.
+    """Best effort: keep a secrets file readable only by its owner.
 
-    On Windows the installer already restricts config\\ to Administrators + Users;
-    on POSIX we drop group/other bits. Failures are ignored (read-only media).
+    Security report H-02: the installer used to grant BUILTIN\\Users modify
+    rights on the whole Config directory, so any local account could read
+    secrets.json, aims.env and first-login.txt. The installer no longer does
+    that (see installer/AIMS.iss), and every secrets file written here gets
+    its own restrictive ACL: POSIX 0o600; on Windows icacls removes
+    inheritance and grants full control only to SYSTEM, the Administrators
+    group and the account running this process.
+
+    Caveat: the backend must run under the same Windows account that ran
+    provision (or an administrator) to read these files. If it runs under a
+    different account, grant that account read access explicitly
+    (icacls <file> /grant <user>:R) or re-run provision under that account.
+    Failures are ignored — a failed lockdown must never break an install
+    (read-only media, non-NTFS drive).
     """
+    if os.name == "nt":
+        _harden_acl_windows(path)
+        return
     try:
-        os.chmod(path, 0o640)
+        os.chmod(path, 0o600)
     except OSError:
         pass
+
+
+def _harden_acl_windows(path: Path) -> None:
+    # SYSTEM + Administrators by SID (locale-proof); the account running this
+    # process by name (the installer/provision runs elevated as that account).
+    grants = ["SYSTEM:F", "*S-1-5-32-544:F"]
+    username = os.environ.get("USERNAME")
+    userdomain = os.environ.get("USERDOMAIN")
+    if username:
+        principal = f"{userdomain}\\{username}" if userdomain else username
+        grants.append(f"{principal}:F")
+    args = ["icacls", str(path), "/inheritance:r"]
+    for grant in grants:
+        args += ["/grant:r", grant]
+    try:
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=30,
+                              creationflags=0x08000000, check=False)
+        if proc.returncode != 0:
+            logger.warning(
+                "icacls lockdown returned %s for %s: %s",
+                proc.returncode, path, (proc.stderr or proc.stdout).strip(),
+            )
+    except Exception as exc:  # noqa: BLE001 - best-effort hardening
+        logger.warning("icacls lockdown failed for %s: %s", path, exc)
 
 
 def parse_env_file(path: Path) -> dict[str, str]:

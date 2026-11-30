@@ -23,6 +23,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -53,6 +54,42 @@ def current_request_context() -> dict:
     return dict(_REQUEST_CTX.get())
 
 
+_SENSITIVE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # Authorization: Bearer <token> / Basic <cred>
+    (re.compile(r"(?i)(Authorization\s*[:=]\s*(?:Bearer|Basic)\s+)[^\s,\"';]+"), r"\1[REDACTED]"),
+    # 独立 Bearer <token>
+    (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9\-._~+/]+=*"), r"\1[REDACTED]"),
+    # Fernet 密文（gAAAAA...）
+    (re.compile(r"\bgAAAAA[A-Za-z0-9_\-=]{20,}\b"), "[REDACTED-FERNET]"),
+    # 键值对形态：password / secret / token / api_key
+    (re.compile(r"(?i)(\b(?:password|passwd|pwd|secret|secret_key|token|access_token|refresh_token|api_key)\b\s*[:=]\s*[\"']?)([^\"'\s,&;]+)"), r"\1[REDACTED]"),
+)
+
+
+def redact_sensitive(text: str) -> str:
+    if not text:
+        return text
+    out = text
+    for pattern, repl in _SENSITIVE_PATTERNS:
+        out = pattern.sub(repl, out)
+    return out
+
+
+class SensitiveDataFilter(logging.Filter):
+    """全局日志脱敏过滤器：拦截口令、密钥、令牌、Authorization/Bearer 与 Fernet 密文。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            rendered = record.getMessage()
+            redacted = redact_sensitive(rendered)
+            if redacted != rendered:
+                record.msg = redacted
+                record.args = ()
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
+
 class JsonFormatter(logging.Formatter):
     """一行一条 JSON。异常栈放在 `exc` 字段，不破坏 JSON 结构。"""
 
@@ -61,7 +98,7 @@ class JsonFormatter(logging.Formatter):
             "ts": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(timespec="milliseconds"),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": redact_sensitive(record.getMessage()),
         }
         ctx = _REQUEST_CTX.get()
         for key in _CONTEXT_KEYS:
@@ -73,7 +110,7 @@ class JsonFormatter(logging.Formatter):
             if key not in payload and hasattr(record, key):
                 payload[key] = getattr(record, key)
         if record.exc_info:
-            payload["exc"] = self.formatException(record.exc_info)
+            payload["exc"] = redact_sensitive(self.formatException(record.exc_info))
         return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
@@ -90,6 +127,7 @@ def configure_logging(level: str | None = None, fmt: str | None = None, force: b
         return
 
     handler = logging.StreamHandler(stream=sys.stderr)
+    handler.addFilter(SensitiveDataFilter())
     if fmt_name == "json":
         handler.setFormatter(JsonFormatter())
     else:

@@ -7,7 +7,6 @@ from sqlalchemy.orm import Session
 from app.core import audit_context
 from app.core.config import settings
 from app.core.security import decode_access_token, verify_password
-from app.deploy.conf import DEFAULT_ADMIN_PASSWORD, LEGACY_DEFAULT_ADMIN_PASSWORDS
 from app.db.session import get_db
 from app.models.system import User, UserRole, Role, RolePermission, Permission
 
@@ -31,71 +30,92 @@ def get_current_user_optional(request: Request, db: Session = Depends(get_db), c
 def get_current_user(request: Request, user: Optional[User] = Depends(get_current_user_optional)) -> User:
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated", headers={"WWW-Authenticate":"Bearer"})
-    # fix-3 的令牌检查（与全局 enforce_password_change 并存）：令牌带 pwd_default 时，
-    # 只放行改密码相关接口。其余一律 403，detail 与 1.0.13 统一为小写 password_change_required。
-    if (getattr(request.state, "pwd_default", False)
-            and not _is_pwchange_allowed(request.url.path)):
+    # fix-3 的令牌检查（与全局 enforce_password_change 并存）。
+    # 1.0.14 修复：不再按令牌里的 pwd_default 快照拦人——令牌是签发时的快照，
+    # 改密后旧令牌（15~60 分钟有效期内）还带着它，会把已改过密码的账号继续拦
+    # 在业务接口外。只按新鲜判定 user_must_change_password（数据库列）拦：
+    # 默认口令账号在登录时就被栓到该列上（见 security.uses_default_password），
+    # 所以列检查照样拦得住；令牌标记只留在登录/刷新响应里给前端弹改密窗用。
+    # Security report H-01: the forced-change gate is unconditional now — the
+    # old DEV_ADMIN_FORCE_PASSWORD_CHANGE=false opt-out has been removed.
+    if (user_must_change_password(user)
+            and not _is_pwchange_allowed(request.url.path, request.method)):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PASSWORD_CHANGE_REQUIRED)
     return user
+
+TEST_ADMIN_USERNAME = "admin"
+TEST_ADMIN_PASSWORD = TEST_ADMIN_USERNAME   # 测试默认口令与用户名相同：admin / admin
+
+
+def is_test_admin(user: User) -> bool:
+    """测试环境默认账号（TEST_ADMIN_DEFAULT，仅本机 + 非生产）：用户名 admin 且口令确实是 admin。"""
+    return (settings.test_admin_active and user is not None and user.username == TEST_ADMIN_USERNAME
+            and verify_password(TEST_ADMIN_PASSWORD, user.hashed_password))
+
 
 def user_must_change_password(user: User) -> bool:
     """这个账号是否必须先改密码才能用其他功能（登录 / 刷新 / /auth/me 与服务端拦截共用同一判定）。
 
-    两条来源取“或”：
-      * 存着的标志：用默认口令建账号时打上（见 _bootstrap_admin），用户自己
-        改密码后清零；别人替他重置密码不会清零——被别人给过密码的账号仍应
-        自己改一次。
-      * 现算的检查：开发管理员账号的口令哈希仍是内置默认口令。覆盖老库升级
-        的情况——1.0.6 及更早的库没有这一列，管理员又一直没改过默认口令时，
-        迁移只会补列（默认 False），没有这一条就漏拦了。
-    强制改密无条件生效（H-01：旧 DEV_ADMIN_FORCE_PASSWORD_CHANGE 开关已删除，
-    一个能静默关掉强制改密的开关本身就是漏洞）；唯一例外是 p1 测试默认账号
-    （TEST_ADMIN_DEFAULT 生效时的 admin/admin，见 settings.test_admin_active）。
+    唯一来源是数据库列 user.must_change_password：
+      * 用初始口令建账号时打上（见 _bootstrap_admin），用户自己改密码后清零；
+        别人替他重置密码不会清零——被别人给过密码的账号仍应自己改一次。
+      * 仍在用旧版默认口令的账号，在登录时被一次性栓到这一列（见
+        security.uses_default_password 与 auth.login：登录刚验过明文口令，
+        只有那一刻能判定；栓住之后所有判定只读列，不再需要明文候选值）。
+        旧库升级时补列的同时也会把开发管理员先行置位（见
+        init_db._ensure_sqlite_chain_columns 与迁移 010），覆盖“持有旧刷新
+        令牌、升级后一直没用口令登录过”的窗口。
     生产环境下默认账号本就不放行，也不触发。"""
-    if settings.test_admin_active and user.username == (settings.DEV_ADMIN_USERNAME.strip() or "admin"):
+    if is_test_admin(user):            # 补丁 1.0.14-p1：测试环境 admin/admin 不强制改密
         return False
-    if getattr(user, "must_change_password", False):
-        return True
-    if not settings.dev_admin_allowed:
-        return False
-    return (
-        user.username == (settings.DEV_ADMIN_USERNAME.strip() or "admin")
-        and any(verify_password(pw, user.hashed_password)
-                for pw in (DEFAULT_ADMIN_PASSWORD, *LEGACY_DEFAULT_ADMIN_PASSWORDS))
-    )
+    return bool(getattr(user, "must_change_password", False))
 
 PASSWORD_CHANGE_REQUIRED = "password_change_required"
-# 账号被要求先改密码时，仍然放行的接口（前缀 /api/v1 之后的路径）。
+# 账号被要求先改密码时，仍然放行的接口（前缀 /api/v1 之后的路径 -> 允许的方法）。
 # 1.0.13 的清单是 fix-3 清单（/auth/me、/auth/change-password、/auth/logout、/auth/refresh）
 # 的超集，另加 /auth/login 与 /auth/ui-state；两套机制共用同一份清单。
-_PWCHANGE_ALLOWED = ("/auth/me", "/auth/change-password", "/auth/logout", "/auth/refresh", "/auth/login", "/auth/ui-state")
+# 1.0.14 修复：按方法区分——旧代码只看路径，PATCH /auth/me（改姓名/邮箱）
+# 也被放行，等于被强制改密的账号还能改资料。/auth/me 只放行 GET。
+_PWCHANGE_ALLOWED = {
+    "/auth/me": {"GET"},
+    "/auth/change-password": {"POST"},
+    "/auth/logout": {"POST"},
+    "/auth/refresh": {"POST"},
+    "/auth/login": {"POST"},
+    "/auth/ui-state": {"POST"},
+    # 安全报告 H-03：ingest 只认网关密钥（X-Gateway-Key），根本不认用户令牌，
+    # 所以改密门禁不能在这里看 Bearer——否则一个被标记改密的账号的旧令牌
+    # 附在推送请求上会先被 403，网关密钥反而进不来。放行与否与改密无关。
+    "/communication/ingest": {"POST"},
+}
 # fix-3 的同名常量别名（原值为大写长句；1.0.14 统一用小写 password_change_required 作唯一 API 契约）
-PASSWORD_CHANGE_ALLOWED_PATHS = _PWCHANGE_ALLOWED
+PASSWORD_CHANGE_ALLOWED_PATHS = tuple(_PWCHANGE_ALLOWED)
 
 
-def _is_pwchange_allowed(path: str) -> bool:
-    """改密码相关接口是否放行：去掉 /api/v1 前缀后与 _PWCHANGE_ALLOWED 比对。"""
+def _is_pwchange_allowed(path: str, method: str = "GET") -> bool:
+    """改密码相关接口是否放行：去掉 /api/v1 前缀后与 _PWCHANGE_ALLOWED 比对（含方法）。"""
     if not path.startswith("/api/"):
         return True
     tail = path.split("/api/", 1)[1]
     tail = "/" + tail.split("/", 1)[1] if "/" in tail else "/"      # 去掉版本段 v1
-    return tail.rstrip("/") in _PWCHANGE_ALLOWED
+    allowed = _PWCHANGE_ALLOWED.get(tail.rstrip("/"))
+    return allowed is not None and method.upper() in allowed
 
 
 def enforce_password_change(request: Request, user: Optional[User] = Depends(get_current_user_optional)) -> None:
     """全局依赖：默认口令账号必须先改密码，否则除 _PWCHANGE_ALLOWED 外的 /api 接口一律 403。
     服务端强制，不只靠前端界面拦。get_current_user_optional 在一次请求里有缓存，不会多查一次库。
 
-    两套标记取"或"，任一成立即拦：
-      * 1.0.13 的数据库列检查 user_must_change_password（列标志，或现算的默认口令哈希）；
-      * fix-3 的令牌标记 request.state.pwd_default（登录/刷新时由 _issue_tokens 打上）。
-    两套标记在默认口令账号上同时成立、改密后同时清除；重置密码等只置列的场景下，
-    列检查单独拦住，令牌标记不影响。"""
+    判定只用新鲜的 user_must_change_password（数据库列，登录时栓住）：
+    1.0.14 修复——旧代码还 OR 了令牌里的 pwd_default 快照，改密后旧令牌在有效期内
+    会继续拦人（见 get_current_user）。令牌标记不再参与拦截，只留在登录/刷新
+    响应里给前端弹改密窗。重置密码等只置列的场景下，列检查单独拦住。
+    """
     if user is None:
         return
-    if not user_must_change_password(user) and not getattr(request.state, "pwd_default", False):
+    if not user_must_change_password(user):
         return
-    if _is_pwchange_allowed(request.url.path):
+    if _is_pwchange_allowed(request.url.path, request.method):
         return
     raise HTTPException(status_code=403, detail=PASSWORD_CHANGE_REQUIRED)
 
@@ -115,7 +135,8 @@ def require_permission(code: str):
         if not has_permission(db,user,code):
             raise HTTPException(status_code=403, detail=f"Permission required: {code}")
         return user
-    # 阶段 A：给审计脚本（tools/audit_api_permissions.py）留识别标记，行为不变。
+    # tools/security_audit.py 靠依赖名识别；tools/audit_api_permissions.py 靠 _permission_code 识别
+    dependency.__name__ = f"require_permission[{code}]"
     dependency._permission_code = code  # type: ignore[attr-defined]
     return dependency
 

@@ -84,7 +84,7 @@ def main() -> int:
             print(f"已创建管理员 {user.username}")
         else:
             # 0.5.0 的 validate_password_strength 不合格时抛 ValueError(secure 包是返回原因列表)
-            if not is_dev_default_credential(args.username, password):   # 开发默认 admin/admin123 放行（生产环境永不放行）
+            if not is_dev_default_credential(args.username, password):   # 开发默认口令放行（生产环境永不放行）
                 try:
                     validate_password_strength(password, args.username)
                 except ValueError as e:

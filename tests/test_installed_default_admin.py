@@ -37,7 +37,7 @@ def layout(tmp_path: Path, monkeypatch) -> Layout:
 
 def _installer_env(layout: Layout, *, secrets: dict | None = None, admin_username: str = "admin") -> dict[str, str]:
     sec = {"SECRET_KEY": LONG_KEY, "DB_PASSWORD": "dbpw", "DB_SUPERUSER_PASSWORD": "supw",
-           "ADMIN_PASSWORD": conf.DEFAULT_ADMIN_PASSWORD}
+           "ADMIN_PASSWORD": "admin"}
     sec.update(secrets or {})
     return conf.build_env(layout, {"pg": {"host": "127.0.0.1", "app_user": "aims", "database": "aims"}},
                           sec, port=55432, api_port=8000, admin_username=admin_username)
@@ -55,8 +55,16 @@ def _apply_to_global_settings(monkeypatch, env: dict[str, str]) -> None:
 
 
 # --------------------------------------------------------------------------- secrets / env
-def test_fresh_secrets_default_admin_password_is_admin123(layout: Layout):
-    assert conf.ensure_secrets(layout)["ADMIN_PASSWORD"] == "admin123"
+def test_fresh_secrets_admin_password_is_random(layout: Layout, tmp_path, monkeypatch):
+    """安全报告 H-01：全新安装的管理员口令是随机生成的，不再是公开的 admin123。"""
+    pw = conf.ensure_secrets(layout)["ADMIN_PASSWORD"]
+    assert pw != "admin123" and pw != "admin"
+    assert len(pw) == 16
+    assert all(c in "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789" for c in pw)
+    assert conf.ensure_secrets(layout)["ADMIN_PASSWORD"] == pw  # 同一 secrets 文件不重复生成
+    monkeypatch.setenv("AIMS_DATA_ROOT", str(tmp_path / "data2"))
+    other = Layout(root=tmp_path / "app2")
+    assert conf.ensure_secrets(other)["ADMIN_PASSWORD"] != pw
 
 
 def test_default_install_env_does_not_inject_bootstrap_or_force_dev_admin(layout: Layout):
@@ -179,4 +187,6 @@ def test_legacy_default_password_admin_is_still_treated_as_default(layout: Layou
     env = _installer_env(layout, secrets={"ADMIN_PASSWORD": "admin"})
     assert "BOOTSTRAP_ADMIN_PASSWORD" not in env
     path = conf.write_first_login_credentials(layout, username="admin", password="admin", api_port=8000)
-    assert "初始密码：admin123" in path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
+    assert "初始密码：admin" in text
+    assert "首次登录时系统会要求先" in text
