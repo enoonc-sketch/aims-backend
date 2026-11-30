@@ -766,8 +766,10 @@ def test_concurrent_refresh_race_within_grace_keeps_family_alive(anon_client, db
 
     _racing_db(db_session, row, monkeypatch)
 
-    req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"),
-                          headers={"user-agent": "grace-test"})
+    # L-02：宽容分支只认同一客户端的真并发——伪造请求必须带登录时记下的
+    # 指纹（TestClient 的 host 与 UA 都是 "testclient"），否则按盗用处理。
+    req = SimpleNamespace(client=SimpleNamespace(host="testclient"),
+                          headers={"user-agent": "testclient"})
     resp = refresh(RefreshRequest(refresh_token=t1["refresh_token"]), request=req, db=db_session)
     assert resp.access_token, "竞态输家必须拿到新令牌，而不是被登出"
     # 新 access token 真的可用（同族签发、用户有效）
@@ -790,8 +792,10 @@ def test_concurrent_refresh_grace_can_be_disabled(anon_client, db_session, monke
         select(RefreshToken).where(RefreshToken.token_hash == security.hash_refresh_token(t1["refresh_token"])))
     _racing_db(db_session, row, monkeypatch)
 
-    req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"),
-                          headers={"user-agent": "grace-test"})
+    # L-02：宽容分支只认同一客户端的真并发——伪造请求必须带登录时记下的
+    # 指纹（TestClient 的 host 与 UA 都是 "testclient"），否则按盗用处理。
+    req = SimpleNamespace(client=SimpleNamespace(host="testclient"),
+                          headers={"user-agent": "testclient"})
     with pytest.raises(HTTPException) as ei:
         refresh(RefreshRequest(refresh_token=t1["refresh_token"]), request=req, db=db_session)
     assert ei.value.status_code == 401
