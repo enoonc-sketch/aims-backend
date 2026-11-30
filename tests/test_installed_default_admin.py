@@ -36,8 +36,10 @@ def layout(tmp_path: Path, monkeypatch) -> Layout:
 
 
 def _installer_env(layout: Layout, *, secrets: dict | None = None, admin_username: str = "admin") -> dict[str, str]:
+    # 默认用一个旧版默认口令作夹具（测试数据；产品源码里已无该明文）：
+    # 覆盖“旧 secrets 升级”路径，即 admin_account_env 应走开发管理员分支、不写 BOOTSTRAP。
     sec = {"SECRET_KEY": LONG_KEY, "DB_PASSWORD": "dbpw", "DB_SUPERUSER_PASSWORD": "supw",
-           "ADMIN_PASSWORD": conf.DEFAULT_ADMIN_PASSWORD}
+           "ADMIN_PASSWORD": "admin"}
     sec.update(secrets or {})
     return conf.build_env(layout, {"pg": {"host": "127.0.0.1", "app_user": "aims", "database": "aims"}},
                           sec, port=55432, api_port=8000, admin_username=admin_username)
@@ -179,4 +181,8 @@ def test_legacy_default_password_admin_is_still_treated_as_default(layout: Layou
     env = _installer_env(layout, secrets={"ADMIN_PASSWORD": "admin"})
     assert "BOOTSTRAP_ADMIN_PASSWORD" not in env
     path = conf.write_first_login_credentials(layout, username="admin", password="admin", api_port=8000)
-    assert "初始密码：admin123" in path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
+    # 文件原样写传入的口令（旧版把 admin 改写成另一默认值的行为已移除：账号实际创建时
+    # 用的就是传入值或随机值，改写只会让文件与真实口令不一致），但仍按“默认账号”提示改密。
+    assert "初始密码：admin" in text
+    assert "首次登录时系统会要求先" in text

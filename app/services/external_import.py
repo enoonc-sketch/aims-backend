@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.models.device import Device
 from app.models.external_source import ExternalDatabase
 from app.models.measurement import Measurement, MeasurementImport
-from app.services import data_chain, table_import
+from app.services import data_chain, data_quality, table_import
 
 _DEVICE_CODE_CANDIDATES = ("device_code", "设备编号", "设备号", "device", "设备")
 _COMPONENT_CANDIDATES = ("component_name", "component", "组分", "参数", "measurement")
@@ -28,6 +28,8 @@ _VALUE_CANDIDATES = ("value", "数值", "值", "reading")
 class ImportStats:
     rows_downloaded: int = 0
     rows_imported: int = 0
+    rows_abnormal: int = 0
+    rows_blocked: int = 0
     device_ids: set[int] = field(default_factory=set)
     import_id: Optional[int] = None  # MeasurementImport batch this sync wrote (数据管理里可追溯)
     warnings: list[str] = field(default_factory=list)
@@ -128,7 +130,6 @@ def import_database_file(db: Session, database: ExternalDatabase, file_path: Pat
     # 而不是像以前那样每行自己 add + 自己判断阈值、且一律写 quality="good"。
     pending: dict[int, list[Measurement]] = {}
     devices_by_id: dict[int, Device] = {}
-    pending_keys: set[tuple] = set()
     bad_device = 0
     bad_time = 0
     bad_value = 0
@@ -161,21 +162,6 @@ def import_database_file(db: Session, database: ExternalDatabase, file_path: Pat
             continue
 
         stats.device_ids.add(device.id)
-
-        key = (device.id, component_name, ts)
-        if key in pending_keys:
-            continue
-        exists = db.scalar(
-            select(Measurement).where(
-                Measurement.time == ts,
-                Measurement.device_id == device.id,
-                Measurement.component_name == component_name,
-            )
-        )
-        if exists is not None:
-            continue
-
-        pending_keys.add(key)
         devices_by_id[device.id] = device
         pending.setdefault(device.id, []).append(
             Measurement(
@@ -183,11 +169,17 @@ def import_database_file(db: Session, database: ExternalDatabase, file_path: Pat
                 import_id=batch.id,
             )
         )
-        stats.rows_imported += 1
 
     for device_id, rows in pending.items():
-        # 云端下载的是一批历史/近期文件, 不是网关实时推送: realtime=False (不做"时间戳过旧"判断)
-        data_chain.process_readings(db, devices_by_id[device_id], rows, realtime=False)
+        dq = data_quality.validate_batch_readings(
+            db, devices_by_id[device_id], rows, realtime=False, deduplicate=True
+        )
+        stats.rows_imported += len(dq.accepted)
+        stats.rows_abnormal += dq.abnormal
+        stats.rows_blocked += dq.blocked
+        if dq.accepted:
+            # 云端下载的是一批历史/近期文件, 不是网关实时推送: realtime=False (不做"时间戳过旧"判断)
+            data_chain.process_readings(db, devices_by_id[device_id], dq.accepted, realtime=False)
 
     if bad_device:
         stats.warnings.append(f"{bad_device} 行的设备编号无法识别或在系统中不存在，已跳过（需先在设备管理里创建对应设备）")
@@ -195,6 +187,8 @@ def import_database_file(db: Session, database: ExternalDatabase, file_path: Pat
         stats.warnings.append(f"{bad_time} 行时间戳无法解析，已跳过")
     if bad_value:
         stats.warnings.append(f"{bad_value} 行数值无法解析，已跳过")
+    if stats.rows_blocked or stats.rows_abnormal:
+        stats.warnings.append(f"质量管线统计: 入库 {stats.rows_imported} / 异常 {stats.rows_abnormal} / 拦截 {stats.rows_blocked}")
 
     if len(stats.device_ids) == 1:
         batch.device_id = next(iter(stats.device_ids))

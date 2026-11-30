@@ -128,12 +128,15 @@ class Settings(BaseSettings):
     #（不做时间戳过旧判断、不因收到旧数据关闭通讯中断报警、不把离线设备置为在线）。
     INGEST_LIVE_WINDOW_MINUTES: int = 15
     DEV_ADMIN_USERNAME: str = "admin"
-    # Legacy default password value, kept ONLY to detect old installs that still
-    # use it (force-change detection, legacy demo-account cleanup, CLI exemption
-    # for an operator who explicitly sets it by hand). It is NEVER used to
-    # create an account any more (security report H-01): fresh installs get a
-    # random one-time password instead.
-    DEV_ADMIN_PASSWORD: str = "admin123"
+    # Operator-set dev-admin password (empty by default: there is no built-in
+    # default any more). An operator may set this explicitly to allow a chosen
+    # dev-admin password at first-run bootstrap (`python -m app.cli`); it is
+    # then honoured by app.core.security.is_dev_default_credential. Legacy
+    # default passwords are detected instead via salted hashes in
+    # app.deploy.conf.is_default_admin_password — never as a literal here.
+    # It is NEVER used to create an account (security report H-01): fresh
+    # installs get a random one-time password instead.
+    DEV_ADMIN_PASSWORD: str = ""
     # Demo devices/alarms are never seeded in production; opt-in elsewhere.
     SEED_DEMO_DATA: bool = False
     # 补丁 1.0.14-p1：测试环境默认账号。true 时启动确保存在 admin / admin（超级管理员），

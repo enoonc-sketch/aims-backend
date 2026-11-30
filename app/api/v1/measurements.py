@@ -25,7 +25,7 @@ from app.schemas.measurement import (
     TrendPoint,
     TrendSeries,
 )
-from app.services import data_chain
+from app.services import data_chain, data_quality
 from app.services.reading import Reading
 from app.services.upload_security import check_dataframe, csv_row_cap, read_upload
 
@@ -68,14 +68,29 @@ def ingest_measurement(payload: MeasurementIn, db: Session = Depends(get_db), us
         quality=payload.quality,
     )
     # 数据质量评估 -> 写库 -> TAG -> 报警 -> AI诊断 -> 知识库 -> 工单 (row.quality 会被就地定级)
-    data_chain.process_readings(db, device, [row], realtime=payload.time is None)
+    # 1.0.14 修复：realtime 按读数的新鲜程度定（与 /communication/ingest 同口径：
+    # 最新读数在 15 分钟"实时窗口"内就是实时数据），不按"有没有带时间戳"定——
+    # 旧代码里带了当前时间戳的实时读数会被当成补传，通讯中断报警永远不自动关闭。
+    _ts = payload.time
+    realtime = _ts is None or _ts >= datetime.now(timezone.utc) - timedelta(
+        minutes=__import__("app.services.settings_registry", fromlist=["runtime"]).runtime("ingest.live_window_minutes"))
+    dq = data_quality.validate_batch_readings(db, device, [row], realtime=realtime, deduplicate=True)
+    if dq.blocked:
+        raise HTTPException(status_code=422, detail={"message": "Measurement rejected by quality gate", "quality_stats": dq.stats()})
+    data_chain.process_readings(db, device, dq.accepted, realtime=realtime)
     db.commit()
-    return row
+    out = MeasurementOut.model_validate(row).model_dump()
+    out["quality_stats"] = dq.stats()
+    return out
 
 
 @router.post("/batch", status_code=201, dependencies=[Depends(require_permission("measurement.write"))])
 def ingest_batch(payload: MeasurementBatchIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Bulk-insert readings for a device, e.g. from a CSV/Excel import (Data page)."""
+    # 安全报告 M-05：批量写入的磁盘熔断（见 retention.ensure_disk_room_for_bulk_write）。
+    from app.services.retention import ensure_disk_room_for_bulk_write
+
+    ensure_disk_room_for_bulk_write()
     device = db.get(Device, payload.device_id)
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
@@ -89,9 +104,16 @@ def ingest_batch(payload: MeasurementBatchIn, db: Session = Depends(get_db), use
         )
         for r in payload.readings
     ]
-    out = data_chain.process_readings(db, device, rows, realtime=False)
+    dq = data_quality.validate_batch_readings(db, device, rows, realtime=False, deduplicate=False)
+    # deduplicate=False：批量导入走写入层的幂等 upsert（重导是为了修正值），已入库的
+    # (设备, 组分, 时间) 应更新为新值而不是被拦截；质量门（缺失/非法值/未来时间戳）仍生效。
+    out = data_chain.process_readings(db, device, dq.accepted, realtime=False) if dq.accepted else None
     db.commit()
-    return {"inserted": len(rows), **_chain_summary(out)}
+    return {
+        "inserted": len(dq.accepted),
+        "quality_stats": dq.stats(),
+        **(_chain_summary(out) if out is not None else {"quality": dq.report.summary(), "alarms_created": 0, "data_quality_alarms_created": 0, "alarms_suppressed": 0, "work_orders_created": 0}),
+    }
 
 
 def _pick_column(columns, candidates: tuple[str, ...]) -> Optional[str]:
@@ -292,8 +314,15 @@ async def import_measurements_file(
         raise HTTPException(status_code=400, detail="No valid measurement rows found after parsing")
 
     device = db.get(Device, device_id)
+    # deduplicate=False：文件导入走写入层的幂等 upsert（见 test_measurement_import_idempotent：
+    # 现场重复导入是常态，重导是为了修正值，已入库的点应更新而不是被拦截；质量门仍生效）。
+    dq = data_quality.validate_batch_readings(db, device, rows, realtime=False, deduplicate=False)
     try:
-        out = data_chain.process_readings(db, device, rows, realtime=False)
+        # 安全报告 M-05：批量写入的磁盘熔断（见 retention.ensure_disk_room_for_bulk_write）。
+        from app.services.retention import ensure_disk_room_for_bulk_write
+
+        ensure_disk_room_for_bulk_write()
+        out = data_chain.process_readings(db, device, dq.accepted, realtime=False) if dq.accepted else None
     except IntegrityError as exc:
         # 写入层已做幂等 upsert；这里兜的是其它约束（如 import_id 外键、历史库
         # 缺少首列主键等），绝不能再让用户看到 500 + 堆栈。
@@ -311,16 +340,16 @@ async def import_measurements_file(
             detail="导入的数据与已有记录冲突，本次导入已回滚，数据库未被修改。"
                    "请检查文件中的时间戳与测点名称后重试。",
         ) from exc
-    if out.quality.get("bad") or out.quality.get("uncertain"):
+    if dq.blocked or dq.abnormal:
         warnings.append(
-            f"数据质量: good {out.quality['good']} / uncertain {out.quality['uncertain']} / bad {out.quality['bad']}"
+            f"数据质量: 接收 {dq.received} / 入库 {len(dq.accepted)} / 异常 {dq.abnormal} / 拦截 {dq.blocked}"
         )
     import_row.status = "done"
     db.commit()
 
     logger.info(
-        "Imported %d measurement rows for device=%s from %s (%s layout, columns=%s)",
-        len(rows), device_id, filename, fmt, columns_detected,
+        "Imported %d/%d measurement rows for device=%s from %s (%s layout, columns=%s)",
+        len(dq.accepted), dq.received, device_id, filename, fmt, columns_detected,
     )
 
     return ImportResult(
@@ -328,12 +357,13 @@ async def import_measurements_file(
         file_name=filename,
         device_id=device_id,
         row_count=len(df),
-        rows_inserted=len(rows),
+        rows_inserted=len(dq.accepted),
         columns_detected=columns_detected,
         time_column=used_time_col,
         format=fmt,
         status="done",
         warnings=warnings,
+        quality_stats=dq.stats(),
     )
 
 

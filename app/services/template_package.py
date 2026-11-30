@@ -20,9 +20,10 @@ import io
 import json
 import logging
 import re
+import stat
 import zipfile
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from app.deploy import APP_VERSION
 
@@ -69,18 +70,29 @@ class TemplatePackage:
 
 
 # --------------------------------------------------------------------------- #
+_VIRTUAL_EXTRACT_ROOT = Path("/aims_tpl_root").resolve()
+
+
+def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
+    mode = info.external_attr >> 16
+    return stat.S_ISLNK(mode)
+
+
 def _norm_member(name: str) -> str:
-    """归一化 ZIP 成员路径；任何穿越/绝对路径/反斜杠都直接拒绝。"""
-    if "\\" in name:
-        raise TemplatePackageError(f"模板包内包含非法路径（反斜杠）：{name!r}，疑似路径穿越攻击。")
+    """归一化 ZIP 成员路径：阻断反斜杠、空字节、盘符、绝对路径及 Path.resolve 越界。"""
+    if not name or "\x00" in name:
+        raise TemplatePackageError(f"模板包内包含非法空字节路径：{name!r}。")
+    if "\\" in name or re.match(r"^[A-Za-z]:", name):
+        raise TemplatePackageError(f"模板包内包含非法路径（反斜杠或盘符）：{name!r}，疑似路径穿越攻击。")
     p = PurePosixPath(name)
     if p.is_absolute() or str(p).startswith("/"):
         raise TemplatePackageError(f"模板包内包含绝对路径：{name!r}。")
     parts = p.parts
-    if any(part == ".." for part in parts):
+    if not parts or any(part == ".." for part in parts):
         raise TemplatePackageError(f"模板包内包含 .. 上跳路径（路径穿越攻击）：{name!r}，拒绝导入。")
-    if not parts:
-        raise TemplatePackageError("模板包内包含空路径成员。")
+    resolved = (_VIRTUAL_EXTRACT_ROOT / Path(*parts)).resolve()
+    if not resolved.is_relative_to(_VIRTUAL_EXTRACT_ROOT):
+        raise TemplatePackageError(f"模板包成员路径越界（Zip Slip）：{name!r}，拒绝导入。")
     return str(p)
 
 
@@ -133,13 +145,22 @@ def parse_package(data: bytes) -> TemplatePackage:
     assets: dict[str, bytes] = {}
     scripts: dict[str, bytes] = {}
     preview_png: bytes | None = None
+    actual_total = 0
     for info in zf.infolist():
+        if _is_zip_symlink(info):
+            raise TemplatePackageError(f"模板包内包含符号链接成员：{info.filename!r}，拒绝导入。")
         name = _norm_member(info.filename)
         if info.is_dir():
             continue
         if info.file_size > MAX_MEMBER_BYTES:
             raise TemplatePackageError(f"模板包内单文件过大：{name}。")
-        raw = zf.read(info.filename)
+        with zf.open(info, "r") as fp:
+            raw = fp.read(MAX_MEMBER_BYTES + 1)
+        if len(raw) > MAX_MEMBER_BYTES:
+            raise TemplatePackageError(f"模板包内单文件实际解压大小超限：{name}。")
+        actual_total += len(raw)
+        if actual_total > MAX_UNCOMPRESSED_BYTES:
+            raise TemplatePackageError("模板包实际解压总大小超限，疑似 zip 炸弹，已拒绝。")
         if name in REQUIRED_FILES:
             found[name] = raw
         elif name == "schema.json":
