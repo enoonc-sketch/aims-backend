@@ -131,11 +131,11 @@ jobs:
       - name: "Smoke test: single-process binary (offscreen)"
         # Starts the real `aims` binary with a throwaway DB, waits for
         # /health, checks the auth gate (401 without a token), logs in as
-        
-        # the test admin, and checks an authenticated call — all against
+  # the test admin, and checks an authenticated call — all against
         # the IN-PROCESS backend. No GUI is shown (offscreen platform).
         run: |
-          $envDir = "${{ runner.temp }}/aims-smoke"          New-Item -ItemType Directory -Force -Path $envDir | Out-Null
+          $envDir = "${{ runner.temp }}/aims-smoke"
+    New-Item -ItemType Directory -Force -Path $envDir | Out-Null
           @"
           APP_ENV=dev
           DATABASE_URL=sqlite:///$($envDir -replace '\\','/')/aims.db
