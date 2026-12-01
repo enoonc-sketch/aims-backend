@@ -4,6 +4,8 @@
 // (e.g. http://127.0.0.1:18082/api/v1 with TEST_ADMIN_DEFAULT=true).
 #include <QtTest/QtTest>
 
+#include <cstdio>
+
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QJsonDocument>
@@ -30,6 +32,8 @@ QString makeJwt(qint64 expSec) {
 class FrontendTest : public QObject {
     Q_OBJECT
 private slots:
+    void init();
+    void cleanup();
     void apiJoinUrl();
     void apiJwtExpiry();
     void apiDetailText();
@@ -45,6 +49,16 @@ private slots:
 private:
     ApiClient api_;
 };
+
+void FrontendTest::init() {
+    std::fprintf(stderr, "[frontend_qt_test] >>> ENTER %s\n", QTest::currentTestFunction());
+    std::fflush(stderr);
+}
+
+void FrontendTest::cleanup() {
+    std::fprintf(stderr, "[frontend_qt_test] <<< LEAVE %s\n", QTest::currentTestFunction());
+    std::fflush(stderr);
+}
 
 void FrontendTest::apiJoinUrl() {
     QCOMPARE(ApiClient::joinUrl("http://127.0.0.1:8000/api/v1", "/devices"), QString("http://127.0.0.1:8000/api/v1/devices"));

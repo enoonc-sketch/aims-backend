@@ -58,3 +58,7 @@ set_target_properties(aims_frontend_test PROPERTIES
     CXX_STANDARD_REQUIRED ON
 )
 add_test(NAME frontend_qt_test COMMAND aims_frontend_test)
+set_tests_properties(frontend_qt_test PROPERTIES
+    TIMEOUT 300
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
