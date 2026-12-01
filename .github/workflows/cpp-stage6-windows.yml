@@ -79,7 +79,7 @@ jobs:
         run: |
           Push-Location ${{ runner.temp }}
           & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install --triplet x64-windows `
-            drogon gtest nlohmann-json sqlite3 libpqxx openssl libmodbus curl zlib
+            drogon gtest nlohmann-json sqlite3 libpqxx:x64-windows-static-md openssl libmodbus curl zlib
           Pop-Location
 
       - name: "Fetch onnxruntime 1.32.0 from NuGet (upstream GitHub 404)"
@@ -115,7 +115,9 @@ jobs:
             -DVCPKG_MANIFEST_INSTALL=OFF `
             "-DVCPKG_INSTALLED_DIR=$env:VCPKG_INSTALLATION_ROOT/installed" `
             "-DONNXRUNTIME_ROOT=$env:ORT_DIR" `
-            "-DQt6_DIR=$env:Qt6_DIR"
+            "-DQt6_DIR=$env:Qt6_DIR" `
+            "-Dlibpqxx_DIR=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows-static-md/share/libpqxx" `
+            "-DPostgreSQL_ROOT=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows-static-md"
 
       - name: Build
         run: cmake --build cpp/build --config Release -j 4
