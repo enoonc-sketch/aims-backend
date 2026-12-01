@@ -16,7 +16,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # this tree; the (std::min)() parenthesised form is also used at the sites
 # CI flagged, as defence in depth.
 if(WIN32)
-  add_compile_definitions(NOMINMAX)
+  add_compile_definitions(NOMINMAX _CRT_SECURE_NO_WARNINGS)
 endif()
 
 # Windows: vcpkg manifest mode provides Drogon/GTest/Qt when the toolchain

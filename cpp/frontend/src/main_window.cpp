@@ -11,6 +11,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
+#include <QPushButton>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QSystemTrayIcon>
@@ -196,12 +197,14 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     }
     // Launcher parity: closing the window asks; the app keeps running in
     // the tray only when the user chooses "minimize to tray".
-    const auto ans = QMessageBox::question(
-        this, QStringLiteral("退出 AIMS"),
-        QStringLiteral("关闭窗口还是最小化到托盘？"),
-        QStringLiteral("最小化到托盘"), QStringLiteral("退出"), QStringLiteral("取消"));
-    if (ans == 0) { event->ignore(); hide(); if (tray_) tray_->showMessage(QStringLiteral("AIMS"), QStringLiteral("已最小化到托盘")); }
-    else if (ans == 1) { event->accept(); }
+    QMessageBox box(QMessageBox::Question, QStringLiteral("退出 AIMS"),
+                    QStringLiteral("关闭窗口还是最小化到托盘？"), QMessageBox::NoButton, this);
+    QPushButton *minimizeBtn = box.addButton(QStringLiteral("最小化到托盘"), QMessageBox::AcceptRole);
+    QPushButton *exitBtn = box.addButton(QStringLiteral("退出"), QMessageBox::DestructiveRole);
+    box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+    box.exec();
+    if (box.clickedButton() == minimizeBtn) { event->ignore(); hide(); if (tray_) tray_->showMessage(QStringLiteral("AIMS"), QStringLiteral("已最小化到托盘")); }
+    else if (box.clickedButton() == exitBtn) { event->accept(); }
     else event->ignore();
 }
 

@@ -11,6 +11,7 @@
 #include "crypto_jwt.h"
 #include "logger.h"
 #include "password_policy.h"
+#include "secure_random.h"
 
 namespace aims::auth {
 namespace {
@@ -33,25 +34,12 @@ std::string username_key(const std::string &username) {
 std::string uuid_hex() {
     static const char kHex[] = "0123456789abcdef";
     uint8_t raw[16];
-    // Reuse bcrypt's RNG via gensalt-independent path: /dev/urandom.
+    aims::secure::random_bytes(raw, sizeof(raw));
     std::string out;
-    FILE *f = fopen("/dev/urandom", "rb");
-    if (f) {
-        if (fread(raw, 1, sizeof(raw), f) == sizeof(raw)) {
-            for (uint8_t b : raw) {
-                out += kHex[b >> 4];
-                out += kHex[b & 0x0f];
-            }
-        }
-        fclose(f);
-    }
-    if (out.size() != 32) {
-        // Fallback: deterministic-ish from time+pid (only if urandom unreadable).
-        uint64_t v = static_cast<uint64_t>(util::to_epoch_seconds(util::now_utc())) * 2654435761u;
-        for (int i = 0; i < 32; ++i) {
-            v = v * 6364136223846793005ULL + 1442695040888963407ULL;
-            out += kHex[(v >> 60) & 0x0f];
-        }
+    out.reserve(32);
+    for (uint8_t b : raw) {
+        out += kHex[b >> 4];
+        out += kHex[b & 0x0f];
     }
     return out;
 }

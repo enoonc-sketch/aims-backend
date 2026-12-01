@@ -130,7 +130,7 @@ public:
     bool exec_params(const std::string &sql, const Params &params) override {
         try {
             with_tx([&](pqxx::work &tx) {
-                pqxx::result r = tx.exec_params(rewrite(sql), to_pqxx(params));
+                pqxx::result r = tx.exec(rewrite(sql), to_pqxx(params));
                 last_changes_ = r.affected_rows();
             });
             return true;
@@ -144,7 +144,7 @@ public:
         std::vector<Row> out;
         try {
             with_tx([&](pqxx::work &tx) {
-                pqxx::result r = tx.exec_params(rewrite(sql), to_pqxx(params));
+                pqxx::result r = tx.exec(rewrite(sql), to_pqxx(params));
                 for (const auto &row : r) {
                     Row out_row;
                     for (const auto &field : row) {
@@ -229,9 +229,9 @@ private:
         }
         return out;
     }
-    static std::vector<std::string> to_pqxx(const Params &params) {
-        std::vector<std::string> out;
-        for (const auto &p : params) out.push_back(p.value_or(""));
+    static pqxx::params to_pqxx(const Params &params) {
+        pqxx::params out;
+        for (const auto &p : params) out.append(p.value_or(""));
         return out;
     }
 
