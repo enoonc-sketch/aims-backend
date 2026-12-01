@@ -2,7 +2,11 @@
 #include "controllers/communication_controller.h"
 
 #include <openssl/crypto.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/statvfs.h>
+#endif
 
 #include <algorithm>
 #include <map>
@@ -43,10 +47,16 @@ bool disk_room_ok(db::Db &db) {
         auto slash = path.rfind('/');
         if (slash != std::string::npos) path = path.substr(0, slash);
     }
+#ifdef _WIN32
+    ULARGE_INTEGER avail{};
+    if (!GetDiskFreeSpaceExA(path.c_str(), &avail, nullptr, nullptr)) return true;  // probe failed: don't block
+    uint64_t free_bytes = static_cast<uint64_t>(avail.QuadPart);
+#else
     struct statvfs st {};
     if (statvfs(path.c_str(), &st) != 0) return true;  // probe failed: don't block
     uint64_t free_bytes =
         static_cast<uint64_t>(st.f_bavail) * static_cast<uint64_t>(st.f_bsize);
+#endif
     return free_bytes >= (1ull << 30);
 }
 

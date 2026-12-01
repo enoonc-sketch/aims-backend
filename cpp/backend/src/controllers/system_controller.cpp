@@ -17,6 +17,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <io.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #else
@@ -1711,8 +1712,13 @@ void SystemController::securityCheck(
               std::pair<std::string, std::filesystem::path>{"secrets.json",
                                                             config_dir / "secrets.json"}}) {
             if (path.empty()) continue;
+#ifdef _WIN32
+            struct _stat st;
+            if (_wstat(path.c_str(), &st) != 0) continue;
+#else
             struct stat st;
             if (stat(path.c_str(), &st) != 0) continue;
+#endif
             // mode_t is not defined by the MSVC CRT headers; st_mode is an
             // unsigned integer type on both platforms.
             unsigned mode = static_cast<unsigned>(st.st_mode) & 0777;
@@ -1743,8 +1749,13 @@ void SystemController::securityCheck(
                 data_dir = std::filesystem::current_path();
         }
         std::error_code ec;
+#ifdef _WIN32
+        bool data_ok = std::filesystem::is_directory(data_dir, ec) &&
+                       _access(data_dir.string().c_str(), 02) == 0;
+#else
         bool data_ok = std::filesystem::is_directory(data_dir, ec) &&
                        ::access(data_dir.c_str(), W_OK) == 0;
+#endif
         if (data_ok) {
             items.push_back(sec_item("数据目录", "文件", "ok", data_dir.string() + " 可写"));
         } else {
@@ -1879,7 +1890,12 @@ bool write_env_values(const std::map<std::string, std::string> &values) {
     if (!o) return false;
     o << out;
     o.close();
+#ifdef _WIN32
+    // MSVC _chmod only supports owner read/write; directory ACLs restrict other users on Windows.
+    _chmod(path.c_str(), _S_IREAD | _S_IWRITE);
+#else
     ::chmod(path.c_str(), 0640);
+#endif
     return true;
 }
 
@@ -2169,9 +2185,15 @@ std::pair<bool, std::string> tcp_connect(const std::string &host, int port, doub
     hints.ai_socktype = SOCK_STREAM;
     struct addrinfo *res = nullptr;
     int gai_rc = getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res);
-    if (gai_rc != 0)
-        return {false, std::string("gaierror: [Errno ") + std::to_string(gai_rc) +
-                       "] " + gai_strerror(gai_rc)};
+    if (gai_rc != 0) {
+#ifdef _WIN32
+        std::string err_str(gai_strerrorA(gai_rc));
+#else
+        std::string err_str(gai_strerror(gai_rc));
+#endif
+        std::string msg = "gaierror: [Errno " + std::to_string(gai_rc) + "] " + err_str;
+        return {false, msg};
+    }
     bool ok = false;
     std::string detail;
     for (auto *p = res; p; p = p->ai_next) {
@@ -2902,7 +2924,11 @@ void SystemController::listComponents(
     nlohmann::json out;
     out["app_version"] = "1.0.14";
     out["python_version"] = nullptr;
+#ifdef _WIN32
+    out["platform"] = "Windows " + machine;
+#else
     out["platform"] = std::string(un.sysname) + " " + un.release;
+#endif
     out["components"] = components;
     out["disk_usage"] = usage;
     callback(json_response(200, out));

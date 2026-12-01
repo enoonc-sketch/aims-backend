@@ -519,10 +519,18 @@ struct DbFixture {
         EXPECT_TRUE(migrate::ensure_schema(*db));
         seeds::init_all(*db, settings);
         spool_path = path + ".spool.db";
+#ifdef _WIN32
+        _putenv_s("AIMS_INGEST_SPOOL_PATH", spool_path.c_str());
+#else
         ::setenv("AIMS_INGEST_SPOOL_PATH", spool_path.c_str(), 1);
+#endif
     }
     ~DbFixture() {
+#ifdef _WIN32
+        _putenv("AIMS_INGEST_SPOOL_PATH=");
+#else
         ::unsetenv("AIMS_INGEST_SPOOL_PATH");
+#endif
         std::error_code ec;
         std::filesystem::remove(path, ec);
         std::filesystem::remove(spool_path, ec);
@@ -716,7 +724,7 @@ struct ModbusSim {
                 socket_t fd = ::accept(listen_fd, nullptr, nullptr);
                 if (fd == static_cast<socket_t>(-1)) continue;
                 uint8_t req[260];
-                auto n = ::recv(fd, req, sizeof(req), 0);
+                auto n = ::recv(fd, reinterpret_cast<char *>(req), sizeof(req), 0);
                 if (n >= 12) {
                     uint8_t func = req[7];
                     int address = (req[8] << 8) | req[9];
@@ -760,7 +768,7 @@ struct ModbusSim {
                         resp[8] = 0x01;  // illegal function
                         rlen = 9;
                     }
-                    ::send(fd, resp, rlen, 0);
+                    ::send(fd, reinterpret_cast<const char *>(resp), rlen, 0);
                 }
                 CLOSE_SOCKET(fd);
             }

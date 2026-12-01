@@ -288,7 +288,7 @@ TEST_F(AuthzTest, GatewayIngestMissingKeyIs401) {
 
 TEST_F(AuthzTest, GatewayIngestWrongKeyIs401) {
     CommunicationController comm;
-    for (const std::string key : {"wrong", kGatewayKey + "x", kGatewayKey.substr(1),
+    for (const std::string key : {std::string("wrong"), kGatewayKey + "x", kGatewayKey.substr(1),
                                   std::string(kGatewayKey.size(), 'a')}) {
         auto req = request(drogon::Post, "/api/v1/communication/ingest", "", ingest_body());
         req->addHeader("X-Gateway-Key", key);

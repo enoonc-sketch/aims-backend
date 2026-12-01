@@ -42,7 +42,11 @@ std::optional<db::Row> load_record(db::Db &db, int64_t id) {
 std::string local_today() {
     std::time_t t = std::time(nullptr);
     std::tm tmv{};
+#ifdef _WIN32
+    localtime_s(&tmv, &t);
+#else
     localtime_r(&t, &tmv);
+#endif
     char buf[16];
     std::strftime(buf, sizeof(buf), "%Y-%m-%d", &tmv);
     return buf;

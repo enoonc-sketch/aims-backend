@@ -15,13 +15,13 @@ bool validate_password_strength(const std::string &password, const std::string &
 // (admin/admin123 or legacy admin/admin) — only for the dev admin account,
 // only when dev admin is allowed and the test-admin exemption does not apply.
 bool uses_default_password(const std::string &username, const std::string &hashed_password,
-                           const class Settings &settings);
+                           const struct Settings &settings);
 
 // True when this account must change its password before using other features
 // (deps.user_must_change_password): must_change_password flag, or the
 // default-password check above. Test admin (admin/admin under
 // TEST_ADMIN_DEFAULT) is exempt.
 bool user_must_change_password(const std::string &username, bool must_change_flag,
-                              const std::string &hashed_password, const class Settings &settings);
+                              const std::string &hashed_password, const struct Settings &settings);
 
 }  // namespace aims
