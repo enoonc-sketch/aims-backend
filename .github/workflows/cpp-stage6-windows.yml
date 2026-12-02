@@ -57,7 +57,7 @@ jobs:
     env:
       VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Inno Setup 6 (ISCC.exe)
         run: choco install innosetup -y --no-progress
@@ -186,7 +186,7 @@ jobs:
             -QtDir $env:Qt6_DIR -AppVersion 0.1.0
 
       - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: AIMS-Qt-0.1.0-x64-Setup
           path: installer_output/AIMS-Qt-0.1.0-x64-Setup.exe
