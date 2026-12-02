@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -25,6 +26,8 @@
 // not exist on MSVC (C1083). Same shim as comm_test.cpp.
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
+#include <dbghelp.h>
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -56,6 +59,125 @@ inline void ensure_winsock() {
     });
 #endif
 }
+#ifdef _WIN32
+namespace {
+// R14 diagnostic (T3): three tests in this binary SEGFAULT on CI with no
+// stack trace (--output-on-failure gives nothing extra — the process
+// just dies). R13's theory (EVP_MD_CTX_new() returning null) is ruled
+// out: the null checks are already in model_downloader.cpp and throw
+// std::runtime_error instead of crashing, but CI #20 still shows raw
+// SEGFAULTs, so the crash is elsewhere. This filter is the only way to
+// get an address/module/stack out of a crash we cannot yet locate in
+// source. Installed via SetUnhandledExceptionFilter at static-init time
+// (same technique as the T1 StartupProbe: guaranteed to run before any
+// TEST_F body, before gtest_main's main() even). It prints to stderr
+// with fprintf+fflush (unbuffered) so the output survives the crash
+// that follows immediately after, then returns
+// EXCEPTION_CONTINUE_SEARCH so the OS's default handling (process exit
+// with the crash code) still happens — ctest must keep seeing the test
+// as crashed/failed; this filter only adds a log line, it never
+// swallows the fault.
+// What this proves: the faulting instruction's address, which module it
+// is in (by base-address range) and its offset within that module, the
+// exception code (e.g. 0xC0000005 = access violation), and — when
+// dbghelp can resolve symbols — a symbolized call stack via
+// StackWalk64+SymFromAddr.
+// What this does NOT prove: a symbol name if the Release build has no
+// PDB for the crashing module (MSVC /Zi/Z7 was not requested for this
+// target and hardening flags are not to be touched this round — see the
+// R14 task notes; if symbols are missing, the module+offset alone is
+// still enough to locate the crash with a disassembler or a manual
+// addr2line-equivalent against a matching local build). It also cannot
+// prove anything if the crash happens *during* static initialization
+// itself, before this filter is installed — static initializer order
+// across TUs is unspecified, same caveat as T1b. If stage3 tests start
+// crashing before this prints, the next fallback is replacing this
+// target's GTest::gtest_main with a custom main() that installs the
+// filter as its very first statement (not done here, since none of the
+// three known crashes have shown evidence of crashing that early).
+LONG WINAPI CrashDiagFilter(EXCEPTION_POINTERS *info) {
+    const DWORD code = info->ExceptionRecord->ExceptionCode;
+    const void *addr = info->ExceptionRecord->ExceptionAddress;
+    std::fprintf(stderr, "[crash-filter] >>> unhandled exception 0x%08lX at %p\n",
+                 static_cast<unsigned long>(code), addr);
+    std::fflush(stderr);
+
+    HMODULE mod = nullptr;
+    char modPath[MAX_PATH] = {0};
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           reinterpret_cast<LPCSTR>(addr), &mod) &&
+        GetModuleFileNameA(mod, modPath, MAX_PATH)) {
+        const auto offset = reinterpret_cast<uintptr_t>(addr) -
+                            reinterpret_cast<uintptr_t>(mod);
+        std::fprintf(stderr, "[crash-filter] >>> module: %s + 0x%llx\n", modPath,
+                     static_cast<unsigned long long>(offset));
+        std::fflush(stderr);
+    } else {
+        std::fprintf(stderr, "[crash-filter] >>> module: <could not resolve>\n");
+        std::fflush(stderr);
+    }
+
+    HANDLE process = GetCurrentProcess();
+    HANDLE thread = GetCurrentThread();
+    if (SymInitialize(process, nullptr, TRUE)) {
+        CONTEXT *ctx = info->ContextRecord;
+        STACKFRAME64 frame{};
+#if defined(_M_X64)
+        DWORD machine = IMAGE_FILE_MACHINE_AMD64;
+        frame.AddrPC.Offset = ctx->Rip;
+        frame.AddrFrame.Offset = ctx->Rbp;
+        frame.AddrStack.Offset = ctx->Rsp;
+#else
+        DWORD machine = IMAGE_FILE_MACHINE_I386;
+        frame.AddrPC.Offset = ctx->Eip;
+        frame.AddrFrame.Offset = ctx->Ebp;
+        frame.AddrStack.Offset = ctx->Esp;
+#endif
+        frame.AddrPC.Mode = AddrModeFlat;
+        frame.AddrFrame.Mode = AddrModeFlat;
+        frame.AddrStack.Mode = AddrModeFlat;
+        std::fprintf(stderr, "[crash-filter] >>> stack:\n");
+        std::fflush(stderr);
+        for (int i = 0; i < 32; ++i) {
+            if (!StackWalk64(machine, process, thread, &frame, ctx, nullptr,
+                             SymFunctionTableAccess64, SymGetModuleBase64, nullptr))
+                break;
+            if (frame.AddrPC.Offset == 0) break;
+            char symBuf[sizeof(SYMBOL_INFO) + MAX_SYM_NAME];
+            auto *sym = reinterpret_cast<SYMBOL_INFO *>(symBuf);
+            sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+            sym->MaxNameLen = MAX_SYM_NAME;
+            DWORD64 disp = 0;
+            if (SymFromAddr(process, frame.AddrPC.Offset, &disp, sym)) {
+                std::fprintf(stderr, "[crash-filter]   #%d 0x%llx %s+0x%llx\n", i,
+                             static_cast<unsigned long long>(frame.AddrPC.Offset), sym->Name,
+                             static_cast<unsigned long long>(disp));
+            } else {
+                std::fprintf(stderr, "[crash-filter]   #%d 0x%llx <no symbol>\n", i,
+                             static_cast<unsigned long long>(frame.AddrPC.Offset));
+            }
+            std::fflush(stderr);
+        }
+        SymCleanup(process);
+    } else {
+        std::fprintf(stderr, "[crash-filter] >>> SymInitialize failed; no symbolized stack\n");
+        std::fflush(stderr);
+    }
+    // Never swallow the crash: let the OS proceed as if this filter did
+    // not exist, so ctest still observes a hard failure.
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+struct CrashFilterInstaller {
+    CrashFilterInstaller() {
+        SetUnhandledExceptionFilter(CrashDiagFilter);
+        std::fprintf(stderr, "[crash-filter] >>> installed at static-init\n");
+        std::fflush(stderr);
+    }
+} g_crashFilterInstaller;
+}  // namespace
+#endif  // _WIN32
+
 
 #include "ai_cores.h"
 #include "ai_generate.h"

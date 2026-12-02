@@ -30,6 +30,7 @@
 
 #include <chrono>
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -163,6 +164,12 @@ int main(int argc, char *argv[]) {
 
     // Installer provision mode: no QApplication, no window — init the DB
     // and exit. (init_only_main returns -1 when --init-only was not given.)
+    // R14 diagnostic (T2): print right at main() entry, before
+    // init_only_main is even called, so a hang anywhere inside
+    // init_only_main/init() (see server.cpp's diag() prints) is clearly
+    // distinguished from main() itself never being reached.
+    std::fprintf(stderr, "[app main] >>> main() entered (argc=%d)\n", argc);
+    std::fflush(stderr);
     const int init_rc = aims::server::init_only_main(argc, argv, exe_dir);
     if (init_rc >= 0) return init_rc;
 

@@ -30,6 +30,13 @@ target_link_libraries(aims_stage2_test PRIVATE aims_core GTest::gtest GTest::gte
 add_executable(aims_stage3_test test_stage3.cpp)
 target_include_directories(aims_stage3_test PRIVATE ../backend/src ${CMAKE_BINARY_DIR}/backend)
 target_link_libraries(aims_stage3_test PRIVATE aims_core GTest::gtest GTest::gtest_main)
+# R14 (T3): the crash diagnostic filter in test_stage3.cpp calls
+# SymInitialize/StackWalk64/SymFromAddr (DbgHelp) to symbolize the stack
+# at the point of the three known SEGFAULTs. DbgHelp.lib ships with the
+# Windows SDK; this does not touch any hardening flag.
+if(WIN32)
+    target_link_libraries(aims_stage3_test PRIVATE DbgHelp)
+endif()
 
 add_executable(aims_stage4_test test_stage4.cpp
   ../backend/src/controllers/controller_common.cpp)

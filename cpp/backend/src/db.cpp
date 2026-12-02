@@ -1,5 +1,6 @@
 // Database layer — see db.h.
 #include "db.h"
+#include <cstdio>
 
 #include <sqlite3.h>
 
@@ -259,8 +260,27 @@ std::optional<std::string> Db::query_scalar(const std::string &sql, const Params
     if (!row || row->empty() || !(*row)[0]) return std::nullopt;
     return (*row)[0];
 }
+namespace {
+// R14 diagnostic (T2): Db::open() is one of the four candidate stalls
+// inside app_init_only. The suspect sub-steps are the ones that touch
+// the filesystem or a C library that can block: create_directories
+// (parent dir) and sqlite3_open (file lock / path creation). These
+// prints bracket exactly those two calls so a stuck run shows which one
+// started and did not finish, instead of leaving Db::open() as one
+// opaque unit the way server.cpp's "Db::open() enter"/"ok" pair already
+// does from the caller's side. What this proves: whether
+// create_directories or sqlite3_open is the step that does not return.
+// What it does NOT prove: *why* it blocks (e.g. an OS-level file lock
+// held by another process/thread) — only that it does.
+void diag(const char *stage) {
+    std::fprintf(stderr, "[db.cpp Db::open] >>> %s\n", stage);
+    std::fflush(stderr);
+}
+}  // namespace
+
 
 std::unique_ptr<Db> Db::open(const std::string &database_url) {
+    diag("entered");
     if (database_url.rfind("sqlite", 0) == 0) {
         std::string path = sqlite_path_from_url(database_url);
         if (path.empty() && database_url == "sqlite://") path = ":memory:";
@@ -268,16 +288,21 @@ std::unique_ptr<Db> Db::open(const std::string &database_url) {
         if (!path.empty() && path != ":memory:") {
             std::error_code ec;
             auto parent = std::filesystem::path(path).parent_path();
+            diag("create_directories() enter");
             if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+            diag("create_directories() ok");
         }
         sqlite3 *handle = nullptr;
+        diag("sqlite3_open() enter");
         int rc = sqlite3_open(path.empty() ? ":memory:" : path.c_str(), &handle);
+        diag(rc == SQLITE_OK ? "sqlite3_open() ok" : "sqlite3_open() failed");
         if (rc != SQLITE_OK) {
             if (handle) sqlite3_close(handle);
             return nullptr;
         }
         // Foreign keys on (Python enables them per-session via event listener).
         sqlite3_exec(handle, "PRAGMA foreign_keys=ON", nullptr, nullptr, nullptr);
+        diag("leaving (sqlite path, success)");
         return std::make_unique<SqliteDb>(handle, path);
     }
     if (database_url.rfind("postgres", 0) == 0) {

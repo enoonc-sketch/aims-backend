@@ -1,5 +1,6 @@
 // Shared backend startup — see server.h.
 #include "server.h"
+#include <cstdio>
 
 #include <chrono>
 #include <cstdlib>
@@ -18,29 +19,57 @@
 #include "seeds.h"
 
 namespace aims::server {
+namespace {
+// R14 diagnostic (T2): app_init_only (ctest) times out with zero stdout
+// and zero stderr (R13's wrapper confirmed the capture itself works —
+// it is aims.exe that prints nothing in 100 s). init() is the only place
+// that can silently block before write_install_report's first byte, and
+// it was silent even on failure paths that do print, because none of the
+// four steps below have any print of their own. fprintf+fflush(stderr)
+// (unbuffered) survives a SIGKILL/timeout kill the same way the T1
+// probes do. What this proves: which of the four steps was the last one
+// to *start* and whether it *finished* before the timeout. What it does
+// NOT prove: the reason a step blocks (e.g. a file lock inside
+// Db::open) — only that it did.
+void diag(const char *stage) {
+    std::fprintf(stderr, "[init_only] >>> %s\n", stage);
+    std::fflush(stderr);
+}
+}  // namespace
+
 
 bool init(const std::string &exe_dir, Settings &settings,
           std::unique_ptr<db::Db> &db) {
+    diag("init() entered");
     try {
+        diag("load_settings() enter");
         settings = aims::load_settings(exe_dir);
+        diag("load_settings() ok");
     } catch (const std::exception &e) {
         std::cerr << "configuration error: " << e.what() << std::endl;
         return false;
     }
+    diag("Db::open() enter");
     db = aims::db::Db::open(settings.database_url);
+    diag(db ? "Db::open() ok" : "Db::open() returned null");
     if (!db) {
         std::cerr << "cannot open database: " << settings.database_url << std::endl;
         return false;
     }
     if (settings.auto_init_db) {
+        diag("ensure_schema() enter");
         if (!aims::migrate::ensure_schema(*db)) return false;
+        diag("ensure_schema() ok");
         try {
+            diag("seeds::init_all() enter");
             aims::seeds::init_all(*db, settings);
+            diag("seeds::init_all() ok");
         } catch (const std::exception &e) {
             std::cerr << "seeding failed: " << e.what() << std::endl;
             return false;
         }
     }
+    diag("init() leaving (success)");
     return true;
 }
 
@@ -171,6 +200,7 @@ bool write_install_report(const Settings &settings, const std::string &path) {
 }
 
 int init_only_main(int argc, char **argv, const std::string &exe_dir) {
+    diag("init_only_main() entered");
     std::string report_path;
     bool init_only = false;
     for (int i = 1; i < argc; ++i) {
@@ -184,9 +214,11 @@ int init_only_main(int argc, char **argv, const std::string &exe_dir) {
         }
     }
     if (!init_only) return -1;
+    diag("init_only_main() calling init()");
     Settings settings;
     std::unique_ptr<db::Db> db;
     if (!init(exe_dir, settings, db)) return 1;
+    diag("init_only_main() init() returned true; writing report");
     return write_install_report(settings, report_path) ? 0 : 1;
 }
 

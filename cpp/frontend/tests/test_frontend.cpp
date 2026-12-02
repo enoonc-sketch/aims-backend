@@ -241,5 +241,33 @@ void FrontendTest::liveBackendSmoke() {
     QVERIFY(pollMs < 5000);
 }
 
-QTEST_MAIN(FrontendTest)
+// R14 diagnostic (T1a): QTEST_MAIN(FrontendTest) expands to a main() that
+// constructs QApplication and then calls QTest::qExec — both before any
+// of our code runs. If the hang is inside QApplication's constructor, the
+// static-init probe above (which runs before main()) would already have
+// printed, and we would see nothing after it — that is a real result, not
+// a gap. This custom main adds one more print strictly between "main()"
+// entered" and "QApplication about to construct", so a hang inside
+// QApplication construction is distinguished from a hang in process
+// entry/loader/other-TU static init (which would stop BEFORE this line).
+// What this proves: whether the process reached main() in this
+// translation unit at all. What it does NOT prove: which DLL or which
+// other static initializer (library/Qt/gtest/OpenSSL/curl/Drogon) is
+// responsible if we never get here — for that see the T1(c) loader-check
+// suggestion in the R14 task notes (workflow-side, not in this diff).
+int main(int argc, char *argv[]) {
+    std::fprintf(stderr, "[frontend_qt_test] >>> main entered\n");
+    std::fflush(stderr);
+    std::fprintf(stderr, "[frontend_qt_test] >>> about to construct QApplication\n");
+    std::fflush(stderr);
+    QApplication app(argc, argv);
+    std::fprintf(stderr, "[frontend_qt_test] >>> QApplication constructed; about to qExec\n");
+    std::fflush(stderr);
+    FrontendTest tc;
+    QTEST_SET_MAIN_SOURCE_PATH
+    const int rc = QTest::qExec(&tc, argc, argv);
+    std::fprintf(stderr, "[frontend_qt_test] >>> qExec returned %d\n", rc);
+    std::fflush(stderr);
+    return rc;
+}
 #include "test_frontend.moc"

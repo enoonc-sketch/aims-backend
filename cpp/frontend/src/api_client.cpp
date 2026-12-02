@@ -1,5 +1,6 @@
 // AIMS Qt frontend — ApiClient implementation.
 #include "api_client.h"
+#include <cstdio>
 
 #include <QEventLoop>
 #include <QFile>
@@ -14,6 +15,27 @@
 #include <QUrl>
 
 namespace aims {
+
+namespace {
+// R14 diagnostic (T1b): test_frontend.cpp's StartupProbe lives in the
+// *test* translation unit; static initialization order across
+// translation units is unspecified, so if the hang is actually in the
+// library's (aims_frontend_lib) own static init — this file, or another
+// one linked into it — the test-TU probe may never get a chance to run,
+// or may run and still leave us guessing which TU hung. This probe is a
+// second, independent data point in a *library* TU (api_client.cpp is
+// linked into every target that uses aims_frontend_lib, including
+// aims_frontend_test). What it proves: this library TU's static
+// initializers started running. What it does NOT prove: that they
+// finished, or that no other TU (Qt, gtest, OpenSSL, curl, Drogon) hung
+// first — only relative print order across the whole log tells us that.
+struct ApiClientStartupProbe {
+    ApiClientStartupProbe() {
+        std::fprintf(stderr, "[aims_frontend_lib] >>> static-init: api_client.cpp TU\n");
+        std::fflush(stderr);
+    }
+} g_apiClientStartupProbe;
+}  // namespace
 
 namespace {
 constexpr int kRefreshLeadMs = 60000;  // refresh ~1 min before expiry (web parity)
