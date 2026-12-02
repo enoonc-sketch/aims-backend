@@ -25,11 +25,26 @@ def run_init(binary, env_file, report):
     env = dict(os.environ)
     env["AIMS_ENV_FILE"] = str(env_file)
     env.pop("AIMS_CPP_PORT", None)
-    proc = subprocess.run(
-        [str(binary), "--init-only", "--report", str(report)],
-        env=env, capture_output=True, text=True, timeout=120,
-    )
-    return proc
+    try:
+        proc = subprocess.run(
+            [str(binary), "--init-only", "--report", str(report)],
+            env=env, capture_output=True, text=True, timeout=100,
+        )
+        return proc
+    except subprocess.TimeoutExpired as e:
+        # R13 diagnostic (T2): capture_output=True + a subprocess timeout
+        # smaller than ctest's own TIMEOUT 120 means the child is killed
+        # before ctest's deadline, but TimeoutExpired's __str__ does not
+        # include.stdout/.stderr, so whatever the binary printed before
+        # the kill was silently discarded (CI #23: zero output logged for
+        # app_init_only). Print what was captured so a future timeout is
+        # not another blank page.
+        print(f"[smoke_init_only] TIMEOUT after {e.timeout}s running: {e.cmd}",
+            file=sys.stderr)
+        print(f"[smoke_init_only] captured stdout:\n{e.stdout}", file=sys.stderr)
+        print(f"[smoke_init_only] captured stderr:\n{e.stderr}", file=sys.stderr)
+        sys.stderr.flush()
+        raise
 
 
 def check_case(binary, tmp, name, db_path, expect_first_login):

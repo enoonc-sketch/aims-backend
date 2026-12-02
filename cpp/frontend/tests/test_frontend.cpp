@@ -16,6 +16,24 @@
 #include "../src/single_instance.h"
 #include "../src/trend_chart.h"
 
+namespace {
+// R13 diagnostic (T1): the whole run can be killed by ctest's 300 s
+// timeout before QTEST_MAIN's qExec() ever prints its "Start testing of"
+// banner, which left CI #23 with zero bytes of evidence for where the
+// hang is. A global with static storage duration runs its constructor
+// during static initialization, strictly before main() and therefore
+// before the QApplication in QTEST_MAIN's generated main — so this print
+// survives a hang anywhere from process entry through QApplication
+// construction. fprintf+fflush (unbuffered) matches init()/cleanup()
+// below so a SIGKILL-by-timeout still leaves the line on the runner log.
+struct StartupProbe {
+ StartupProbe() {
+ std::fprintf(stderr, "[frontend_qt_test] >>> static-init: before main()/QApplication\n");
+ std::fflush(stderr);
+}
+} g_startupProbe;
+} // namespace
+
 using namespace aims;
 
 namespace {

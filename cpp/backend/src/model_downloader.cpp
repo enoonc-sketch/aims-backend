@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <stdexcept>
 #include <fstream>
 #include <thread>
 
@@ -19,9 +20,23 @@ namespace {
 
 struct Sha256 {
     EVP_MD_CTX *ctx = nullptr;
+ // R13 fix (T3): EVP_MD_CTX_new()/EVP_DigestInit_ex() return values were
+ // never checked. On first call in the Windows/MSVC+vcpkg OpenSSL build
+ // ctx comes back null (provider/context allocation failure), and the
+ // unchecked EVP_DigestInit_ex(nullptr,...) right below dereferences
+ // it — a SEGFAULT on the very first Sha256 in the process, matching
+ // CI #23's zero-output crashes in Downloader.Sha256KnownVectors (first
+ // call: sha256_bytes("")), Downloader.ResumeAndHash (first call:
+ // download_binary -> whole_file_sha), and AiCores.ScanLocalRegistersGguf
+ // (scan_local_models -> dl::sha256_file on the first.gguf found).
     Sha256() {
         ctx = EVP_MD_CTX_new();
-        EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr);
+ if (!ctx) throw std::runtime_error("EVP_MD_CTX_new() failed（无法分配 SHA-256 上下文）");
+ if (EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr)!= 1) {
+ EVP_MD_CTX_free(ctx);
+ ctx = nullptr;
+ throw std::runtime_error("EVP_DigestInit_ex() failed（SHA-256 初始化失败）");
+}
     }
     ~Sha256() { EVP_MD_CTX_free(ctx); }
     void update(const void *data, size_t len) { EVP_DigestUpdate(ctx, data, len); }

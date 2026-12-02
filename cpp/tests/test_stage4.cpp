@@ -196,17 +196,24 @@ TEST(SsrfGuard, PublicUrlValidation) {
     EXPECT_THROW(ssrf::validate_public_url("http://metadata.google.internal/"),
                  std::invalid_argument);
     // A public host passes the scheme/host checks (DNS is resolved inside).
-    // NOTE: literal public IP, not example.com — this sandbox's DNS maps
-    // example.com to CGNAT 198.18.112.84, which validate_public_url must
-    // now (correctly) reject, so example.com is no longer a stable
-    // "public host" fixture here.
+ // NOTE: literal public IP, not example.com — a hostname's live DNS
+ // answer is not a stable test fixture across environments; see below.
     EXPECT_NO_THROW(ssrf::validate_public_url("https://8.8.8.8/api"));
-    // And the sandbox mapping itself must be rejected, field-prefixed,
-    // exactly like Python: "base_url 指向内网/保留地址（198.18.112.84）。…".
-    EXPECT_THROW(ssrf::validate_public_url("https://example.com/api", "base_url"),
+ // R13 fix (T4/SsrfGuard): this assertion assumed example.com resolves
+ // to the CGNAT address 198.18.112.84 in every environment. It did in
+ // the sandbox this test was written in, but not on the Windows CI
+ // runner (CI #23: example.com resolved to its real public IP there,
+ // so validate_public_url correctly did NOT throw — the test's network
+ // assumption was wrong, not validate_public_url, which only ever acts
+ // on whatever resolve_host() returns). Use a literal private-range IP
+ // instead of a hostname, so the case is deterministic everywhere and
+ // does not depend on any live DNS answer.
+ EXPECT_THROW(ssrf::validate_public_url("https://198.18.112.84/api", "base_url"),
                  std::invalid_argument);
+ // The field-prefixed message must still be exactly like Python:
+ // "base_url 指向内网/保留地址（198.18.112.84）。…".
     try {
-        ssrf::validate_public_url("https://example.com/api", "base_url");
+ ssrf::validate_public_url("https://198.18.112.84/api", "base_url");
         FAIL() << "expected SSRFError";
     } catch (const std::invalid_argument &e) {
         EXPECT_NE(std::string(e.what()).find("base_url 指向内网/保留地址"),
