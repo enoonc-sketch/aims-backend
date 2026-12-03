@@ -1,15 +1,28 @@
-// Database layer — see db.h.
+// Database layer — thread-safe SQLite (WAL + busy_timeout + online backup) and PostgreSQL.
 #include "db.h"
+
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <mutex>
 
 #include <sqlite3.h>
 
 #include <pqxx/pqxx>
 
-#include <filesystem>
-
 namespace aims::db {
 namespace {
+
+bool diag_enabled() {
+    const char *v = std::getenv("AIMS_DIAG");
+    return v != nullptr && std::string(v) == "1";
+}
+
+void diag(const char *stage) {
+    if (!diag_enabled()) return;
+    std::fprintf(stderr, "[db.cpp Db::open] >>> %s\n", stage);
+    std::fflush(stderr);
+}
 
 // ---------------------------------------------------------------- SQLite ---
 class SqliteDb : public Db {
@@ -17,13 +30,23 @@ public:
     explicit SqliteDb(sqlite3 *handle, std::string path)
         : handle_(handle), path_(std::move(path)) {}
     ~SqliteDb() override {
-        if (handle_) sqlite3_close(handle_);
+        std::lock_guard<std::recursive_mutex> lk(mu_);
+        if (handle_) {
+            if (!path_.empty() && path_ != ":memory:") {
+                // Flush WAL cleanly on shutdown so no stale -wal file lingers.
+                sqlite3_wal_checkpoint_v2(handle_, nullptr, SQLITE_CHECKPOINT_TRUNCATE,
+                                          nullptr, nullptr);
+            }
+            sqlite3_close(handle_);
+            handle_ = nullptr;
+        }
     }
 
     bool is_sqlite() const override { return true; }
     std::string sqlite_path() const override { return path_; }
 
     bool exec(const std::string &sql) override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         char *err = nullptr;
         int rc = sqlite3_exec(handle_, sql.c_str(), nullptr, nullptr, &err);
         if (rc != SQLITE_OK) {
@@ -35,6 +58,7 @@ public:
     }
 
     bool exec_params(const std::string &sql, const Params &params) override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         sqlite3_stmt *stmt = nullptr;
         if (sqlite3_prepare_v2(handle_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
             last_error_ = sqlite3_errmsg(handle_);
@@ -51,6 +75,7 @@ public:
     }
 
     std::vector<Row> query(const std::string &sql, const Params &params = {}) override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         std::vector<Row> out;
         sqlite3_stmt *stmt = nullptr;
         if (sqlite3_prepare_v2(handle_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
@@ -63,6 +88,7 @@ public:
             int rc = sqlite3_step(stmt);
             if (rc == SQLITE_ROW) {
                 Row row;
+                row.reserve(static_cast<size_t>(ncol));
                 for (int i = 0; i < ncol; ++i) {
                     if (sqlite3_column_type(stmt, i) == SQLITE_NULL) {
                         row.push_back(std::nullopt);
@@ -83,12 +109,51 @@ public:
         return out;
     }
 
-    int64_t last_insert_rowid() override { return sqlite3_last_insert_rowid(handle_); }
-    int64_t changes() override { return sqlite3_changes(handle_); }
-    bool begin() override { return exec("BEGIN"); }
+    int64_t last_insert_rowid() override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
+        return sqlite3_last_insert_rowid(handle_);
+    }
+    int64_t changes() override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
+        return sqlite3_changes(handle_);
+    }
+    bool begin() override { return exec("BEGIN IMMEDIATE"); }
     bool commit() override { return exec("COMMIT"); }
     bool rollback() override { return exec("ROLLBACK"); }
-    std::string last_error() const override { return last_error_; }
+    std::string last_error() const override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
+        return last_error_;
+    }
+
+    bool backup_to(const std::string &dest_path) override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
+        if (!handle_ || dest_path.empty()) return false;
+        std::error_code ec;
+        auto parent = std::filesystem::path(dest_path).parent_path();
+        if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+
+        sqlite3 *dest = nullptr;
+        if (sqlite3_open(dest_path.c_str(), &dest) != SQLITE_OK) {
+            last_error_ = dest ? sqlite3_errmsg(dest) : "cannot open backup destination";
+            if (dest) sqlite3_close(dest);
+            return false;
+        }
+        sqlite3_backup *bk = sqlite3_backup_init(dest, "main", handle_, "main");
+        if (!bk) {
+            last_error_ = sqlite3_errmsg(dest);
+            sqlite3_close(dest);
+            return false;
+        }
+        int rc = sqlite3_backup_step(bk, -1);
+        int fin_rc = sqlite3_backup_finish(bk);
+        if (rc != SQLITE_DONE || fin_rc != SQLITE_OK) {
+            last_error_ = sqlite3_errmsg(dest);
+            sqlite3_close(dest);
+            return false;
+        }
+        sqlite3_close(dest);
+        return true;
+    }
 
 private:
     void bind_all(sqlite3_stmt *stmt, const Params &params) {
@@ -103,6 +168,7 @@ private:
         }
     }
 
+    mutable std::recursive_mutex mu_;
     sqlite3 *handle_;
     std::string path_;
     std::string last_error_;
@@ -116,6 +182,7 @@ public:
     bool is_sqlite() const override { return false; }
 
     bool exec(const std::string &sql) override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         try {
             with_tx([&](pqxx::work &tx) {
                 pqxx::result r = tx.exec(sql);
@@ -129,6 +196,7 @@ public:
     }
 
     bool exec_params(const std::string &sql, const Params &params) override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         try {
             with_tx([&](pqxx::work &tx) {
                 pqxx::result r = tx.exec(rewrite(sql), to_pqxx(params));
@@ -142,6 +210,7 @@ public:
     }
 
     std::vector<Row> query(const std::string &sql, const Params &params = {}) override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         std::vector<Row> out;
         try {
             with_tx([&](pqxx::work &tx) {
@@ -165,6 +234,7 @@ public:
     }
 
     int64_t last_insert_rowid() override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         auto rows = query("SELECT lastval()");
         if (rows.empty() || rows[0].empty() || !rows[0][0]) return 0;
         try {
@@ -173,8 +243,12 @@ public:
             return 0;
         }
     }
-    int64_t changes() override { return last_changes_; }
+    int64_t changes() override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
+        return last_changes_;
+    }
     bool begin() override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         if (tx_) return false;
         try {
             tx_ = std::make_unique<pqxx::work>(conn_);
@@ -185,6 +259,7 @@ public:
         }
     }
     bool commit() override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         if (!tx_) return false;
         try {
             tx_->commit();
@@ -197,16 +272,18 @@ public:
         return true;
     }
     bool rollback() override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         if (!tx_) return false;
         tx_->abort();
         tx_.reset();
         return true;
     }
-    std::string last_error() const override { return last_error_; }
+    std::string last_error() const override {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
+        return last_error_;
+    }
 
 private:
-    // Run `f` inside the held transaction when one exists, otherwise inside a
-    // fresh short-lived transaction that commits on success.
     template <typename F>
     void with_tx(F &&f) {
         if (tx_) {
@@ -236,6 +313,7 @@ private:
         return out;
     }
 
+    mutable std::recursive_mutex mu_;
     pqxx::connection conn_;
     std::unique_ptr<pqxx::work> tx_;
     std::string last_error_;
@@ -260,24 +338,6 @@ std::optional<std::string> Db::query_scalar(const std::string &sql, const Params
     if (!row || row->empty() || !(*row)[0]) return std::nullopt;
     return (*row)[0];
 }
-namespace {
-// R14 diagnostic (T2): Db::open() is one of the four candidate stalls
-// inside app_init_only. The suspect sub-steps are the ones that touch
-// the filesystem or a C library that can block: create_directories
-// (parent dir) and sqlite3_open (file lock / path creation). These
-// prints bracket exactly those two calls so a stuck run shows which one
-// started and did not finish, instead of leaving Db::open() as one
-// opaque unit the way server.cpp's "Db::open() enter"/"ok" pair already
-// does from the caller's side. What this proves: whether
-// create_directories or sqlite3_open is the step that does not return.
-// What it does NOT prove: *why* it blocks (e.g. an OS-level file lock
-// held by another process/thread) — only that it does.
-void diag(const char *stage) {
-    std::fprintf(stderr, "[db.cpp Db::open] >>> %s\n", stage);
-    std::fflush(stderr);
-}
-}  // namespace
-
 
 std::unique_ptr<Db> Db::open(const std::string &database_url) {
     diag("entered");
@@ -285,7 +345,8 @@ std::unique_ptr<Db> Db::open(const std::string &database_url) {
         std::string path = sqlite_path_from_url(database_url);
         if (path.empty() && database_url == "sqlite://") path = ":memory:";
         if (path.empty() && database_url.rfind("sqlite:///:memory:", 0) == 0) path = ":memory:";
-        if (!path.empty() && path != ":memory:") {
+        const bool is_file = !path.empty() && path != ":memory:";
+        if (is_file) {
             std::error_code ec;
             auto parent = std::filesystem::path(path).parent_path();
             diag("create_directories() enter");
@@ -300,8 +361,32 @@ std::unique_ptr<Db> Db::open(const std::string &database_url) {
             if (handle) sqlite3_close(handle);
             return nullptr;
         }
-        // Foreign keys on (Python enables them per-session via event listener).
-        sqlite3_exec(handle, "PRAGMA foreign_keys=ON", nullptr, nullptr, nullptr);
+        // Industrial durability & concurrency PRAGMAs:
+        // - busy_timeout=5000 prevents SQLITE_BUSY under concurrent UI + Modbus ingest
+        // - foreign_keys=ON enforces relational integrity
+        // - WAL + synchronous=NORMAL gives crash safety with high write throughput
+        sqlite3_busy_timeout(handle, 5000);
+        sqlite3_exec(handle, "PRAGMA foreign_keys=ON;", nullptr, nullptr, nullptr);
+        sqlite3_exec(handle, "PRAGMA temp_store=MEMORY;", nullptr, nullptr, nullptr);
+        sqlite3_exec(handle, "PRAGMA cache_size=-16000;", nullptr, nullptr, nullptr);
+        if (is_file) {
+            sqlite3_exec(handle, "PRAGMA journal_mode=WAL;", nullptr, nullptr, nullptr);
+            sqlite3_exec(handle, "PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
+            // Quick integrity check on startup; log if corruption is detected.
+            sqlite3_stmt *chk = nullptr;
+            if (sqlite3_prepare_v2(handle, "PRAGMA quick_check(1);", -1, &chk, nullptr) == SQLITE_OK) {
+                if (sqlite3_step(chk) == SQLITE_ROW) {
+                    const unsigned char *res = sqlite3_column_text(chk, 0);
+                    if (res && std::string(reinterpret_cast<const char *>(res)) != "ok") {
+                        std::fprintf(stderr,
+                                     "[db.cpp] WARNING: SQLite quick_check reported: %s\n",
+                                     reinterpret_cast<const char *>(res));
+                        std::fflush(stderr);
+                    }
+                }
+                sqlite3_finalize(chk);
+            }
+        }
         diag("leaving (sqlite path, success)");
         return std::make_unique<SqliteDb>(handle, path);
     }

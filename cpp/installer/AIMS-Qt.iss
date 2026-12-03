@@ -28,6 +28,7 @@
 
 #define MyAppName "AIMS 设备智能运维系统"
 #define MyAppShortName "AIMS"
+#define MyAppPublisher "AIMS"
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif

@@ -1,9 +1,4 @@
-// Database layer — one interface, two backends.
-//
-// SQLite (sqlite3 C API) is the standalone/EXE backend and the one exercised
-// by the comparison tests. PostgreSQL (libpqxx) compiles and connects through
-// the same interface; the sandbox has no PG server, so PG is only verified to
-// fail cleanly on connect (see tests/test_db.cpp).
+// Database layer — one thread-safe interface, two backends (SQLite WAL / PostgreSQL).
 //
 // Values flow as strings: integers are decimal text, datetimes are the
 // "YYYY-MM-DD HH:MM:SS[.ffffff]" strings Python stores (see util_time).
@@ -46,6 +41,12 @@ public:
     virtual bool commit() = 0;
     virtual bool rollback() = 0;
     virtual std::string last_error() const = 0;
+
+    // Atomic online backup (implemented via sqlite3_backup API for SQLite).
+    virtual bool backup_to(const std::string &dest_path) {
+        (void)dest_path;
+        return false;
+    }
 
     // Convenience: first row / first cell.
     std::optional<Row> query_one(const std::string &sql, const Params &params = {});

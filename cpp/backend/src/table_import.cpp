@@ -7,6 +7,11 @@
 
 #ifndef _WIN32
 #include <iconv.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #endif
 
 #include <zlib.h>
@@ -43,19 +48,41 @@ uint32_t zip_get32(const std::string &s, size_t off) {
            (static_cast<uint32_t>(static_cast<unsigned char>(s[off + 3])) << 24);
 }
 
+constexpr size_t kMaxZipEntryInflateBytes = 64u * 1024 * 1024;
+
 bool inflate_bytes(const std::string &in, std::string &out, size_t expected) {
     out.clear();
-    out.resize(expected);
+    if (expected > kMaxZipEntryInflateBytes) return false;
     z_stream zs{};
     zs.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(in.data()));
-    zs.avail_in = static_cast<uInt>(in.size());
-    zs.next_out = reinterpret_cast<Bytef *>(out.data());
-    zs.avail_out = static_cast<uInt>(expected);
+    zs.avail_in = static_cast<uInt>(std::min<size_t>(in.size(), UINT32_MAX));
     if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) return false;
-    int rc = inflate(&zs, Z_FINISH);
+    std::string buf;
+    buf.reserve(std::min<size_t>(expected, 256u * 1024));
+    unsigned char chunk[32768];
+    int rc = Z_OK;
+    do {
+        zs.next_out = chunk;
+        zs.avail_out = sizeof(chunk);
+        const uLong before_out = zs.total_out;
+        rc = inflate(&zs, Z_NO_FLUSH);
+        if (rc != Z_OK && rc != Z_STREAM_END && rc != Z_BUF_ERROR) {
+            inflateEnd(&zs);
+            return false;
+        }
+        const size_t produced = sizeof(chunk) - zs.avail_out;
+        if (buf.size() + produced > kMaxZipEntryInflateBytes) {
+            inflateEnd(&zs);
+            return false;
+        }
+        buf.append(reinterpret_cast<char *>(chunk), produced);
+        if (rc == Z_BUF_ERROR && zs.total_out == before_out) {
+            inflateEnd(&zs);
+            return false;
+        }
+    } while (rc != Z_STREAM_END);
     inflateEnd(&zs);
-    if (rc != Z_STREAM_END && rc != Z_OK) return false;
-    out.resize(zs.total_out);
+    out = std::move(buf);
     return true;
 }
 
@@ -120,11 +147,13 @@ std::vector<std::vector<std::string>> parse_sheet_xml(
                 std::string txt;
                 size_t tp = 0;
                 while (true) {
-                    size_t ts = is.find("<t>", tp);
+                    size_t ts = is.find("<t", tp);
                     if (ts == std::string::npos) break;
-                    size_t te = is.find("</t>", ts);
+                    size_t gt = is.find('>', ts);
+                    if (gt == std::string::npos) break;
+                    size_t te = is.find("</t>", gt);
                     if (te == std::string::npos) break;
-                    txt += is.substr(ts + 3, te - ts - 3);
+                    txt += is.substr(gt + 1, te - gt - 1);
                     tp = te + 4;
                 }
                 row.push_back(xml_unescape(txt));
@@ -160,11 +189,13 @@ std::vector<std::string> parse_shared_strings(const std::string &xml) {
         std::string txt;
         size_t tp = 0;
         while (true) {
-            size_t ts = si.find("<t>", tp);
+            size_t ts = si.find("<t", tp);
             if (ts == std::string::npos) break;
-            size_t te = si.find("</t>", ts);
+            size_t gt = si.find('>', ts);
+            if (gt == std::string::npos) break;
+            size_t te = si.find("</t>", gt);
             if (te == std::string::npos) break;
-            txt += si.substr(ts + 3, te - ts - 3);
+            txt += si.substr(gt + 1, te - gt - 1);
             tp = te + 4;
         }
         out.push_back(xml_unescape(txt));
@@ -189,9 +220,26 @@ bool gbk_to_utf8(const std::string &in, std::string &out) {
     out = buf;
     return true;
 #else
-    (void)in;
-    (void)out;
-    return false;
+    if (in.empty()) {
+        out.clear();
+        return true;
+    }
+    int wlen = MultiByteToWideChar(936, MB_ERR_INVALID_CHARS, in.data(),
+                                   static_cast<int>(in.size()), nullptr, 0);
+    if (wlen <= 0) return false;
+    std::wstring wide(static_cast<size_t>(wlen), L'\0');
+    if (MultiByteToWideChar(936, MB_ERR_INVALID_CHARS, in.data(),
+                            static_cast<int>(in.size()), wide.data(), wlen) <= 0) {
+        return false;
+    }
+    int ulen = WideCharToMultiByte(CP_UTF8, 0, wide.data(), wlen, nullptr, 0, nullptr, nullptr);
+    if (ulen <= 0) return false;
+    std::string utf8(static_cast<size_t>(ulen), '\0');
+    if (WideCharToMultiByte(CP_UTF8, 0, wide.data(), wlen, utf8.data(), ulen, nullptr, nullptr) <= 0) {
+        return false;
+    }
+    out = std::move(utf8);
+    return true;
 #endif
 }
 
@@ -424,6 +472,10 @@ bool read_zip(const std::string &raw, std::map<std::string, std::string> &entrie
             return false;
         }
         if (name.empty() || name.back() == '/') continue;
+        if (name.find("..") != std::string::npos || name[0] == '/' || name[0] == '\\') {
+            err = "模板包包含非法路径条目，已拒绝。";
+            return false;
+        }
         if (lh_offset + 30 > raw.size() || raw.compare(lh_offset, 4, "PK\x03\x04") != 0) {
             err = "文件不是有效的 ZIP 容器。";
             return false;

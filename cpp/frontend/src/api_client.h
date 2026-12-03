@@ -38,6 +38,7 @@ public:
     QString accessToken() const { return accessToken_; }
     bool mustChangePassword() const { return mustChange_; }
     QString currentUser() const { return username_; }
+    bool isOnline() const { return online_; }
 
     // Page access from /auth/me "pages" (UI hint only — the backend enforces
     // every request). unrestricted = superuser or user without roles.
@@ -83,6 +84,8 @@ signals:
     void tokensChanged();
     // A request was refused with 403 (not the forced-password gate).
     void permissionDenied(const QString &path, const QString &detail);
+    // Emitted whenever backend reachability changes (for HMI header indicator).
+    void connectionStatusChanged(bool online, const QString &detail);
 
 private:
     ApiResult request(const QString &method, const QString &path,
@@ -91,6 +94,7 @@ private:
     void storeTokens(const QJsonObject &data);
     void clearTokens();
     void scheduleRefresh();
+    void setOnlineState(bool online, const QString &detail = {});
 
     QNetworkAccessManager nam_;
     QString baseUrl_ = QStringLiteral("http://127.0.0.1:8000/api/v1");
@@ -98,6 +102,7 @@ private:
     QString refreshToken_;
     QString username_;
     bool mustChange_ = false;
+    bool online_ = true;
     QSet<QString> pages_;
     bool pagesUnrestricted_ = false;  // deny-by-default until /auth/me answers
     bool refreshing_ = false;

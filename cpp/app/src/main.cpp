@@ -1,30 +1,24 @@
-// AIMS single-process app — Stage 6 (plan §3.2).
+// AIMS single-process industrial desktop app — Qt6 HMI + in-process HTTP backend.
 //
-// Startup order (exactly the plan's): Qt application -> init database
-// (migrate + seed, reused from the backend via server::init) -> start the
-// HTTP service in an in-process thread (same routes, same 127.0.0.1:PORT)
-// -> open the login window. The frontend's ApiClient points at the
-// in-process backend; no second process is ever spawned.
+// Startup order:
+//   1. CLI check (--help / --init-only)
+//   2. QApplication + rotating desktop log + saved industrial theme
+//   3. Single-instance lock (pokable via QLocalSocket)
+//   4. Database init (SQLite WAL / PostgreSQL, migrate + seed)
+//   5. In-process HTTP service thread (127.0.0.1:PORT)
+//   6. Login dialog -> 14-page Industrial HMI MainWindow
 //
-// Shutdown order is the reverse: Qt event loop exits -> stop the HTTP
-// service (drogon::app().quit()) -> join the HTTP thread -> release the
-// single-instance guard -> exit. The database handle outlives the HTTP
-// thread (controllers read it through app_context).
-//
-// CLI:
-//   aims [--minimized]            normal start (login window, then 14 pages)
-//   aims --init-only [--report <path>]
-//                                 installer provision mode: init the DB,
-//                                 write the install report JSON, exit.
-//                                 No window is created.
-//   aims --help                   usage, exit 0.
-//
-// Env:
-//   AIMS_BENCH=1  log stage timings to stderr (cold-start measurement;
-//                 see docs/install.md §baseline). Off by default.
+// Shutdown order is the strict reverse:
+//   Qt event loop exits -> stop HTTP -> join HTTP thread -> release lock -> close DB (WAL checkpoint).
 #include <QApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QMutex>
 #include <QSocketNotifier>
+#include <QStandardPaths>
 #include <QTcpSocket>
+#include <QTextStream>
 #include <QThread>
 #include <QtGlobal>
 
@@ -39,6 +33,7 @@
 #include <unistd.h>
 #endif
 
+#include "industrial_theme.h"
 #include "login_dialog.h"
 #include "main_window.h"
 #include "server.h"
@@ -50,6 +45,53 @@ using Clock = std::chrono::steady_clock;
 Clock::time_point g_t0;
 bool g_bench = false;
 
+QMutex g_logMutex;
+QString g_logPath;
+constexpr qint64 kMaxLogBytes = 5 * 1024 * 1024;  // 5 MB log rotation
+
+void desktopMessageHandler(QtMsgType type, const QMessageLogContext &, const QString &msg) {
+    const char *level = "INFO";
+    switch (type) {
+        case QtDebugMsg: level = "DEBUG"; break;
+        case QtInfoMsg: level = "INFO"; break;
+        case QtWarningMsg: level = "WARN"; break;
+        case QtCriticalMsg: level = "ERROR"; break;
+        case QtFatalMsg: level = "FATAL"; break;
+    }
+    const QString line = QStringLiteral("[%1] [%2] %3\n")
+                             .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs),
+                                  QString::fromLatin1(level), msg);
+    QMutexLocker lock(&g_logMutex);
+    if (!g_logPath.isEmpty()) {
+        QFile f(g_logPath);
+        if (f.size() >= kMaxLogBytes) {
+            const QString rotated = g_logPath + QStringLiteral(".1");
+            QFile::remove(rotated);
+            QFile::rename(g_logPath, rotated);
+        }
+        if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+            QTextStream ts(&f);
+            ts << line;
+        }
+    }
+    if (type >= QtWarningMsg || g_bench) {
+        std::fputs(line.toUtf8().constData(), stderr);
+        std::fflush(stderr);
+    }
+    if (type == QtFatalMsg) std::abort();
+}
+
+void installRotatingLog() {
+    QString logDir = qEnvironmentVariable("AIMS_LOG_DIR");
+    if (logDir.isEmpty()) {
+        logDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) +
+                 QStringLiteral("/logs");
+    }
+    QDir().mkpath(logDir);
+    g_logPath = logDir + QStringLiteral("/aims-desktop.log");
+    qInstallMessageHandler(&desktopMessageHandler);
+}
+
 void bench(const char *stage) {
     if (!g_bench) return;
     const auto ms =
@@ -58,10 +100,6 @@ void bench(const char *stage) {
     std::cerr << "[bench] " << stage << " " << ms << " ms" << std::endl;
 }
 
-// Wait until something accepts TCP on 127.0.0.1:port (the in-process HTTP
-// service is up) or the timeout expires. A plain TCP connect is enough:
-// the login dialog retries nothing, so the backend must be listening
-// before it opens.
 bool waitForBackend(int port, int timeoutMs) {
     const auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
     while (Clock::now() < deadline) {
@@ -77,23 +115,12 @@ bool waitForBackend(int port, int timeoutMs) {
 int g_signalFd[2] = {-1, -1};
 
 void onUnixSignal(int) {
-    // Async-signal-safe: only write() one byte.
     if (g_signalFd[1] >= 0) {
         const char b = 1;
         ::write(g_signalFd[1], &b, 1);
     }
 }
 
-// SIGTERM/SIGINT must quit the whole app, not just the HTTP service.
-// Drogon installs its own SIGTERM/SIGINT handler in run() (graceful HTTP
-// shutdown): on SIGTERM it stops the HTTP loop and returns — which is
-// enough for the standalone backend (main() then exits), but in this app
-// the Qt event loop would keep running with the login window open and the
-// process would ignore `kill` forever (verified 2026-11-25: SigCgt had
-// SIGTERM caught, process alive 4+ minutes after SIGTERM). So install our
-// handler AFTER the HTTP thread has started (so it wins over Drogon's),
-// and let it quit the Qt loop; the normal shutdown path below
-// (stop_http + join) still runs afterwards.
 void installQuitOnSignal(QApplication *app) {
     if (::pipe(g_signalFd) != 0) return;
     auto *notifier = new QSocketNotifier(g_signalFd[0], QSocketNotifier::Read, app);
@@ -101,11 +128,6 @@ void installQuitOnSignal(QApplication *app) {
         char b = 0;
         ::read(g_signalFd[0], &b, 1);
         qInfo("Received SIGTERM/SIGINT; quitting.");
-        // quit() alone cannot exit a modal dialog's nested event loop
-        // (e.g. the login dialog): close every top-level window first so
-        // login.exec() returns, then quit the main loop. The main window's
-        // closeEvent prompt is suppressed via setQuitting — otherwise a
-        // headless `kill` would stall on a dialog nobody can dismiss.
         aims::MainWindow::setQuitting(true);
         for (QWidget *w : QApplication::topLevelWidgets()) w->close();
         app->quit();
@@ -114,13 +136,11 @@ void installQuitOnSignal(QApplication *app) {
     std::signal(SIGINT, &onUnixSignal);
 }
 #else
-// Windows has no POSIX pipe()/read()/write() for signal forwarding and no
-// SIGTERM semantics: nothing to install; the Qt loop quits via the main
-// window close path.
 void installQuitOnSignal(QApplication *) {}
 #endif
 
-void printUsage() {    std::cout << "AIMS single-process app (Qt frontend + in-process HTTP backend)\n"
+void printUsage() {
+    std::cout << "AIMS single-process industrial app (Qt6 HMI + in-process HTTP backend)\n"
                  "\n"
                  "Usage:\n"
                  "  aims [--minimized]              start the desktop app\n"
@@ -135,7 +155,9 @@ void printUsage() {    std::cout << "AIMS single-process app (Qt frontend + in-p
                  "                          to the exe / working directory)\n"
                  "  AIMS_CPP_PORT=<port>  listen port (default: PORT from aims.env,\n"
                  "                          else 8000)\n"
-                 "  AIMS_BENCH=1          log startup stage timings to stderr\n";
+                 "  AIMS_LOG_DIR=<dir>    override desktop rotating log directory\n"
+                 "  AIMS_BENCH=1          log startup stage timings to stderr\n"
+                 "  AIMS_DIAG=1           enable low-level startup diagnostics\n";
 }
 
 }  // namespace
@@ -147,7 +169,6 @@ int main(int argc, char *argv[]) {
 
     std::string exe_dir;
     if (argc > 0) {
-        std::error_code ec;
         std::filesystem::path p(argv[0]);
         if (p.has_parent_path()) exe_dir = p.parent_path().string();
     }
@@ -162,34 +183,27 @@ int main(int argc, char *argv[]) {
         if (a == "--minimized") minimized = true;
     }
 
-    // Installer provision mode: no QApplication, no window — init the DB
-    // and exit. (init_only_main returns -1 when --init-only was not given.)
-    // R14 diagnostic (T2): print right at main() entry, before
-    // init_only_main is even called, so a hang anywhere inside
-    // init_only_main/init() (see server.cpp's diag() prints) is clearly
-    // distinguished from main() itself never being reached.
-    std::fprintf(stderr, "[app main] >>> main() entered (argc=%d)\n", argc);
-    std::fflush(stderr);
+    if (const char *d = std::getenv("AIMS_DIAG"); d && std::string(d) == "1") {
+        std::fprintf(stderr, "[app main] >>> main() entered (argc=%d)\n", argc);
+        std::fflush(stderr);
+    }
     const int init_rc = aims::server::init_only_main(argc, argv, exe_dir);
     if (init_rc >= 0) return init_rc;
 
     QApplication app(argc, argv);
     app.setApplicationName("AIMS");
-    app.setApplicationVersion("0.1.0-stage6");
+    app.setApplicationVersion("2.0.0-industrial");
     app.setOrganizationName("AIMS");
+    installRotatingLog();
+    aims::theme::applySavedTheme(app);
 
     aims::SingleInstance guard;
     if (!guard.acquire()) {
-        // No modal dialog here: a second instance must exit immediately,
-        // and a modal box would block forever with no user to dismiss it
-        // (e.g. offscreen / automated launch). The running instance is
-        // already poked to the front via QLocalSocket inside acquire().
         qWarning("AIMS is already running; activating the existing window.");
         return 0;
     }
 
-    // 1) Database first (migrate + seed, same code as the standalone
-    // backend). On failure the app exits before any window appears.
+    // 1) Database first (migrate + seed, SQLite WAL + integrity check).
     aims::Settings settings;
     std::unique_ptr<aims::db::Db> db;
     if (!aims::server::init(exe_dir, settings, db)) {
@@ -214,11 +228,9 @@ int main(int argc, char *argv[]) {
     }
     bench("backend-listening");
 
-    // SIGTERM/SIGINT -> quit the Qt loop (see installQuitOnSignal).
     installQuitOnSignal(&app);
 
-    // 3) Frontend talks to the in-process backend (never to a stale
-    // persisted address from a previous dev run).
+    // 3) Frontend talks to the in-process backend.
     aims::ApiClient api;
     api.setBaseUrl(QStringLiteral("http://127.0.0.1:%1/api/v1").arg(port));
 
@@ -244,7 +256,7 @@ int main(int argc, char *argv[]) {
     const int rc = app.exec();
 
     // Shutdown, reverse order: stop HTTP first, then join, then release.
-    // `db` outlives the HTTP thread (controllers read it via app_context).
+    // `db` outlives the HTTP thread and checkpoints WAL in ~SqliteDb().
     aims::server::stop_http();
     httpThread.join();
     guard.release();

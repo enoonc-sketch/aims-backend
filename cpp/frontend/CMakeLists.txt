@@ -1,11 +1,11 @@
-# AIMS C++ frontend — Stage 6: Qt Widgets, 14 pages, Qt Charts.
+# AIMS C++ frontend — Industrial Qt6 Widgets HMI (14 pages, interactive Qt Charts).
 # Charts come from the system Qt 6.4.2 (apt qt6-charts-dev); the backend
 # vcpkg manifest (cpp/vcpkg.json) is NOT touched for frontend deps.
 # Standalone configure (fast iteration) is supported; as a subdirectory
 # of cpp/ the top-level project() applies instead.
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   cmake_minimum_required(VERSION 3.25)
-  project(aims_frontend_standalone VERSION 0.1.0 LANGUAGES CXX)
+  project(aims_frontend_standalone VERSION 2.0.0 LANGUAGES CXX)
   set(CMAKE_CXX_STANDARD 20)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
   set(CMAKE_CXX_EXTENSIONS OFF)
@@ -24,6 +24,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Network Charts Test)
 # against a remote backend.
 add_library(aims_frontend_lib STATIC
     src/api_client.cpp
+    src/industrial_theme.cpp
     src/trend_chart.cpp
     src/pages.cpp
     src/login_dialog.cpp
@@ -60,15 +61,5 @@ set_target_properties(aims_frontend_test PROPERTIES
 add_test(NAME frontend_qt_test COMMAND aims_frontend_test)
 set_tests_properties(frontend_qt_test PROPERTIES
     TIMEOUT 300
-    # R16 fix (CI #28): Qt Test printed NOTHING in the #28 log — no banner,
-    # no PASS/FAIL!/Totals — yet qExec returned 1. On Windows,
-    # QPlainTestLogger sends all output to OutputDebugStringA when the
-    # process has no console window (Qt 6.8 qplaintestlogger.cpp
-    # outputMessage; QtPrivate::shouldLogToStderr() is false under CTest
-    # on the runner), so CTest never sees it. QT_FORCE_STDERR_LOGGING=1
-    # is Qt's documented override (qlogging.cpp shouldLogToStderr) and
-    # forces the output onto stderr, where CTest captures it. This does
-    # NOT fix the one failing test itself — it makes the next run's log
-    # finally print its FAIL! line so R17 can fix the real failure.
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1"
 )

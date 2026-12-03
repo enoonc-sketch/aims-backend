@@ -1,6 +1,8 @@
 // AIMS Qt frontend — ApiClient implementation.
 #include "api_client.h"
+
 #include <cstdio>
+#include <cstdlib>
 
 #include <QEventLoop>
 #include <QFile>
@@ -17,36 +19,27 @@
 namespace aims {
 
 namespace {
-// R14 diagnostic (T1b): test_frontend.cpp's StartupProbe lives in the
-// *test* translation unit; static initialization order across
-// translation units is unspecified, so if the hang is actually in the
-// library's (aims_frontend_lib) own static init — this file, or another
-// one linked into it — the test-TU probe may never get a chance to run,
-// or may run and still leave us guessing which TU hung. This probe is a
-// second, independent data point in a *library* TU (api_client.cpp is
-// linked into every target that uses aims_frontend_lib, including
-// aims_frontend_test). What it proves: this library TU's static
-// initializers started running. What it does NOT prove: that they
-// finished, or that no other TU (Qt, gtest, OpenSSL, curl, Drogon) hung
-// first — only relative print order across the whole log tells us that.
+constexpr int kRefreshLeadMs = 60000;  // refresh ~1 min before expiry (web parity)
+constexpr qint64 kMaxRefreshWaitMs = 24LL * 3600 * 1000;
+
 struct ApiClientStartupProbe {
     ApiClientStartupProbe() {
-        std::fprintf(stderr, "[aims_frontend_lib] >>> static-init: api_client.cpp TU\n");
-        std::fflush(stderr);
+        const char *diag = std::getenv("AIMS_DIAG");
+        if (diag && std::string(diag) == "1") {
+            std::fprintf(stderr, "[aims_frontend_lib] >>> static-init: api_client.cpp TU\n");
+            std::fflush(stderr);
+        }
     }
 } g_apiClientStartupProbe;
 }  // namespace
 
-namespace {
-constexpr int kRefreshLeadMs = 60000;  // refresh ~1 min before expiry (web parity)
-}
-
 ApiClient::ApiClient(QObject *parent) : QObject(parent) {
     QSettings s;
     baseUrl_ = s.value(QStringLiteral("api/endpoint"), baseUrl_).toString();
-    accessToken_ = s.value(QStringLiteral("api/access_token")).toString();
-    refreshToken_ = s.value(QStringLiteral("api/refresh_token")).toString();
-    mustChange_ = s.value(QStringLiteral("api/must_change_password"), false).toBool();
+    // Tokens stay in process memory only (never persisted in plaintext registry/INI).
+    // Clean up any legacy plaintext tokens from older builds.
+    s.remove(QStringLiteral("api/access_token"));
+    s.remove(QStringLiteral("api/refresh_token"));
     username_ = s.value(QStringLiteral("api/username")).toString();
     refreshTimer_ = new QTimer(this);
     refreshTimer_->setSingleShot(true);
@@ -60,6 +53,12 @@ void ApiClient::setBaseUrl(const QString &url) {
     baseUrl_ = url;
     QSettings s;
     s.setValue(QStringLiteral("api/endpoint"), url);
+}
+
+void ApiClient::setOnlineState(bool online, const QString &detail) {
+    if (online_ == online && detail.isEmpty()) return;
+    online_ = online;
+    emit connectionStatusChanged(online_, detail);
 }
 
 QString ApiClient::joinUrl(const QString &base, const QString &path) {
@@ -100,10 +99,6 @@ void ApiClient::storeTokens(const QJsonObject &data) {
         refreshToken_ = data.value(QStringLiteral("refresh_token")).toString();
     if (data.contains(QStringLiteral("must_change_password")))
         mustChange_ = data.value(QStringLiteral("must_change_password")).toBool();
-    QSettings s;
-    s.setValue(QStringLiteral("api/access_token"), accessToken_);
-    s.setValue(QStringLiteral("api/refresh_token"), refreshToken_);
-    s.setValue(QStringLiteral("api/must_change_password"), mustChange_);
     emit tokensChanged();
     scheduleRefresh();
 }
@@ -114,10 +109,6 @@ void ApiClient::clearTokens() {
     mustChange_ = false;
     pages_.clear();
     pagesUnrestricted_ = false;
-    QSettings s;
-    s.remove(QStringLiteral("api/access_token"));
-    s.remove(QStringLiteral("api/refresh_token"));
-    s.setValue(QStringLiteral("api/must_change_password"), false);
     if (refreshTimer_) refreshTimer_->stop();
     emit tokensChanged();
 }
@@ -128,7 +119,8 @@ void ApiClient::scheduleRefresh() {
     if (accessToken_.isEmpty() || refreshToken_.isEmpty()) return;
     const qint64 exp = jwtExpiryMs(accessToken_);
     if (exp <= 0) return;
-    const qint64 wait = qMax<qint64>(5000, exp - QDateTime::currentMSecsSinceEpoch() - kRefreshLeadMs);
+    const qint64 wait = qBound<qint64>(
+        5000, exp - QDateTime::currentMSecsSinceEpoch() - kRefreshLeadMs, kMaxRefreshWaitMs);
     refreshTimer_->start(static_cast<int>(wait));
 }
 
@@ -160,6 +152,7 @@ ApiResult ApiClient::request(const QString &method, const QString &path,
         reply->abort();
         reply->deleteLater();
         out.error = QStringLiteral("请求超时（%1 ms）").arg(timeoutMs);
+        setOnlineState(false, out.error);
         return out;
     }
     timer.stop();
@@ -170,8 +163,10 @@ ApiResult ApiClient::request(const QString &method, const QString &path,
     reply->deleteLater();
     if (netErr) {
         out.error = QStringLiteral("无法连接后端（%1）").arg(baseUrl_);
+        setOnlineState(false, out.error);
         return out;
     }
+    setOnlineState(true);
     const QJsonDocument doc = QJsonDocument::fromJson(out.raw);
     if (doc.isObject()) out.json = doc.object();
     else if (doc.isArray()) { out.array = doc.array(); out.isArray = true; }
@@ -212,18 +207,19 @@ ApiResult ApiClient::del(const QString &path, int timeoutMs) {
 ApiResult ApiClient::upload(const QString &path, const QString &filePath,
                             const QString &fieldName, int timeoutMs) {
     ApiResult out;
-    QFile file(filePath);
-    if (!file.open(QIODevice::ReadOnly)) {
+    auto *multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+    // Heap-allocate QFile parented to multi (stack QFile + setParent causes double-free).
+    auto *file = new QFile(filePath, multi);
+    if (!file->open(QIODevice::ReadOnly)) {
+        delete multi;
         out.error = QStringLiteral("打不开文件：%1").arg(filePath);
         return out;
     }
-    QHttpMultiPart *multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
     QHttpPart part;
     part.setHeader(QNetworkRequest::ContentDispositionHeader,
                    QStringLiteral("form-data; name=\"%1\"; filename=\"%2\"")
                        .arg(fieldName, QFileInfo(filePath).fileName()));
-    part.setBodyDevice(&file);
-    file.setParent(multi);
+    part.setBodyDevice(file);
     multi->append(part);
     QNetworkRequest req(QUrl(joinUrl(baseUrl_, path)));
     req.setRawHeader("Accept", "application/json");
@@ -239,14 +235,23 @@ ApiResult ApiClient::upload(const QString &path, const QString &filePath,
     timer.start(timeoutMs);
     loop.exec();
     if (!timer.isActive()) {
-        reply->abort(); reply->deleteLater();
+        reply->abort();
+        reply->deleteLater();
         out.error = QStringLiteral("上传超时");
+        setOnlineState(false, out.error);
         return out;
     }
     timer.stop();
     out.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     out.raw = reply->readAll();
+    const bool netErr = reply->error() != QNetworkReply::NoError && out.status == 0;
     reply->deleteLater();
+    if (netErr) {
+        out.error = QStringLiteral("上传失败：无法连接后端");
+        setOnlineState(false, out.error);
+        return out;
+    }
+    setOnlineState(true);
     const QJsonDocument doc = QJsonDocument::fromJson(out.raw);
     if (doc.isObject()) out.json = doc.object();
     else if (doc.isArray()) { out.array = doc.array(); out.isArray = true; }
@@ -306,8 +311,6 @@ ApiResult ApiClient::changePassword(const QString &current, const QString &next)
     ApiResult r = post("/auth/change-password", body);
     if (r.ok) {
         mustChange_ = false;
-        QSettings s;
-        s.setValue(QStringLiteral("api/must_change_password"), false);
         if (r.json.contains(QStringLiteral("access_token"))) storeTokens(r.json);
     }
     return r;
