@@ -27,6 +27,16 @@
 #  * Qt Charts: the frontend links Qt6::Charts. aqtinstall must install
 #    the `qtcharts` module (-m qtcharts); without it configure fails at
 #    find_package(Qt6 ... Charts). The Linux build uses apt qt6-charts-dev.
+#  * Qt runtime on PATH (R15, CI #26): Qt is installed by aqtinstall to
+#    ${{ runner.temp }}/qt, and ONLY Qt6_DIR was exported — the Qt `bin`
+#    dir was never added to PATH, and windeployqt runs only in the Package
+#    step, AFTER the tests. So during ctest neither aims.exe nor
+#    aims_frontend_test.exe could load Qt6Core.dll: the Windows loader
+#    shows a modal "Qt6Core.dll was not found" dialog BEFORE main(), the
+#    process prints nothing (not even the R13/R14 static-init probes) and
+#    sits there until the 300 s / 100 s timeout kills it. The aqtinstall
+#    step below now appends <qt>/bin to GITHUB_PATH (applies to every
+#    later step) and fails fast if Qt6Core.dll is not there.
 #  * vcpkg sqlite3: the manifest lists sqlite3, but the Linux local build
 #    found it missing from the installed set (manifest install failed on
 #    onnxruntime first). On Windows the manifest install runs fully, so
@@ -69,6 +79,16 @@ jobs:
           python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 `
             -m qtcharts --outputdir ${{ runner.temp }}/qt
           echo "Qt6_DIR=${{ runner.temp }}/qt/6.8.3/msvc2022_64/lib/cmake/Qt6" >> $env:GITHUB_ENV
+          # R15 (CI #26): the Qt DLLs must be loadable BEFORE the Tests
+          # step — without this, aims.exe / aims_frontend_test.exe die in
+          # the Windows loader (modal "Qt6Core.dll was not found" dialog,
+          # zero output, killed by timeout). GITHUB_PATH applies to all
+          # later steps in this job (Tests, Smoke, Package).
+          $qtBin = "${{ runner.temp }}/qt/6.8.3/msvc2022_64/bin"
+          if (-not (Test-Path "$qtBin/Qt6Core.dll")) { throw "Qt6Core.dll missing after aqtinstall at $qtBin" }
+          if (-not (Test-Path "$qtBin/Qt6Test.dll")) { throw "Qt6Test.dll missing after aqtinstall at $qtBin" }
+          "$qtBin" >> $env:GITHUB_PATH
+          Write-Host "Qt bin added to PATH: $qtBin"
 
       - name: "Install vcpkg dependencies (classic mode, no onnxruntime)"
         # microsoft/onnxruntime on GitHub returned 404 since 2026-11-17,
@@ -122,6 +142,33 @@ jobs:
 
       - name: Build
         run: cmake --build cpp/build --config Release -j 4
+
+      - name: "Pre-flight: Qt binaries actually start (fail fast, not 300 s silent)"
+        # R15 (CI #26): if a Qt DLL is still unresolvable, aims.exe /
+        # aims_frontend_test.exe hang in the Windows loader dialog with
+        # zero output until ctest's 300 s timeout. This step proves both
+        # binaries get past the loader in < 30 s each, so a future
+        # regression fails here loudly instead of burning the Tests step.
+        # aims --help exits 0 before QApplication (no window, no DB);
+        # aims_frontend_test -functions lists the Qt Test functions and
+        # exits (it does construct QApplication offscreen, so it also
+        # proves the offscreen platform plugin resolves).
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          where.exe Qt6Core.dll
+          where.exe Qt6Widgets.dll
+          where.exe Qt6Test.dll
+          $help = Start-Process -FilePath "cpp/build/app/Release/aims.exe" -ArgumentList @("--help") -PassThru -NoNewWindow
+          if (-not $help.WaitForExit(30000)) { Stop-Process -Id $help.Id -Force; throw "aims.exe --help did not exit in 30 s (loader dialog? missing DLL?)" }
+          if ($help.ExitCode -ne 0) { throw "aims.exe --help exited $($help.ExitCode)" }
+          Write-Host "aims.exe --help OK"
+          $t = Start-Process -FilePath "cpp/build/frontend/Release/aims_frontend_test.exe" -ArgumentList @("-functions") -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP/frontend-functions.log" -RedirectStandardError "$env:RUNNER_TEMP/frontend-functions.err.log"
+          if (-not $t.WaitForExit(30000)) { Stop-Process -Id $t.Id -Force; throw "aims_frontend_test -functions did not exit in 30 s (loader dialog? missing DLL?)" }
+          Get-Content "$env:RUNNER_TEMP/frontend-functions.log" -ErrorAction SilentlyContinue | Select-Object -First 5
+          Get-Content "$env:RUNNER_TEMP/frontend-functions.err.log" -ErrorAction SilentlyContinue | Select-Object -First 5
+          if ($t.ExitCode -ne 0) { throw "aims_frontend_test -functions exited $($t.ExitCode)" }
+          Write-Host "aims_frontend_test -functions OK"
 
       - name: Tests (GoogleTest + Qt Test + app --init-only smoke)
         env:
