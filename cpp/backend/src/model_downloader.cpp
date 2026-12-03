@@ -21,14 +21,12 @@ namespace {
 struct Sha256 {
     EVP_MD_CTX *ctx = nullptr;
  // R13 fix (T3): EVP_MD_CTX_new()/EVP_DigestInit_ex() return values were
- // never checked. On first call in the Windows/MSVC+vcpkg OpenSSL build
- // ctx comes back null (provider/context allocation failure), and the
- // unchecked EVP_DigestInit_ex(nullptr,...) right below dereferences
- // it — a SEGFAULT on the very first Sha256 in the process, matching
- // CI #23's zero-output crashes in Downloader.Sha256KnownVectors (first
- // call: sha256_bytes("")), Downloader.ResumeAndHash (first call:
- // download_binary -> whole_file_sha), and AiCores.ScanLocalRegistersGguf
- // (scan_local_models -> dl::sha256_file on the first.gguf found).
+ // never checked. Keep the checks as cheap defence-in-depth, but the
+ // "ctx comes back null on Windows" theory behind them is RULED OUT by
+ // CI #26: the three crashes are 0xC00000FD (STATUS_STACK_OVERFLOW, not a
+ // null deref 0xC0000005), and the JWT tests pass on the same runner using
+ // the same OpenSSL EVP calls (HMAC + EVP_sha256). The real crash is the
+ // 1 MiB stack buffer in update_file() below — see the note there.
     Sha256() {
         ctx = EVP_MD_CTX_new();
  if (!ctx) throw std::runtime_error("EVP_MD_CTX_new() failed（无法分配 SHA-256 上下文）");
@@ -42,7 +40,19 @@ struct Sha256 {
     void update(const void *data, size_t len) { EVP_DigestUpdate(ctx, data, len); }
     void update_file(const std::string &path) {
         std::ifstream in(path, std::ios::binary);
-        char buf[1024 * 1024];
+        // R15 fix (CI #26): this was `char buf[1024 * 1024]` — a 1 MiB
+        // array on the stack. Windows threads default to a 1 MiB stack
+        // (MSVC /STACK default, nothing overrides it in CMakeLists), so
+        // the array alone ate the whole stack and the first call faulted
+        // with STATUS_STACK_OVERFLOW (0xC00000FD) in all three stage-3
+        // tests that hash a file (Sha256KnownVectors via sha256_file,
+        // ResumeAndHash via whole_file_sha, ScanLocalRegistersGguf via
+        // sha256_file). Linux (8 MiB stack) never noticed. 64 KiB keeps
+        // streaming reads large (hash cost dominates) while leaving ~15/16
+        // of the Windows stack free. Verified locally: identical code
+        // segfaults under `ulimit -s 1024` with 1 MiB, passes with 64 KiB
+        // (see repro/ in cpp-fix-r15).
+        char buf[64 * 1024];
         while (in) {
             in.read(buf, sizeof(buf));
             std::streamsize n = in.gcount();
@@ -170,7 +180,10 @@ std::string whole_file_sha(const std::string &path) {
 void append_file(const std::string &src, const std::string &dst) {
     std::ifstream in(src, std::ios::binary);
     std::ofstream out(dst, std::ios::binary | std::ios::app);
-    char buf[1024 * 1024];
+    // R15 fix (CI #26): same 1 MiB -> 64 KiB stack-buffer fix as
+    // update_file() above (reached by ResumeAndHash on the 206 resume
+    // path; it would have faulted the same way once update_file was fixed).
+    char buf[64 * 1024];
     while (in) {
         in.read(buf, sizeof(buf));
         std::streamsize n = in.gcount();
