@@ -401,9 +401,17 @@ TEST(Downloader, ResumeAndHash) {
     auto res2 = dl::download_binary(server.url(), {}, dest, cfg);
     EXPECT_EQ(res2.size_bytes, static_cast<int64_t>(payload.size()));
     EXPECT_EQ(res2.sha256, dl::sha256_bytes(payload));
-    std::ifstream in(dest, std::ios::binary);
-    std::string got((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    EXPECT_EQ(got, payload);
+    {
+        // R16 fix (CI #28): the reader must be closed before remove()
+        // below. Windows refuses to delete a file that is still open
+        // (ERROR_SHARING_VIOLATION: "being used by another process");
+        // Linux unlinks open files happily, which is why this only
+        // failed on the Windows runner. Scoping the ifstream closes the
+        // handle at the end of the block.
+        std::ifstream in(dest, std::ios::binary);
+        std::string got((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        EXPECT_EQ(got, payload);
+    }
     std::filesystem::remove(dest);
     std::filesystem::remove(part);
     // Wrong expected hash is a failure.
