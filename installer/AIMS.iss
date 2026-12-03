@@ -371,8 +371,7 @@ begin
       if MsgBox(
           Format('本机已安装 AIMS %s，比本次安装包版本 %s 更新。' + #13#10 +
                  '用旧版安装包覆盖会回退程序文件并可能引发数据库结构不兼容。' + #13#10#13#10 +
-                 '确实要用旧版覆盖吗？（普通用户请选"否"并获取新版安装包）',
-                 [OldVersion, '{#AppVersion}']),
+                 '确实要用旧版覆盖吗？（普通用户请选"否"并获取新版安装包）', [OldVersion, '{#AppVersion}']),
           mbConfirmation, MB_YESNO) = IDNO then
       begin
         Result := False;  // 用户选择中止：InitializeSetup 返回 False 即取消安装
