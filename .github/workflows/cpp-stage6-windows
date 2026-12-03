@@ -1,0 +1,245 @@
+# AIMS C++ stage-6 packaging — Windows build + tests + single-process
+# smoke + Inno installer.
+# Runs ONLY on the qt-fullrewrite branch. Never touches main's workflows.
+# Supersedes cpp-stage0-windows.yml (stage-1 workflow, deleted in stage 6):
+# the product is now the single-process `aims` binary (Qt frontend +
+# in-process Drogon backend, plan §3.2), so CI builds it, runs ctest,
+# smoke-tests the real binary (offscreen), and packages it with
+# windeployqt + Inno Setup 6. If this goes red, Stage 6 is not done.
+#
+# Known risks (see stage 6 report §6 — NOT hidden):
+#  * onnxruntime: microsoft/onnxruntime on GitHub returned 404 since
+#    2026-11-17/18, so vcpkg manifest install of onnxruntime 1.32.0
+#    fails — this workflow NO LONGER uses the manifest for it. The other
+#    9 manifest dependencies are installed with a classic-mode
+#    `vcpkg install` (same list, minus onnxruntime), and onnxruntime
+#    1.32.0 comes from the official NuGet package Microsoft.ML.OnnxRuntime
+#    (configure passes -DONNXRUNTIME_ROOT=<dir> with
+#    -DVCPKG_MANIFEST_INSTALL=OFF, exactly like the Linux local build —
+#    stage 3 report §1.2). The previous fail-fast step ("is the
+#    onnxruntime repo reachable?") failed both runs (#1 and #2, ~70 s each)
+#    and is removed: there is nothing left to probe, the NuGet path is
+#    unconditional now. If NuGet itself is unreachable, the fetch step
+#    fails loudly instead.
+#  * Qt install: the aqtinstall step took 54 s in runs #1/#2 — the earlier
+#    "stuck ~2 h on the qtdeclarative download" was a stale log stream in
+#    the Actions UI, not a real stall (verified 2026-11-25).
+#  * Qt Charts: the frontend links Qt6::Charts. aqtinstall must install
+#    the `qtcharts` module (-m qtcharts); without it configure fails at
+#    find_package(Qt6 ... Charts). The Linux build uses apt qt6-charts-dev.
+#  * Qt runtime on PATH (R15, CI #26): Qt is installed by aqtinstall to
+#    ${{ runner.temp }}/qt, and ONLY Qt6_DIR was exported — the Qt `bin`
+#    dir was never added to PATH, and windeployqt runs only in the Package
+#    step, AFTER the tests. So during ctest neither aims.exe nor
+#    aims_frontend_test.exe could load Qt6Core.dll: the Windows loader
+#    shows a modal "Qt6Core.dll was not found" dialog BEFORE main(), the
+#    process prints nothing (not even the R13/R14 static-init probes) and
+#    sits there until the 300 s / 100 s timeout kills it. The aqtinstall
+#    step below now appends <qt>/bin to GITHUB_PATH (applies to every
+#    later step) and fails fast if Qt6Core.dll is not there.
+#  * vcpkg sqlite3: the manifest lists sqlite3, but the Linux local build
+#    found it missing from the installed set (manifest install failed on
+#    onnxruntime first). On Windows the manifest install runs fully, so
+#    sqlite3 comes from vcpkg; if it does not, the backend falls back to
+#    the system library — which does not exist on Windows — and configure
+#    fails loudly rather than silently building a different binary.
+name: cpp-stage6-windows
+
+on:
+  push:
+    branches: [qt-fullrewrite]
+    paths:
+      - "cpp/**"
+      - ".github/workflows/cpp-stage6-windows.yml"
+  pull_request:
+    branches: [qt-fullrewrite]
+    paths:
+      - "cpp/**"
+      - ".github/workflows/cpp-stage6-windows.yml"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Inno Setup 6 (ISCC.exe)
+        run: choco install innosetup -y --no-progress
+
+      - name: Install Qt 6.8 LTS + Charts (aqtinstall, prebuilt MSVC binaries)
+        run: |
+          pip install aqtinstall
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 `
+            -m qtcharts --outputdir ${{ runner.temp }}/qt
+          echo "Qt6_DIR=${{ runner.temp }}/qt/6.8.3/msvc2022_64/lib/cmake/Qt6" >> $env:GITHUB_ENV
+          # R15 (CI #26): the Qt DLLs must be loadable BEFORE the Tests
+          # step — without this, aims.exe / aims_frontend_test.exe die in
+          # the Windows loader (modal "Qt6Core.dll was not found" dialog,
+          # zero output, killed by timeout). GITHUB_PATH applies to all
+          # later steps in this job (Tests, Smoke, Package).
+          $qtBin = "${{ runner.temp }}/qt/6.8.3/msvc2022_64/bin"
+          if (-not (Test-Path "$qtBin/Qt6Core.dll")) { throw "Qt6Core.dll missing after aqtinstall at $qtBin" }
+          if (-not (Test-Path "$qtBin/Qt6Test.dll")) { throw "Qt6Test.dll missing after aqtinstall at $qtBin" }
+          "$qtBin" >> $env:GITHUB_PATH
+          Write-Host "Qt bin added to PATH: $qtBin"
+
+      - name: "Install vcpkg dependencies (classic mode, no onnxruntime)"
+        # microsoft/onnxruntime on GitHub returned 404 since 2026-11-17,
+        # so the manifest install of onnxruntime 1.32.0 fails. The other 9
+        # manifest dependencies (cpp/vcpkg.json minus onnxruntime) are
+        # installed here in classic mode; onnxruntime comes from NuGet in
+        # the next step. Run from RUNNER_TEMP so vcpkg does not pick up the
+        # repo's vcpkg.json (manifest mode) by accident.
+        run: |
+          Push-Location ${{ runner.temp }}
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install --triplet x64-windows `
+            drogon gtest nlohmann-json sqlite3 libpqxx:x64-windows-static-md openssl libmodbus curl zlib
+          Pop-Location
+
+      - name: "Fetch onnxruntime 1.32.0 from NuGet (upstream GitHub 404)"
+        # Official NuGet package Microsoft.ML.OnnxRuntime 1.32.0 — the same
+        # fallback the Linux local build uses (stage 3 report §1.2).
+        # Layout matches what backend/CMakeLists.txt expects from
+        # -DONNXRUNTIME_ROOT: headers in <dir>/include, import lib + DLLs
+        # in <dir>/lib. The DLLs are copied next to the exe / test binaries
+        # by CMake post-build steps (app/tests CMakeLists.txt).
+        run: |
+          $ortDir = "${{ runner.temp }}/ort"
+          New-Item -ItemType Directory -Force -Path "$ortDir/include", "$ortDir/lib" | Out-Null
+          $nupkg = "${{ runner.temp }}/ort.nupkg"
+          Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.32.0" `
+            -OutFile $nupkg -UseBasicParsing
+          $extract = "${{ runner.temp }}/ort-nupkg"
+          if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+          Expand-Archive -Path $nupkg -DestinationPath $extract -Force
+          Copy-Item "$extract/build/native/include/*" "$ortDir/include" -Recurse -Force
+          Copy-Item "$extract/runtimes/win-x64/native/onnxruntime.lib" "$ortDir/lib" -Force
+          Copy-Item "$extract/runtimes/win-x64/native/onnxruntime.dll" "$ortDir/lib" -Force
+          Copy-Item "$extract/runtimes/win-x64/native/onnxruntime_providers_shared.*" "$ortDir/lib" -Force
+          if (-not (Test-Path "$ortDir/include/onnxruntime_cxx_api.h")) { throw "onnxruntime headers missing after NuGet extract" }
+          if (-not (Test-Path "$ortDir/lib/onnxruntime.lib")) { throw "onnxruntime.lib missing after NuGet extract" }
+          echo "ORT_DIR=$ortDir" >> $env:GITHUB_ENV
+          Write-Host "onnxruntime 1.32.0 staged at $ortDir"
+
+      - name: "Configure (vcpkg classic install + NuGet onnxruntime)"
+        run: |
+          cmake -S cpp -B cpp/build `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DVCPKG_MANIFEST_INSTALL=OFF `
+            "-DVCPKG_INSTALLED_DIR=$env:VCPKG_INSTALLATION_ROOT/installed" `
+            "-DONNXRUNTIME_ROOT=$env:ORT_DIR" `
+            "-DQt6_DIR=$env:Qt6_DIR" `
+            "-Dlibpqxx_DIR=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows-static-md/share/libpqxx" `
+            "-DPostgreSQL_ROOT=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows-static-md"
+
+      - name: Build
+        run: cmake --build cpp/build --config Release -j 4
+
+      - name: "Pre-flight: Qt binaries actually start (fail fast, not 300 s silent)"
+        # R15 (CI #26): if a Qt DLL is still unresolvable, aims.exe /
+        # aims_frontend_test.exe hang in the Windows loader dialog with
+        # zero output until ctest's 300 s timeout. This step proves both
+        # binaries get past the loader in < 30 s each, so a future
+        # regression fails here loudly instead of burning the Tests step.
+        # aims --help exits 0 before QApplication (no window, no DB);
+        # aims_frontend_test -functions lists the Qt Test functions and
+        # exits (it does construct QApplication offscreen, so it also
+        # proves the offscreen platform plugin resolves).
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          where.exe Qt6Core.dll
+          where.exe Qt6Widgets.dll
+          where.exe Qt6Test.dll
+          $help = Start-Process -FilePath "cpp/build/app/Release/aims.exe" -ArgumentList @("--help") -PassThru -NoNewWindow
+          if (-not $help.WaitForExit(30000)) { Stop-Process -Id $help.Id -Force; throw "aims.exe --help did not exit in 30 s (loader dialog? missing DLL?)" }
+          if ($help.ExitCode -ne 0) { throw "aims.exe --help exited $($help.ExitCode)" }
+          Write-Host "aims.exe --help OK"
+          $t = Start-Process -FilePath "cpp/build/frontend/Release/aims_frontend_test.exe" -ArgumentList @("-functions") -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP/frontend-functions.log" -RedirectStandardError "$env:RUNNER_TEMP/frontend-functions.err.log"
+          if (-not $t.WaitForExit(30000)) { Stop-Process -Id $t.Id -Force; throw "aims_frontend_test -functions did not exit in 30 s (loader dialog? missing DLL?)" }
+          Get-Content "$env:RUNNER_TEMP/frontend-functions.log" -ErrorAction SilentlyContinue | Select-Object -First 5
+          Get-Content "$env:RUNNER_TEMP/frontend-functions.err.log" -ErrorAction SilentlyContinue | Select-Object -First 5
+          if ($t.ExitCode -ne 0) { throw "aims_frontend_test -functions exited $($t.ExitCode)" }
+          Write-Host "aims_frontend_test -functions OK"
+
+      - name: Tests (GoogleTest + Qt Test + app --init-only smoke)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir cpp/build -C Release --output-on-failure --timeout 300
+
+      - name: "Smoke test: single-process binary (offscreen)"
+        # Starts the real `aims` binary with a throwaway DB, waits for
+        # /health, checks the auth gate (401 without a token), logs in as
+        # the test admin, and checks an authenticated call — all against
+        # the IN-PROCESS backend. No GUI is shown (offscreen platform).
+        run: |
+          $envDir = "${{ runner.temp }}/aims-smoke"
+          New-Item -ItemType Directory -Force -Path $envDir | Out-Null
+          @"
+          APP_ENV=dev
+          DATABASE_URL=sqlite:///$($envDir -replace '\\','/')/aims.db
+          HOST=127.0.0.1
+          PORT=18080
+          TEST_ADMIN_DEFAULT=true
+          "@ | Out-File -FilePath "$envDir/aims.env" -Encoding ascii
+          $env:AIMS_ENV_FILE = "$envDir/aims.env"
+          $env:AIMS_CPP_PORT = "18080"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $proc = Start-Process -FilePath "cpp/build/app/Release/aims.exe" `
+            -ArgumentList @() -PassThru -NoNewWindow `
+            -RedirectStandardOutput "$envDir/aims.log" `
+            -RedirectStandardError "$envDir/aims.err.log"
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $r = Invoke-RestMethod -Uri "http://127.0.0.1:18080/health" -TimeoutSec 5
+                if ($r.status -eq "ok") { $ok = $true; break }
+              } catch { Start-Sleep -Seconds 2 }
+            }
+            if (-not $ok) { throw "/health did not return status=ok within 60s" }
+            Write-Host "health OK: $($r | ConvertTo-Json -Compress)"
+            # Auth gate (router _auth): business endpoints need a token.
+            try {
+              Invoke-RestMethod -Uri "http://127.0.0.1:18080/api/v1/devices" -TimeoutSec 5
+              throw "/api/v1/devices without a token did not return 401"
+            } catch {
+              $code = $_.Exception.Response.StatusCode
+              if ($code -ne [System.Net.HttpStatusCode]::Unauthorized) {
+                throw "/api/v1/devices without a token: expected 401, got $code"
+              }
+              Write-Host "auth gate OK: /api/v1/devices without token is 401"
+            }
+            # Login as the test admin, then an authenticated call must be 200.
+            $login = Invoke-RestMethod -Uri "http://127.0.0.1:18080/api/v1/auth/login" `
+              -Method Post -TimeoutSec 10 `
+              -Body (@{ username = "admin"; password = "admin" } | ConvertTo-Json) `
+              -ContentType "application/json"
+            $headers = @{ Authorization = "Bearer $($login.access_token)" }
+            $devs = Invoke-RestMethod -Uri "http://127.0.0.1:18080/api/v1/devices" `
+              -Headers $headers -TimeoutSec 10
+            Write-Host "authenticated /devices OK: $($devs | ConvertTo-Json -Compress -Depth 2)"
+          } finally {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Get-Content "$envDir/aims.log" -ErrorAction SilentlyContinue | Select-Object -Last 20
+          }
+
+      - name: "Package: windeployqt + Inno installer"
+        run: |
+          .\cpp\installer\package-windows.ps1 -SkipBuild -BuildDir cpp/build `
+            -QtDir $env:Qt6_DIR -AppVersion 0.1.0
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: AIMS-Qt-0.1.0-x64-Setup
+          path: installer_output/AIMS-Qt-0.1.0-x64-Setup.exe
+          if-no-files-found: error
