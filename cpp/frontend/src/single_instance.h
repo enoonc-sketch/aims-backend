@@ -24,6 +24,11 @@ class SingleInstance : public QObject {
     Q_OBJECT
 public:
     explicit SingleInstance(QObject *parent = nullptr);
+    // R17 fix (CI #29): never leak the Windows mutex handles — a
+    // refused instance (acquire() returned false) must not keep the
+    // process's named mutex object alive for later acquire() calls
+    // in this process. release() is a no-op on null handles.
+    ~SingleInstance() override { release(); }
     // True when this process owns the instance. A second launch returns
     // false and notifies the running instance to come to front.
     bool acquire();

@@ -11,9 +11,30 @@ SingleInstance::SingleInstance(QObject *parent) : QObject(parent) {}
 bool SingleInstance::acquire() {
 #ifdef Q_OS_WIN
     launcherMutex_ = CreateMutexW(nullptr, TRUE, L"Global\\AIMS.Desktop.Launcher.7f3c1a2b");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) return false;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        // R17 fix (CI #29): CreateMutexW returns a handle to the
+        // EXISTING mutex even when it reports ALREADY_EXISTS. The old
+        // code returned false but kept that handle in launcherMutex_
+        // forever (no destructor, and the test never calls release()
+        // on a refused instance). The named mutex object therefore
+        // survived first.release() — a later acquire() in the same
+        // process saw ALREADY_EXISTS again and failed. A refused
+        // instance owns nothing, so close the handle at once.
+        CloseHandle(launcherMutex_);
+        launcherMutex_ = nullptr;
+        return false;
+    }
     backendMutex_ = CreateMutexW(nullptr, TRUE, L"AIMS-Backend-Mutex");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) return false;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        // Same leak, plus worse: we already own the launcher mutex
+        // above, so give it back before refusing.
+        CloseHandle(backendMutex_);
+        backendMutex_ = nullptr;
+        ReleaseMutex(launcherMutex_);
+        CloseHandle(launcherMutex_);
+        launcherMutex_ = nullptr;
+        return false;
+    }
 #endif
     // Authoritative lock: QLocalServer. Unlike QSharedMemory, a stale
     // socket file left by a crashed previous instance CAN be removed —
