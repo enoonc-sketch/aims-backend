@@ -1,0 +1,11 @@
+--- a/build_exe.spec
++++ b/build_exe.spec
+@@ datas 里 frontend.html 之后加入 @@
+ for name in ("frontend.html",):
+     if os.path.isfile(name):
+         datas.append((name, "."))
++# 新前端（cd aims-web && npm run build 生成 ../web_dist）。递归收集，保持目录结构。
++if os.path.isdir("web_dist"):
++    for root, _dirs, files in os.walk("web_dist"):
++        for fn in files:
++            datas.append((os.path.join(root, fn), os.path.normpath(root)))

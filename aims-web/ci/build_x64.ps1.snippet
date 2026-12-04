@@ -1,0 +1,12 @@
+# 放进 build\build_x64.ps1 的 PyInstaller 打包步骤之前：
+Write-Host "==> Building web UI (aims-web)"
+Push-Location (Join-Path $PSScriptRoot "..\aims-web")
+try {
+    if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { throw "需要 Node.js 20+（npm 不在 PATH）" }
+    npm ci --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+    $env:VITE_APP_VERSION = $Version
+    npm run build
+    if ($LASTEXITCODE -ne 0) { throw "web build failed" }
+} finally { Pop-Location }
+if (-not (Test-Path (Join-Path $PSScriptRoot "..\web_dist\index.html"))) { throw "web_dist\index.html missing" }

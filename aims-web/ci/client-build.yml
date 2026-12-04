@@ -1,0 +1,115 @@
+name: client-build
+# AIMS 客户端（Tauri）：Windows / macOS / Linux / Android 四个平台。界面就是 aims-web（vite --mode tauri）。
+# 推 client-v* 标签自动构建并发布到 GitHub Release；手动运行只出 Actions 产物（保留 3 天）。
+on:
+  push:
+    tags: ["client-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: client-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, args: "" }
+          - { os: macos-latest, target: universal-apple-darwin, args: "--target universal-apple-darwin" }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, args: "" }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { working-directory: aims-web } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: aims-web/package-lock.json }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}" }
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: "aims-web/src-tauri -> target" }
+      - name: Linux deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Release checks (version / updater key)
+        run: node scripts/check-release.mjs ${{ startsWith(github.ref, 'refs/tags/') && '' || '--allow-unsigned' }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      - name: Build
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 代码签名（可选）：配了就签，没配照样出包
+          # 更新包签名（必须）：npm run signer:generate 生成，私钥放 secrets；没有它就生成不了 .sig，客户端无法自动更新
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        with:
+          projectPath: aims-web
+          args: ${{ matrix.args }}
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          releaseName: "AIMS 客户端 __VERSION__"
+          releaseDraft: true
+          # 生成 latest.json 一并上传到 Release（作为外网备用更新源）
+          includeUpdaterJson: true
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        with:
+          name: aims-client-${{ matrix.target }}
+          path: |
+            aims-web/src-tauri/target/**/release/bundle/**/*.exe
+            aims-web/src-tauri/target/**/release/bundle/**/*.msi
+            aims-web/src-tauri/target/**/release/bundle/**/*.dmg
+            aims-web/src-tauri/target/**/release/bundle/**/*.deb
+            aims-web/src-tauri/target/**/release/bundle/**/*.rpm
+            aims-web/src-tauri/target/**/release/bundle/**/*.AppImage
+            aims-web/src-tauri/target/**/release/bundle/**/*.sig
+            aims-web/src-tauri/target/**/release/bundle/**/*.app.tar.gz
+          retention-days: 3
+
+  android:
+    runs-on: ubuntu-22.04
+    defaults: { run: { working-directory: aims-web } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: aims-web/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "ndk;27.0.12077973" "platforms;android-34" "build-tools;34.0.0"
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android" }
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: "aims-web/src-tauri -> target" }
+      - run: npm ci
+      - name: Init Android project (gen/android)
+        env: { NDK_HOME: "${{ env.ANDROID_HOME }}/ndk/27.0.12077973" }
+        run: npx tauri android init --ci
+      - name: Allow cleartext HTTP to LAN servers
+        run: node scripts/android-cleartext.mjs
+      - name: Build APK / AAB
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+          # 正式签名：配置 ANDROID_KEYSTORE_BASE64 / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD；没配就出 debug 签名的 APK
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          node scripts/android-signing.mjs
+          npx tauri android build --apk --aab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aims-client-android
+          path: |
+            aims-web/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+            aims-web/src-tauri/gen/android/app/build/outputs/bundle/**/*.aab
+          retention-days: 3

@@ -1,0 +1,39 @@
+--- a/app/main.py
++++ b/app/main.py
+@@ 下线旧版：/ui 改为跳到新前端；/legacy 只在过渡期（AIMS_LEGACY_UI=1）保留旧版 @@
+-@app.get("/ui", tags=["System"], include_in_schema=False)
+-def serve_ui():
+-    """Serve the AIMS HTML prototype for standalone / EXE mode."""
+-    if FRONTEND_PATH is None or not FRONTEND_PATH.is_file():
+-        from fastapi.responses import JSONResponse
+-        return JSONResponse(
+-            status_code=404,
+-            content={"detail": "Frontend HTML not found. Place AIMS_完整版.html next to the EXE."},
+-        )
+-    return FileResponse(FRONTEND_PATH, media_type="text/html")
++@app.get("/ui", tags=["System"], include_in_schema=False)
++def serve_ui():
++    """界面入口。托盘、安装说明、网络设置里的 http://…/ui 地址保持不变，统一跳到新前端 /app/。
++    托盘的深链接（#dev/<编号>、#alarm、#sys/advanced）在浏览器端保留在 hash 里，
++    由新前端 main.ts 的 legacyRoute 改写成新路由——服务端看不到 hash，所以这里不用处理。"""
++    from fastapi.responses import JSONResponse, RedirectResponse
++    if WEB_DIST is None:
++        return JSONResponse(status_code=404, content={"detail": "web_dist not found: run `npm run build` in aims-web"})
++    return RedirectResponse(url="/app/", status_code=307)
++
++
++# 过渡期回退：设 AIMS_LEGACY_UI=1 才提供旧版单文件界面；正式下线时连同 frontend.html 一起删掉这段
++if _os_env_flag("AIMS_LEGACY_UI") and FRONTEND_PATH is not None:
++    @app.get("/legacy", tags=["System"], include_in_schema=False)
++    def serve_legacy_ui():
++        return FileResponse(FRONTEND_PATH, media_type="text/html")
+
+@@ 文件顶部辅助函数 @@
++def _os_env_flag(name: str) -> bool:
++    import os as _os
++    return _os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+@@ root() @@
+-        "ui": "/ui" if FRONTEND_PATH else None,
+-        "app": "/app/" if WEB_DIST else None,
++        "ui": "/ui" if WEB_DIST else None,

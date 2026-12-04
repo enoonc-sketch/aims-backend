@@ -1,0 +1,166 @@
+name: build-exe
+# 在 GitHub 云端的 Windows 机器上打包 AIMS 后端：不需要自己电脑装 Python。
+# 用法：把这个文件放到仓库 .github/workflows/build-exe.yml → Actions → build-exe → Run workflow，
+# 也可以推一个 v* 标签（如 v0.5.9）自动触发。
+#
+# 【产物放哪里——重要】以前这里每次都把整个 dist/AIMS-Backend/ 文件夹（150~250 MB）和 Setup.exe 一起传成
+# Actions 产物，默认保留 90 天；GitHub 免费账号的产物存储配额只有 500 MB，两三次就满，
+# 之后报 "Failed to CreateArtifact: Artifact storage quota has been hit"。现在默认发布到 GitHub Release
+# （附件不占这个配额）：推 v* 标签 -> 附加到同名 Release；手动运行 -> 刷新名为 dev-build-exe 的预发布版。
+# 文件夹版打成一个 zip（AIMS-Backend-win-x64.zip），解压后双击 AIMS-Backend.exe。
+# 想要 Actions 产物（占配额）：手动运行时 publish 选 artifact 或 both，只保留 3 天。
+on:
+  workflow_dispatch:
+    inputs:
+      # ai_stack=lite (default) skips the ~240MB AI stack for a ~149MB EXE;
+      # full installs llama / sklearn / statsmodels.
+      ai_stack:
+        description: "AI stack: lite (default, ~149MB, no local LLM/AI features) or full"
+        type: choice
+        options: [lite, full]
+        default: lite
+      publish:
+        description: "产物发布到哪里：release（默认，不占配额）/ artifact（Actions 产物，占配额，保留 3 天）/ both"
+        type: choice
+        options: [release, artifact, both]
+        default: release
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write      # 发布 / 更新 GitHub Release 需要
+
+concurrency:
+  group: build-exe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements-exe.txt
+            requirements-exe.lock
+      - name: Install dependencies
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -r requirements-exe.lock
+      - name: Install optional local-AI packages
+        if: inputs.ai_stack != 'lite'
+        shell: bash
+        # 失败也没关系：没有本地 LLM 也能照常打包、照常运行，只是本地模型功能不可用
+        continue-on-error: true
+        run: |
+          AI_WHEEL_INDEX=https://abetlen.github.io/llama-cpp-python/whl/cpu
+          for ver in 0.3.2 0.2.90; do
+            if pip install --only-binary=llama-cpp-python --extra-index-url "$AI_WHEEL_INDEX" "llama-cpp-python==$ver" "numpy>=1.26.4" "scikit-learn>=1.5.2" "statsmodels>=0.14.2" "joblib>=1.4.2"; then
+              echo "llama-cpp-python==$ver installed OK"
+              break
+            fi
+            echo "llama-cpp-python==$ver has no prebuilt wheel, trying next..."
+          done
+          echo "Optional AI packages step done"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: aims-web/package-lock.json
+      - name: Build web UI (aims-web -> web_dist)
+        shell: bash
+        run: cd aims-web && npm ci --no-audit --no-fund && npm run build && test -f ../web_dist/index.html
+      - name: Copy AI rule packs
+        shell: bash
+        # cores/vendor/ai 本来就在仓库里，这步只是补全；失败也不影响打包
+        continue-on-error: true
+        env:
+          PYTHONUTF8: "1"
+        run: python scripts/download_cores.py
+      - name: Build exe
+        env:
+          PYTHONUTF8: "1"
+        run: pyinstaller --noconfirm --clean build_exe.spec
+      - name: Check output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist\AIMS-Backend\AIMS-Backend.exe)) { throw "AIMS-Backend.exe not found after build" }
+          Get-ChildItem -Recurse dist\AIMS-Backend | Select-Object FullName, Length | Format-Table -AutoSize
+      - name: Install Inno Setup and build installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "$env:ProgramFiles\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after choco install" }
+          & $iscc installer\AIMS-Backend.iss
+      - name: Check installer output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path installer_output\AIMS-Backend-Setup.exe)) { throw "AIMS-Backend-Setup.exe not found after ISCC" }
+      - name: Zip the folder build
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\AIMS-Backend -DestinationPath AIMS-Backend-win-x64.zip -CompressionLevel Optimal
+          Get-ChildItem AIMS-Backend-win-x64.zip, installer_output\AIMS-Backend-Setup.exe | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}} | Format-Table -AutoSize
+      - name: Enforce download size limit (security report M-07)
+        # 用户定：所有软件的下载体积上限 200 MB。安装包/便携版一旦超限就直接
+        # 让构建失败——超限通常意味着 GGUF 模型被误打进安装包（installer 里
+        # cores\models\*.gguf 是 skipifsourcedoesntexist），而不是悄悄发一个
+        # 几百 MB 的包出去。
+        shell: pwsh
+        run: |
+          $limit = 200MB
+          foreach ($f in @('AIMS-Backend-win-x64.zip', 'installer_output\AIMS-Backend-Setup.exe')) {
+            $size = (Get-Item $f).Length
+            Write-Host ("{0}: {1:N1} MB" -f $f, ($size / 1MB))
+            if ($size -gt $limit) { throw "$f is $([math]::Round($size / 1MB, 1)) MB, over the 200 MB download limit" }
+          }
+
+      - name: Publish to a GitHub Release (does not use Actions artifact storage)
+        if: ${{ github.event_name == 'push' || inputs.publish != 'artifact' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          files=(AIMS-Backend-win-x64.zip installer_output/AIMS-Backend-Setup.exe)
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+            gh release view "$tag" >/dev/null 2>&1 \
+              || gh release create "$tag" --title "$tag" --notes "AIMS $tag" --verify-tag \
+              || gh release view "$tag" >/dev/null
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            tag="dev-build-exe"
+            gh release delete "$tag" --cleanup-tag --yes >/dev/null 2>&1 || true
+            gh release create "$tag" "${files[@]}" --prerelease --target "$GITHUB_SHA" \
+              --title "dev build (exe) #$GITHUB_RUN_NUMBER" \
+              --notes "手动构建，提交 $GITHUB_SHA（运行 #$GITHUB_RUN_NUMBER）。每次手动构建会替换这一份。"
+          fi
+          echo "下载：https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the zip as an Actions artifact (counts against the storage quota)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish != 'release' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.ai_stack == 'lite' && 'AIMS-Backend-Lite' || 'AIMS-Backend' }}
+          path: AIMS-Backend-win-x64.zip
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
+
+      - name: Upload the installer as an Actions artifact (counts against the storage quota)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish != 'release' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: AIMS-Backend-Setup
+          path: installer_output/AIMS-Backend-Setup.exe
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
