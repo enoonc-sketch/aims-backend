@@ -30,7 +30,7 @@
 #define MyAppShortName "AIMS"
 #define MyAppPublisher "AIMS"
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "2.0.0"
 #endif
 #ifndef BuildArch
   #define BuildArch "x64"
@@ -60,7 +60,7 @@ Compression=lzma2/max
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
 WizardStyle=modern
-SetupIconFile=..\assets\aims.ico
+SetupIconFile=..\..\assets\aims.ico
 UninstallDisplayIcon={app}\{#LauncherExe}
 UninstallDisplayName={#MyAppName} (C++ Qt)
 ; C++ 版安装约 200-400 MB（含 Qt / ONNX Runtime 依赖），不含内置数据库
