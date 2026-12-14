@@ -30,7 +30,7 @@ TOPICS = [
     ("detector baseline drift", "detector", None),
     ("sample line leak test", "sample line", None),
 ]
-MODELS = ["GC-2000", "FTIR-500", "CEMS-2000", "GC-7890B"]
+MODELS = ["MODEL-A", "MODEL-B", "MODEL-C", "MODEL-D"]
 EMB_DIM = 32
 
 
